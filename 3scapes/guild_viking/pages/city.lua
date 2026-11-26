@@ -361,6 +361,41 @@ local function warehouse_lines(add, width)
 end
 
 -- ---------------------------------------------------------------------------
+-- Matbur (cold larder), gated show_city_larder and on the building itself:
+-- the server stops sending larder/larder_stock once it is gone, so the state
+-- alone could show a demolished Matbur's last rows.
+-- ---------------------------------------------------------------------------
+
+-- "6.5 days" / "18 hours" from the server's hours of food; -1 = no settlers.
+local function larder_lasts(hours)
+  if not hours or hours < 0 then return "no settlers yet", C.dim end
+  local color = (hours < 24) and C.red or ((hours < 48) and C.yellow or C.bright_green)
+  if hours < 48 then return string.format("%d hour%s", hours, hours == 1 and "" or "s"), color end
+  return string.format("%.1f days", hours / 24), color
+end
+
+local function larder_lines(add, width)
+  local tier = S.buildings and S.buildings["matbur"] or 0
+  if tier <= 0 or not S.larder then return end
+  local h = S.larder
+  add(pagelib.header(width, string.format("Matbur  [%s / %s]",
+    pagelib.fmt_num(h.used or 0), pagelib.fmt_num(h.cap or 0))))
+  add(pagelib.kv(width, "Overflow:", h.overflow and "on" or "off",
+    h.overflow and C.bright_green or C.dim))
+  local lasts, lcolor = larder_lasts(h.hours)
+  add(pagelib.kv(width, "Feeds settlers:", lasts, lcolor))
+  if not S.larder_stock or #S.larder_stock == 0 then
+    add(pagelib.trunc(C.dim .. "Empty" .. pagelib.RESET, width))
+    return
+  end
+  local last_good = nil
+  for _, ls in ipairs(S.larder_stock) do
+    add(wstock_row(width, ls, ls.good ~= last_good))
+    last_good = ls.good
+  end
+end
+
+-- ---------------------------------------------------------------------------
 -- Production (guild_viking.lua:8481-8542, gated show_city_production)
 -- ---------------------------------------------------------------------------
 
@@ -439,6 +474,14 @@ end
 -- ---------------------------------------------------------------------------
 
 local BLDG_LABELS = {
+  -- The buildings the server added after this table was ported. Without them
+  -- the fallback below turned "herbyrgi" into "Herbyrgi" (it is the Levy
+  -- Grounds) and "throne_room" into "Throne room". Names as vbuild prints them.
+  hiring_hall = "Hiring Hall", moat = "Moat", castle = "Castle",
+  herbyrgi = "Levy Grounds", throne_room = "Throne Room", prison = "Prison",
+  siege_workshop = "Siege Workshop", sheepfold = "Sheepfold", henhouse = "Henhouse",
+  piggery = "Piggery", byre = "Byre", stable = "Stable", butchery = "Butchery",
+  weaver = "Weaver", smokehouse = "Smokehouse", creamery = "Creamery",
   warehouse = "Warehouse", trading_post = "Trading Post", dock = "Dock",
   courier_post = "Courier Post", beacon = "Beacon", shadow_house = "Shadow-House",
   training_yard = "Training Yard", lumber_yard = "Lumber Yard", mine = "Mine",
@@ -449,7 +492,7 @@ local BLDG_LABELS = {
   farm = "Farm", apiary = "Apiary", mead_cellar = "Mead Cellar", longhouse = "Longhouse",
   garrison = "Garrison", palisade = "Palisade", watchtower = "Watchtower",
   mead_hall = "Mead Hall", thrall_pen = "Thrall Pen", muster_ground = "Muster Ground",
-  settler_plots = "Settler Plots", well = "Well",
+  settler_plots = "Settler Plots", well = "Well", matbur = "Matbur",
 }
 
 local function buildings_lines(add, width)
@@ -462,7 +505,9 @@ local function buildings_lines(add, width)
     local half = math.floor(width / 2)
     local function cell(bid)
       local label = BLDG_LABELS[bid] or cc.cap_first((bid:gsub("_", " ")))
-      return string.format("%s T%d", label, S.buildings[bid] or 1)
+      local stars = (S.building_stars or {})[bid] or 0
+      return string.format("%s T%d%s", label, S.buildings[bid] or 1,
+        stars > 0 and (" " .. string.rep("★", stars)) or "")
     end
     for i = 1, #bld_ids, 2 do
       local left = pagelib.trunc(cell(bld_ids[i]), half)
@@ -564,6 +609,41 @@ local function monuments_lines(add, width)
   end
 end
 
+-- The Court: master specialists who star a building past tier 5 (server
+-- builders.h _v_court()). Locked, it names the gate still shut; open, it
+-- shows the standing offer or the work under way, else today's chance.
+-- Countdowns run down from the frame's arrival time between frames.
+local function court_lines(add, width)
+  local c = S.court
+  if not c then return end
+  add(pagelib.header(width, "Court"))
+  if not c.unlocked then
+    add(pagelib.kv(width, "Specialists:", "need " .. tostring(c.need or "a mature realm"), C.dim))
+    return
+  end
+  local passed = math.max(0, os.time() - (c.at or os.time()))
+  local function label(b)
+    return BLDG_LABELS[b] or cc.cap_first((tostring(b or "?"):gsub("_", " ")))
+  end
+  if c.work then
+    local w = c.work
+    add(pagelib.kv(width, "Work:", string.format("%s to %d-star, %s left",
+      label(w.bldg), w.to, cc.fmt_time(w.secs - passed)), C.yellow))
+  elseif c.offer then
+    local o = c.offer
+    add(pagelib.kv(width, "Visitor:", string.format("%s, a %s", tostring(o.name),
+      tostring(o.title)), C.yellow))
+    add(pagelib.kv(width, "Offers:", string.format("%s to %d-star", label(o.bldg), o.to),
+      C.yellow))
+    add(pagelib.kv(width, "Price:", string.format("%s daler, %d fraegd",
+      pagelib.fmt_num(o.daler), o.fraegd), C.yellow))
+    add(pagelib.kv(width, "Leaves in:", cc.fmt_time(o.secs - passed), C.yellow))
+  else
+    add(pagelib.kv(width, "Visit chance:", string.format("%d%% a day", c.chance), C.dim))
+  end
+  add(pagelib.kv(width, "Fraegd:", tostring(c.fraegd), C.dim))
+end
+
 function M.lines(width)
   width = width or 80
   local lines = {}
@@ -605,12 +685,20 @@ function M.lines(width)
     warehouse_lines(add, width)
   end
 
+  if page_opts.get("show_city_larder") then
+    larder_lines(add, width)
+  end
+
   if page_opts.get("show_city_production") then
     production_lines(add, width)
   end
 
   if page_opts.get("show_city_buildings") then
     buildings_lines(add, width)
+  end
+
+  if page_opts.get("show_city_court") then
+    court_lines(add, width)
   end
 
   trade_routes_lines(add, width)

@@ -42,13 +42,18 @@ local BLDG_NAMES = {
   tannery = "Tannery", fishery = "Fishery", farm = "Farm", apiary = "Apiary",
   longhouse = "Longhouse", garrison = "Garrison", palisade = "Palisade",
   watchtower = "Watchtower", mead_hall = "Mead Hall", thrall_pen = "Thrall Pen",
-  muster_ground = "Muster Ground", settler_plots = "Settler Plots", well = "Well",
+  muster_ground = "Muster Ground", settler_plots = "Settler Plots", well = "Well", matbur = "Matbur",
   mead_cellar = "Mead Cellar", salting_house = "Salting House", bakehouse = "Bakehouse",
   furriers_lodge = "Furrier's Lodge", mine = "Mine", smelter = "Smelter",
   weaponry = "Weaponry", armoury = "Armoury", goldsmith = "Goldsmith's Hall",
   skald_hall = "Skald's Hall", moat = "Moat", castle = "Castle",
   throne_room = "Throne Room", hiring_hall = "Hiring Hall", herbyrgi = "Levy Grounds",
   siege_workshop = "Siege Workshop", prison = "Prison",
+  -- Added after the port; the fallback got these right already, but keep both
+  -- pages reading from one complete list.
+  sheepfold = "Sheepfold", henhouse = "Henhouse", piggery = "Piggery", byre = "Byre",
+  stable = "Stable", butchery = "Butchery", weaver = "Weaver", smokehouse = "Smokehouse",
+  creamery = "Creamery", matbur = "Matbur",
 }
 
 local function bldg_display(id)

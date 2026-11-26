@@ -59,6 +59,7 @@ local PAGE_MENUS = {
     { key = "show_city_carts",       label = "Show Carts" },
     { key = "show_city_market",      label = "Show Market" },
     { key = "show_city_warehouse",   label = "Show Warehouse" },
+    { key = "show_city_larder",      label = "Show Matbur" },
     { key = "show_city_production",  label = "Show Production" },
     { key = "show_city_buildings",   label = "Show Buildings" },
     { key = "show_city_monuments",   label = "Show Monuments" },
@@ -71,6 +72,7 @@ local PAGE_MENUS = {
     { key = "show_city_spies",       label = "Show Spies" },
     { key = "show_city_training",    label = "Show Training" },
     { key = "show_city_heat",        label = "Show Lineage Heat" },
+    { key = "show_city_court",       label = "Show Court" },
     { action = "araid_config",       label = "Auto-Raid settings..." },
   },
   -- LEGACY [3]
@@ -175,6 +177,10 @@ local PAGE_MENUS = {
     { key = "show_army_levy",  label = "Show Levy" },
     { key = "show_army_units", label = "Show Units" },
     { key = "show_army_siege", label = "Show Siege Park" },
+    -- Captains for Auto-War's companies. The rows only do something where
+    -- the private autoroster module exists (open_auto is a no-op otherwise).
+    { key = "auto_roster",     label = "Auto-Roster (hire captains)" },
+    { action = "aroster_config", label = "Auto-Roster settings..." },
   },
   -- LEGACY [13]
   war = {
@@ -198,6 +204,7 @@ local PAGE_MENUS = {
     { key = "show_city_carts",      label = "Show Carts" },
     { key = "show_city_market",     label = "Show Market" },
     { key = "show_city_warehouse",  label = "Show Warehouse" },
+    { key = "show_city_larder",     label = "Show Matbur" },
     { key = "show_city_production", label = "Show Production" },
     { key = "show_goods_atlog",     label = "Show Auto-Trade Log" },
     { key = "auto_trade",           label = "Auto-Trade (arbitrage)" },
@@ -256,6 +263,8 @@ local function dispatch_action(action)
     open_auto("autoherd")
   elseif action == "awar_config" then
     open_auto("autowar")
+  elseif action == "aroster_config" then
+    open_auto("autoroster")
   elseif action == "war_saga" then
     -- The last 15 beats, straight to the output -- a glance, not a session
     -- in a popup. saga.h keeps 40, and "Full war/battle log..." below opens

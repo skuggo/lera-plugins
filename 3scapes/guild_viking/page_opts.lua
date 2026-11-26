@@ -11,7 +11,7 @@ local page_opts = {}
 page_opts.defaults = {
   show_stats_xp=true, show_stats_buffs=true,
   show_city_ships=true, show_city_carts=true, show_city_market=true,
-  show_city_warehouse=true, show_city_production=true, show_city_buildings=true,
+  show_city_warehouse=true, show_city_larder=true, show_city_production=true, show_city_buildings=true,
   show_city_monuments=true, show_city_raidlog=true, auto_raid=false,
   show_city_plan=true, show_city_plan_legend=true,
   show_city_plan_icons=false,   -- City Plan as pictures in GUI mode (off by default, as LEGACY)
@@ -24,6 +24,9 @@ page_opts.defaults = {
                      -- (Task 4); added here now, like auto_trade/auto_raid/
                      -- auto_voyage before it, since it authorises spending
                      -- and must default off.
+  auto_court=false,  -- Auto-Court (autocourt.lua): accepts a specialist's
+                     -- star offer when daler (above its reserve) and fraegd allow
+  show_city_court=true, -- the City page's Court (master specialists) section
   show_builds_construction=true, show_builds_upgrades=true,
   show_builds_damage=true, show_builds_staff=true,
   show_people_settlers=true, show_people_garrison=true, show_people_raids=true,
@@ -37,6 +40,8 @@ page_opts.defaults = {
   auto_trade=false,   -- on/off for the client arbitrage trader (was missing here,
                       -- so it never saved/loaded via the popt_ loop below)
   auto_battle=false,  -- on/off for the client-side Auto-War command runner
+  auto_roster=false,  -- on/off for the private auto-roster (hires and enlists
+                      -- army captains; autoroster.lua in 3s-lera). Spends daler.
   auto_voyage=false,  -- on/off for the client-side auto-voyager
   av_verbose=false,   -- echo each auto-voyage action to the main window
   show_map_towns=true,

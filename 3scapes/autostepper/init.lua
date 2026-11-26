@@ -255,7 +255,7 @@ local config = {
   explore_policy = nil,      -- "clear" | "dive"; see explore/map.lua
 }
 
--- Full display names only: fold case and whitespace, never patterns/substrings.
+-- Plain substrings of the display name: fold case and whitespace, never patterns.
 local ignored_monsters = {}
 local function normalize_mob_name(name)
   if type(name) ~= "string" or name:find("[%z\1-\8\11\12\14-\31\127]") then return nil end
@@ -263,40 +263,11 @@ local function normalize_mob_name(name)
   if normalized ~= "" then return normalized end
 end
 
--- An entry written "~words" matches any mob whose name contains those words
--- as whole words, so "~warband" ignores "A warband in service to Lennart
--- [Legendary] [6]" whatever rank tags follow. Letters, digits, ' and - count
--- as word characters: "~marie" does not match "britt-marie".
-local WORD_CHAR = "[%w'%-]"
-
-local function canonical_ignore(normalized)
-  if not normalized or normalized:sub(1, 1) ~= "~" then return normalized end
-  local words = normalize_mob_name(normalized:sub(2))
-  return words and ("~" .. words) or nil
-end
-
-local function contains_words(name, words)
-  local from = 1
-  while true do
-    local s, e = name:find(words, from, true)
-    if not s then return false end
-    local before = s > 1 and name:sub(s - 1, s - 1) or ""
-    local after = name:sub(e + 1, e + 1)
-    if not before:find(WORD_CHAR) and not after:find(WORD_CHAR) then return true end
-    from = s + 1
-  end
-end
-
--- Whether a room monster is on the ignore list: an exact entry for its whole
--- normalized name, or a "~" entry whose words appear in it.
-local function mob_ignored(monster)
-  local name = normalize_mob_name(monster)
-  if not name then return false end
-  if ignored_monsters[name] then return true end
+local function is_ignored_monster(name)
+  local normalized = normalize_mob_name(name)
+  if not normalized then return false end
   for entry in pairs(ignored_monsters) do
-    if entry:sub(1, 1) == "~" and contains_words(name, entry:sub(2)) then
-      return true
-    end
+    if normalized:find(entry, 1, true) then return true end
   end
   return false
 end
@@ -309,7 +280,7 @@ local function load_mobignore()
   local names = type(data) == "table" and data.ignored_monsters
   if type(names) ~= "table" then return end
   for name, value in pairs(names) do
-    local normalized = canonical_ignore(normalize_mob_name(name))
+    local normalized = normalize_mob_name(name)
     if value == true and normalized then ignored_monsters[normalized] = true end
   end
 end
@@ -329,7 +300,7 @@ end
 local function dispatch_mobignore(rest)
   local action, name = rest:match("^(%S*)%s*(.-)%s*$")
   action = action:lower()
-  local normalized = canonical_ignore(normalize_mob_name(name))
+  local normalized = normalize_mob_name(name)
   if (action == "add" or action == "remove") and normalized then
     if action == "add" then
       if ignored_monsters[normalized] then
@@ -351,15 +322,14 @@ local function dispatch_mobignore(rest)
     local names = {}
     for n in pairs(ignored_monsters) do names[#names + 1] = n end
     table.sort(names)
-    log("Ignored mobs (~ entries match whole words, others exact normalized "
-        .. "display names): " .. #names)
+    log("Ignored mobs (substrings of normalized display names): " .. #names)
     for _, n in ipairs(names) do log("  " .. n) end
   elseif action == "clear" and name == "" then
     ignored_monsters = {}
     save_mobignore()
     log("Mob ignore list cleared")
   else
-    log("Usage: /step mobignore add|remove <name>|~<words> | list | clear", COLOR_WARN)
+    log("Usage: /step mobignore add|remove <name> | list | clear", COLOR_WARN)
   end
 end
 
@@ -824,7 +794,7 @@ end
 -- forget_monster() strikes names out of room_monsters, which is seeded from
 -- Room.Contents display names, not from the keyword vocabulary. What actually
 -- goes out on the wire is resolved separately, below.
-local function do_attack(monster)
+local function do_attack(monster, any_mob)
   state = "fighting"
   current_target = monster
 
@@ -837,7 +807,7 @@ local function do_attack(monster)
   --    the one string the mob is guaranteed not to answer to.
   local send_target = match_vocabulary(monster)
   if not send_target then
-    local targets = (not config.targets_only) and vocabulary() or {}
+    local targets = (any_mob or not config.targets_only) and vocabulary() or {}
     if #targets > 0 then
       send_target = targets[1]
       log("No target keyword matched \"" .. monster .. "\"; guessing \""
@@ -951,26 +921,6 @@ local function write_explore_dump(why, automatic)
   return false
 end
 
--- In a Chaos Sea explore run, what the current room means for completion:
--- "clear" when the cask or portal is here and its boss is dead, "boss" when
--- they are here and the boss still lives, nil anywhere else. A profile without
--- boss_present falls back to "no monsters left".
-local function chaossea_cask_state(monsters)
-  local prof = run_mode == "explore" and explore and explore.profile
-    and explore.profile()
-  if not (prof and prof.name == "chaossea" and prof.complete and ri and ri.items
-      and prof.complete({ items = ri.items() })) then
-    return nil
-  end
-  local boss
-  if prof.boss_present then
-    boss = prof.boss_present(monsters)
-  else
-    boss = #monsters > 0
-  end
-  return boss and "boss" or "clear"
-end
-
 local function do_step(monsters)
   local step
   local notify_step = true
@@ -992,7 +942,10 @@ local function do_step(monsters)
     -- Completion belongs to the cleared room, before frontier selection.
     -- The cask can be reached while other branches remain unexplored. Use
     -- process_room's filtered mobs so profile ignores apply to completion too.
-    local at_completion = chaossea_cask_state(monsters) == "clear"
+    local prof = explore.profile and explore.profile()
+    local at_completion = #monsters == 0 and prof and prof.name == "chaossea"
+      and prof.complete and ri and ri.items
+      and prof.complete({ items = ri.items() })
     if at_completion and ri.contents_truncated and ri.contents_truncated() then
       -- A dropped inventory entry could be a living boss. Stop without
       -- claiming completion or scheduling another farm instance.
@@ -1034,6 +987,15 @@ local function do_step(monsters)
             restart_chaossea()
           end
         end)
+        return false
+      end
+      if at_completion then
+        -- Claim the cask and leave through the portal. The sea is finished,
+        -- so its map is discarded rather than paused: the portal's entry must
+        -- not be read as an unasked move, and "-." must not resume a dead sea.
+        if explore.discard then explore.discard() end
+        for _, cmd in ipairs(prof.finish or {}) do own_send(cmd) end
+        notify(on_complete_callbacks)
         return false
       end
       -- Exhaustion ends the RUN, not just the stepping (6.5). Left active, the
@@ -1127,27 +1089,28 @@ function process_room()
   -- decision, and removing an ignore must not lose a still-present monster.
   local monsters = {}
   for _, monster in ipairs(room_monsters) do
-    if not mob_ignored(monster) then
+    if not is_ignored_monster(monster) then
       monsters[#monsters + 1] = monster
     end
   end
   local room = ri.room() or "unknown"
 
-  -- The cask room decides before the player check: with the boss dead it is
-  -- the end of the run whoever else is standing there, and with the boss alive
-  -- the run fights it rather than stepping away from the one room it came for.
-  local cask_state = chaossea_cask_state(monsters)
-  if cask_state == "clear" then
-    do_step(monsters)
-    return
-  end
-  if cask_state == "boss" and config.auto_attack and prof and prof.boss_present then
-    for _, monster in ipairs(monsters) do
-      if prof.boss_present({ monster }) then
-        do_attack(monster)
-        return
-      end
+  -- The cask/portal room ends the run, so nothing in it is skipped: every
+  -- non-ignored mob is fought -- targets-only or not, players or not -- and no
+  -- other exit is taken while one stands. The boss shares no word with the
+  -- profile's vocabulary, so targets-only would otherwise step past it and
+  -- leave the cask behind.
+  local completion_room = prof and prof.name == "chaossea" and prof.complete
+    and ri.items and prof.complete({ items = ri.items() })
+  if completion_room and #monsters > 0 then
+    if config.auto_attack then
+      do_attack(monsters[1], true)
+    else
+      log("Cask/portal room still holds " .. monsters[1]
+          .. " and auto_attack is off; stopping", COLOR_WARN)
+      M.stop()
     end
+    return
   end
 
   -- Check if player in room
@@ -1225,7 +1188,7 @@ local function show_help()
   log("  /step trace [on|off]   - Log room frames, refreshes and decisions")
   log("  /step dump             - Save the explore map and recent history (last 5 kept)")
   log("                           to .storage/autostepper.json; automatic when exploring ends 'exhausted'")
-  log("  /step mobignore add|remove <name>|~<words> | list | clear")
+  log("  /step mobignore add|remove <name> | list | clear")
   log("                           Exact full name, case/whitespace normalized; saved per profile")
   log("  /step explore [area]   - Start explore mode in an area (default: chaossea)")
   log("  /step explore off      - Stop explore mode")
@@ -1247,7 +1210,7 @@ local function show_help()
   log("Stop the active run before starting another. Resume a paused run with -.")
   log("Start in the current Sea with /step explore [chaossea]; farm config sends no setup commands.")
   log("Stop cancels pending restarts but keeps farm settings; farm off disables repeats.")
-  log("Chaos Sea stops at the cask/portal after clearing non-ignored mobs; configured farm then restarts.")
+  log("Chaos Sea fights every non-ignored mob at the cask/portal, then opens the cask and enters the portal; configured farm then restarts.")
   log("Farm restarts wait through the portal lobby for confirmed entry into the new maze.")
   log("Push alerts: /pushn toggle chaossea_cask and /pushn toggle chaossea_farm (default off).")
   log("Cask alerts fire on discovery, before combat; farm alerts fire when setup commands are sent.")
@@ -1470,8 +1433,9 @@ local function register_command()
       .. "difficulty is risky, alarming or deadly. Start in the current Sea with "
       .. "'explore [chaossea]'. Stops cancel pending restarts but keep the configuration; "
       .. "'chaossea farm off' disables repeats without stopping exploration. "
-      .. "Chaos Sea stops at the cask/portal after "
-      .. "clearing non-ignored mobs; farm mode then starts the next instance, waiting "
+      .. "Chaos Sea fights every non-ignored mob at the cask/portal (targets-only "
+      .. "included), then opens the cask and enters the portal; farm mode instead "
+      .. "starts the next instance, waiting "
       .. "through the portal lobby for confirmed entry into the new maze. "
       .. "Push channels 'chaossea_cask' (discovery, before combat) and 'chaossea_farm' "
       .. "(each automatic restart), plus 'explore_exhausted' (no reachable unvisited rooms), "
@@ -1487,8 +1451,8 @@ local function register_command()
       .. "walks an excluded exit, so the final step out is still the player's own. "
       .. "'mobignore add|remove <name>', "
       .. "'mobignore list' and 'mobignore clear' manage a per-profile saved ignore list. "
-      .. "Names match the entire GMCP display name after lowercasing, trimming and "
-      .. "collapsing whitespace; punctuation and articles are literal. Ignored mobs "
+      .. "An entry ignores any mob whose GMCP display name contains it after lowercasing, "
+      .. "trimming and collapsing whitespace; plain text, not a pattern. Ignored mobs "
       .. "are neither attacked nor counted in route/explore/farm decisions. "
       .. "Changes apply on the next room decision, not by cancelling a current fight. "
       .. "Complete entry contents track each move; no prompt setup is needed. "

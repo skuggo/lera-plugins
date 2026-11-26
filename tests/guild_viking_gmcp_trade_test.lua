@@ -135,9 +135,10 @@ check("a job displays its first leg by seq, not by arrival",
 check("job escort", S.trade_queue[1].escort == 3 and S.trade_queue[2].escort == 0)
 check("job legs kept in seq order", #S.trade_queue[1].legs == 2
       and S.trade_queue[1].legs[2].good == "fur")
--- A job with no legs has nothing to display, exactly as over MIP.
+-- Missing details invalidate freshness and retain the last complete routes.
 trade({ queue = { { job = 7, escort = 1 } }, queue_legs = {} })
-check("a job with no legs is skipped", #S.trade_queue == 0, #S.trade_queue)
+check("missing legs retain the last complete queue", #S.trade_queue == 2
+      and not S.trade_queue_complete and S.trade_queue_count == 1)
 
 -- ---- cidle -----------------------------------------------------------------
 -- The idle-cart record calls the cart id `slot`.
@@ -338,8 +339,10 @@ tradegoods({ lin = 0, goods = { { good = "t", score = -1, sup = 100,
                                   dem = 0, buy = 10, sell = 0 } } })
 check("a stream without an established lineage count leaves the grid committed",
       S.trade_goods == sentinel)
-check("a stream without an established lineage count records TGOODS once",
-      tgoods_errors() == before_errors + 1, tgoods_errors())
+-- Without a count the slice is skipped (and a full resend asked for), not
+-- recorded as a writer error: see tests/guild_viking_tgoods_reload_test.lua.
+check("a stream without an established lineage count is skipped, not an error",
+      tgoods_errors() == before_errors, tgoods_errors())
 
 local before_unknown = protocol.gmcp_stats().unknown
 local unknown_lin = before_unknown.lin or 0
@@ -555,6 +558,28 @@ check("refined-husbandry abbreviations (the reported goods) resolve correctly",
 
 
 -- ---- unmapped and foreign --------------------------------------------------
+-- ---- larder + larder_stock (the Matbur) -------------------------------------
+-- A flat header plus rows in the wstock shape, split by the server because a
+-- record may not nest a list; one writer joins them.
+trade({
+  larder = { tier = 2, cap = 500, used = 340, overflow = 1, food = 410, hours = 156 },
+  larder_stock = { { good = "grain", amount = 310, pct = 92, grade = "fresh" },
+                   { good = "bread", amount = 30, pct = 100, grade = "" } },
+})
+check("larder header fields", S.larder.tier == 2 and S.larder.cap == 500
+      and S.larder.used == 340 and S.larder.food == 410 and S.larder.hours == 156)
+check("larder overflow is a boolean", S.larder.overflow == true)
+check("larder_stock pct lands on freshness_pct",
+      S.larder_stock[1].freshness_pct == 92 and S.larder_stock[1].good == "grain"
+      and S.larder_stock[1].amount == 310)
+check("an empty larder grade stays nil",
+      S.larder_stock[1].grade == "fresh" and S.larder_stock[2].grade == nil)
+trade({ larder = { tier = 2, cap = 500, used = 0, overflow = 0, food = 0, hours = -1 } })
+check("a header-only larder delta leaves the rows standing and reads overflow off",
+      #S.larder_stock == 2 and S.larder.overflow == false and S.larder.hours == -1)
+trade({ larder_stock = {} })
+check("an empty larder_stock clears the rows", #S.larder_stock == 0)
+
 -- crpr (cart repairs) has no MIP key and no consumer, so it stays counted.
 local before = protocol.gmcp_stats().unknown["crpr"] or 0
 trade({ crpr = { { cart = 1, durability = 50, secs = 10 } } })
@@ -647,7 +672,7 @@ do
   local errors = tgoods_errors()
   tradegoods({ lin = 0, goods = {} })
   check("reconnect cannot reuse the previous connection lineage count",
-    tgoods_errors() == errors + 1 and status().received == 0
+    tgoods_errors() == errors and status().received == 0
     and S.trade_goods == published)
 
   -- Match server paging: goods slices precede the lineage envelope, and full

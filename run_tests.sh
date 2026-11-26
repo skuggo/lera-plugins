@@ -55,6 +55,9 @@ wm_module=$lera_root/scripts/default/wm.lua
 [ -x "$luajit" ] || { printf 'missing %s - build lera first\n' "$luajit" >&2; exit 1; }
 [ -r "$wm_module" ] || { printf 'missing %s - cannot load wm\n' "$wm_module" >&2; exit 1; }
 
+LERA_ROOT=$lera_root "$luajit" tests/session_buttons_test.lua
+LERA_ROOT=$lera_root "$luajit" tests/input_shortcuts_test.lua
+
 LERA_ROOT=$lera_root "$luajit" tests/chat_monitor_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/chat_recording_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/push_notify_test.lua
@@ -82,6 +85,7 @@ LERA_ROOT=$lera_root "$luajit" tests/mercenary_state_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/mercenary_command_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/mercenary_init_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/crafting_refinery_test.lua
+LERA_ROOT=$lera_root "$luajit" tests/crafting_gmcp_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/guild_viking_gmcp_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/guild_viking_gmcp_settlement_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/guild_viking_gmcp_grid_test.lua

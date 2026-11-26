@@ -32,7 +32,7 @@ M.COMPOSITE = {
   COURIER   = { "courier", "courier_tier" },
   SPY       = { "spy", "spy_scouts" },
   VARANG    = { "varang_out", "varang_in" },
-  VFIND     = { "vfind_hall", "vfind_posts", "vfind_offers", "vfind_auctions" },
+  VFIND     = { "vfind_hall", "vfind_posts", "vfind_offers", "vfind_auctions", "rneeds_c" },
   -- Guild.Trade. Three of these are the same depth-limit flattening raidlog
   -- uses: a cart's legs, a queued job's legs and a refinery's grade breakdown
   -- are containers, which a record used as a container element may not hold,
@@ -43,6 +43,9 @@ M.COMPOSITE = {
   TQUEUE    = { "queue", "queue_legs" },
   REFINERY  = { "refinery", "refinery_grades" },
   WSTOCK    = { "wstock", "wstock_cap" },
+  -- Guild.Warehouse. The Matbur (cold larder): a flat header record plus its
+  -- rows in the wstock shape, split because a record may not nest a list.
+  LARDER    = { "larder", "larder_stock" },
   -- Guild.City. MONUMENTS was already declared composite (its cap and its name
   -- list are separate keys) and now has a writer. FARM is the same shape: MIP
   -- packed the meta into the plot list as a "meta|" pseudo-entry, GMCP gives it
@@ -162,6 +165,7 @@ M.COMPOSITE = {
 M.PACKAGE_KEY = {
   war = "BATTLE",
   tradegoods = "TGOODS",
+  tradequeue = "TQUEUE_STREAM",
 }
 
 -- The sub-package a Guild.* package name names, lowercased, or nil.
@@ -182,6 +186,7 @@ local MAP = {
   rbuild = "RBUILD", bdmg = "BDMG", upkeep = "UPKEEP", rupkeep = "RUPKEEP",
   cdtime = "CDTIME", raid = "RAID", heat = "HEAT", patrol = "PATROL",
   builds = "BUILDS", garrison = "GARRISON", buildings = "BUILDINGS",
+  court = "COURT",
   monuments_cap = "MONUMENTS", monuments_list = "MONUMENTS",
   cityplan = "CPLAN", cityplan_terrain = "CPLAN",
   cityplan_buildings = "CPLAN", cityplan_placeable = "CPLAN",
@@ -227,6 +232,10 @@ local MAP = {
   varang_out = "VARANG", varang_in = "VARANG",
   vfind_hall = "VFIND", vfind_posts = "VFIND",
   vfind_offers = "VFIND", vfind_auctions = "VFIND",
+  -- rneeds_c: the budget-safe compact form of rneeds (a rotating window of
+  -- unstaffed buildings, "target:stat[:trait];..."), read by the private
+  -- auto-roster alongside the vfind lists it acts on.
+  rneeds_c = "VFIND",
 
   -- Guild.State. The vitals block routes to the one VITALS writer declared
   -- above; it is the only source now (the output-line triggers are gone).
@@ -293,6 +302,7 @@ local MAP = {
   queue = "TQUEUE", queue_legs = "TQUEUE",
   refinery = "REFINERY", refinery_grades = "REFINERY",
   wstock = "WSTOCK", wstock_cap = "WSTOCK",
+  larder = "LARDER", larder_stock = "LARDER",
   cidle = "CIDLE", cupg = "CUPG",
   routes = "ROUTES", blocks = "BLOCKS",
   market = "MARKET", incoming = "INCOMING", missions = "MISSIONS",

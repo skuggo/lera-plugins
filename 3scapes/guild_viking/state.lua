@@ -56,7 +56,7 @@ local state = {
   vitals_gmcp = false,
   -- City / trade / farm / blot (from mip.viking_extra / send_mip_city)
   carts      = {},   -- { mode, good, village, return_in, amount, halfway_in, quality_pct, cart_id, tier, durability, cap, refit }
-  courier    = { tier = 0, runs = {} },  -- Courier Post: tier + { good, village, return_in, amount, cost, fee }
+  courier    = { tier = 0, runs = {} },  -- Courier Post: tier + { good, village, return_in, amount, cost, fee, gift, rep }
   spy        = { tier = 0, mode = "", village = "", secs = 0, sab_pct = 0, sab_secs = 0, cd_secs = 0, scouts = {} },  -- Shadow-House
   train      = { tier = 0, name = "", stat = "", trained = 0, secs = 0 },  -- Training Yard
   heat       = {},   -- shared lineage heat, values for lineage ids 1..13
@@ -65,6 +65,8 @@ local state = {
   ships      = {},   -- { name, tier, state, target, return_in, ship_id, crew }
   wstock     = {},   -- { good, amount, freshness_pct }
   wh_cap     = nil,  -- real warehouse capacity incl. steward/lager/star bonuses
+  larder     = nil,  -- Matbur header { tier, cap, used, overflow, food, hours } (nil until sent)
+  larder_stock = {}, -- Matbur rows, wstock shape { good, amount, freshness_pct, grade }
   market_orders = {},  -- { id, buyer, good, remaining, price, age_secs }
   vfind = { tier = 0, postings = {}, offers = {}, auctions = {} },
   incoming_fills = {},  -- { good, seller, amount, arrives_in }
@@ -261,6 +263,9 @@ local state = {
 local M = { S = state }
 
 function M.reset_connection()
+  state.trade_queue_count = nil -- server evidence belongs to this connection
+  state.trade_queue_complete = false
+  state.trade_queue_stream, state.trade_queue_revision = nil, nil
   state.combat = false
   state.chain = 0
   state.bsdepth = 0
@@ -276,6 +281,10 @@ function M.reset_connection()
   -- Guild data itself is deliberately preserved across a reconnect, but the
   -- claim that it has ARRIVED this connection is not -- see the field comment.
   state.livestock_seen = false
+  -- Same for the rosters: the private auto-roster acts only once both have
+  -- arrived this connection (handlers/trade.lua, kingdom.lua set these).
+  state.staff_seen = false
+  state.hird_seen = false
   state.herd_connection_epoch = (state.herd_connection_epoch or 0) + 1
   state.herd_observed = {}
   -- The map planes themselves are left standing (a reconnect redraws them on

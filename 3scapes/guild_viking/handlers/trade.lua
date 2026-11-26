@@ -161,7 +161,23 @@ local function write_streamed_tgoods(parts, full)
   end
   local goods = decode_tgoods_records(parts.goods)
   local expected = supplied_expected or tgoods_stream.expected
-  if not expected then error("TGOODS lin_count is required before the first stream") end
+  if not expected then
+    -- A lineage slice before we know how many there are. The server sends
+    -- lin_count only when it changes, so this is what a plugin reload (or a
+    -- writer that missed the first frame) sees on every push until a full
+    -- one: ask for that full Guild resend once a minute, and wait for it,
+    -- instead of erroring on every push.
+    local now = os.time()
+    if (tgoods_stream.resend_at or 0) + 60 <= now
+        and gmcp and type(gmcp.enabled) == "function" and type(gmcp.send) == "function" then
+      local ok, enabled = pcall(gmcp.enabled)
+      if ok and enabled == true then
+        tgoods_stream.resend_at = now
+        pcall(gmcp.send, "Core.Supports.Add", { "Guild 1" })
+      end
+    end
+    return
+  end
 
   local fresh = full
       or supplied_expected ~= nil and supplied_expected ~= tgoods_stream.expected
@@ -237,7 +253,10 @@ end
 local function write_staff(parts)
   if type(parts) ~= "table" then return end
 
-  if parts.staff_total ~= nil then S.staff_total = tonumber(parts.staff_total) or 0 end
+  if parts.staff_total ~= nil then
+    S.staff_total = tonumber(parts.staff_total) or 0
+    S.staff_seen = true   -- a real staff frame arrived (the total defaults to 0)
+  end
   if parts.staff_slices ~= nil then S.staff_slices = tonumber(parts.staff_slices) or 0 end
 
   S.staff_parts = S.staff_parts or {}
@@ -258,6 +277,7 @@ local function write_staff(parts)
         table.insert(S.staff_list, {
           name        = tostring(r.name or ""),
           -- `assigned` -> assigned_to, `stat` -> stat_key, `arrive` -> arrive_at.
+          id          = tonumber(r.id) or 0,  -- for `vdrill <id>` (auto-roster)
           assigned_to = tostring(r.assigned or "0"),
           stat_key    = tostring(r.stat or ""),
           stats       = stats,
@@ -320,6 +340,10 @@ local function write_courier(parts)
           amount    = tonumber(r.amount) or 0,
           cost      = tonumber(r.cost) or 0,
           fee       = tonumber(r.fee) or 0,
+          -- A 'vcourier gift' runner: outbound to `village`, paying `rep`
+          -- on arrival rather than bringing `good` home.
+          gift      = (tonumber(r.gift) or 0) ~= 0,
+          rep       = tonumber(r.rep) or 0,
         })
       end
     end
@@ -361,14 +385,32 @@ end
 -- '!'-separated sections. The server sends the three lists only when the hall
 -- exists, so a frame with no hall carries none of them.
 --
--- The offer and auction records carry more than MIP did (stat, trait, age,
--- post_id, upkeep / stat, skill, trait, age, part). Those are ignored here:
--- nothing renders them, and inventing state for them would be state with no
--- reader.
+-- The offer and auction records carry more than MIP did. The fields the
+-- private auto-roster reads (autoroster.lua, in 3s-lera) are kept: an offer's
+-- stat, trait, age, post_id, upkeep and full stat line (`stats`, the staff
+-- roster's fixed order), and the hall's max_finds (posting slots).
+-- An offer's `stats` string -> { combat = n, ... }, or nil when the server
+-- did not send one (older servers), so a reader can tell "unknown" from 0.
+-- How long an unstaffed-building need survives without being re-sent. The
+-- server rotates six needs per Roster push (~30s), so a list of up to ~40
+-- buildings is fully re-seen well inside this.
+local RNEEDS_TTL = 600
+
+local function offer_stats(str)
+  if type(str) ~= "string" or str == "" then return nil end
+  local out, si = {}, 0
+  for v in str:gmatch("[^,]+") do
+    si = si + 1
+    if STAFF_STAT_ORDER[si] then out[STAFF_STAT_ORDER[si]] = tonumber(v) or 0 end
+  end
+  return out
+end
+
 local function write_vfind(parts)
   if type(parts) ~= "table" then return end
   if type(parts.vfind_hall) == "table" then
     S.vfind.tier = tonumber(parts.vfind_hall.tier) or 0
+    S.vfind.max_postings = tonumber(parts.vfind_hall.max_finds) or S.vfind.tier
   end
   if type(parts.vfind_posts) == "table" then
     local posts = {}
@@ -397,6 +439,12 @@ local function write_vfind(parts)
           haggles    = tonumber(r.haggles) or 0,
           -- `secs` -> expires_in.
           expires_in = tonumber(r.secs) or 0,
+          stat       = tostring(r.stat or "?"),
+          trait      = tostring(r.trait or "0"),
+          age        = tostring(r.age or "?"),
+          post_id    = tonumber(r.post_id) or 0,
+          upkeep     = tonumber(r.upkeep) or 0,
+          stats      = offer_stats(r.stats),
         })
       end
     end
@@ -413,10 +461,42 @@ local function write_vfind(parts)
           my_bid    = tonumber(r.my_bid) or 0,
           -- `secs` -> closes_in on this one, not expires_in.
           closes_in = tonumber(r.secs) or 0,
+          -- Read by the private auto-roster's bidding: the specialty stat and
+          -- the recruit's skill in it, trait, age, which of OUR postings put
+          -- us in the auction (`part`), and the full stat line.
+          stat      = tostring(r.stat or "?"),
+          skill     = tonumber(r.skill) or 0,
+          trait     = tostring(r.trait or "0"),
+          age       = tostring(r.age or "?"),
+          part      = tonumber(r.part) or 0,
+          stats     = offer_stats(r.stats),
         })
       end
     end
     S.vfind.auctions = auctions
+  end
+  -- rneeds_c: at most six "target:stat[:trait]" needs per push, rotating
+  -- through the full list. Accumulated by target, each stamped when last
+  -- seen; a need not repeated for RNEEDS_TTL seconds (it was staffed, or the
+  -- building is gone) drops out. An empty string means nothing is unstaffed.
+  if parts.rneeds_c ~= nil then
+    local now = os.time()
+    S.rneeds = S.rneeds or {}
+    local str = tostring(parts.rneeds_c)
+    if str == "" then
+      S.rneeds = {}
+    else
+      for entry in str:gmatch("[^;]+") do
+        local target, stat, trait = entry:match("^([^:]+):([^:]+):?([^:]*)$")
+        if target then
+          S.rneeds[target] = { target = target, stat = stat,
+                               trait = (trait ~= "" and trait) or "0", seen = now }
+        end
+      end
+    end
+    for t, n in pairs(S.rneeds) do
+      if now - (n.seen or 0) > RNEEDS_TTL then S.rneeds[t] = nil end
+    end
   end
 end
 
@@ -558,28 +638,10 @@ local function write_carts(parts)
   end
 end
 
--- queue + queue_legs. A queued job's displayed mode/good/amount/village are
--- its FIRST leg's -- MIP had no other way to express it and the pages read it
--- that way -- so a job whose legs did not arrive has nothing to show and is
--- skipped, exactly as the MIP handler skipped a job that parsed no legs.
+-- Legacy queue headers/details remain readable, but an incomplete refresh
+-- preserves the last complete display. New servers stream Guild.TradeQueue.
 local function write_queue(parts)
-  if type(parts) ~= "table" then return end
-  if type(parts.queue) ~= "table" then return end
-  local legs_by_job = group_by(parts.queue_legs, "job")
-  S.trade_queue = {}
-  for _, r in ipairs(parts.queue) do
-    if type(r) == "table" then
-      local legs = leg_records(legs_by_job[r.job])
-      if #legs > 0 then
-        table.insert(S.trade_queue, {
-          mode = legs[1].mode, good = legs[1].good,
-          amount = legs[1].amount, village = legs[1].village,
-          escort = tonumber(r.escort) or 0,
-          legs = legs,
-        })
-      end
-    end
-  end
+  require("trade_queue").legacy(parts)
 end
 
 -- cidle. `slot` is the cart id; MIP called the same number `cid`. `horses` is
@@ -805,6 +867,42 @@ local function write_wstock(parts)
   end
 end
 
+-- larder + larder_stock: the Matbur (cold larder), a settler-only food store.
+-- The header is flat ({tier, cap, used, overflow, food, hours}; hours -1 means
+-- no settlers to feed) and the rows have the wstock shape, so the City page
+-- draws them with the warehouse's own row code. The server leaves both keys
+-- out while no Matbur is built; the page gates on the building, so a Matbur
+-- that is demolished later never shows stale rows.
+local function write_larder(parts)
+  if type(parts) ~= "table" then return end
+  if type(parts.larder) == "table" then
+    local h = parts.larder
+    S.larder = {
+      tier     = tonumber(h.tier) or 0,
+      cap      = tonumber(h.cap) or 0,
+      used     = tonumber(h.used) or 0,
+      overflow = (tonumber(h.overflow) or 0) ~= 0,
+      food     = tonumber(h.food) or 0,
+      hours    = tonumber(h.hours) or -1,
+    }
+  end
+  if type(parts.larder_stock) == "table" then
+    S.larder_stock = {}
+    for _, r in ipairs(parts.larder_stock) do
+      if #S.larder_stock >= 50 then break end
+      if type(r) == "table" and r.good ~= nil then
+        local grade = r.grade ~= nil and tostring(r.grade) or ""
+        table.insert(S.larder_stock, {
+          good          = tostring(r.good),
+          amount        = tonumber(r.amount) or 0,
+          freshness_pct = tonumber(r.pct) or 100,
+          grade         = (grade ~= "") and grade or nil,
+        })
+      end
+    end
+  end
+end
+
 -- ---------------------------------------------------------------------------
 -- Guild.City writers that live here, beside their MIP twins
 -- ---------------------------------------------------------------------------
@@ -881,6 +979,7 @@ M._gmcp = {
   VFIND    = write_vfind,
   CARTS    = write_carts,
   TQUEUE   = write_queue,
+  TQUEUE_STREAM = function(parts) require("trade_queue").stream(parts) end,
   CIDLE    = write_cidle,
   CUPG     = write_cupg,
   ROUTES   = write_routes,
@@ -889,6 +988,7 @@ M._gmcp = {
   MARKET   = write_market,
   INCOMING = write_incoming,
   WSTOCK   = write_wstock,
+  LARDER   = write_larder,
   RBUILD   = write_rbuild,
   UPKEEP   = write_upkeep,
   RUPKEEP  = write_rupkeep,

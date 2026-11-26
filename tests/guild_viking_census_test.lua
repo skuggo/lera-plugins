@@ -176,11 +176,11 @@ local EXPECTED_GMCP_WRITERS = {
   "STAFF", "BONDS", "TRAIN", "COURIER", "SPY", "VFIND", "HIRD", "THRALLS",
   "THRALL_FOLLOWER", "VARANG",
   -- Guild.Trade (10) and Guild.TradeGoods (1, split per lineage server-side)
-  "CARTS", "TQUEUE", "CIDLE", "CUPG", "ROUTES", "BLOCKS", "REFINERY", "MARKET",
+  "CARTS", "TQUEUE", "TQUEUE_STREAM", "CIDLE", "CUPG", "ROUTES", "BLOCKS", "REFINERY", "MARKET",
   "INCOMING", "WSTOCK", "TGOODS",
   -- Guild.City (21, including the city plan -- one composite where MIP spread
   -- it over CPLAN/CPT/CPB/CPU/CPP with a commit protocol)
-  "BUILDS", "BUILDINGS", "MONUMENTS", "BLOT", "FARM", "DCYCLE", "NEXTTICK",
+  "BUILDS", "BUILDINGS", "COURT", "MONUMENTS", "BLOT", "FARM", "DCYCLE", "NEXTTICK",
   "CDTIME", "PRODUCTION", "ERRAND", "MISSIONS", "RBUILD", "UPKEEP", "RUPKEEP",
   "HEAT", "BDMG", "RAID", "PATROL", "GARRISON", "WEATHER", "CPLAN",
   -- Guild.Voyage (19, the Sea Chart included; VRELICS is a composite over
@@ -196,6 +196,8 @@ local EXPECTED_GMCP_WRITERS = {
   -- Guild.State (4 -- its hp/points/gxp/ledung groups have no MIP twin and are
   -- owned by combat.lua's protocol-independent triggers)
   "DALER", "GOD_POWER", "VMREG", "VMNEW",
+  -- Guild.Warehouse's Matbur (1, a composite over larder/larder_stock)
+  "LARDER",
 }
 
 local function collect_gmcp_writers()
