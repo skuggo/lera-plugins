@@ -1213,6 +1213,80 @@ function M.link_failed(from, to)
   for _, link in ipairs(find_links(from, to)) do link.fails = link.fails + 1 end
 end
 
+-- Forget area `name`: its rooms, the links and waypoints into or out of
+-- them, and its record. False when there is no such area.
+function M.forget_area(name)
+  local a = map.areas[name]
+  if not a then return false end
+  for id in pairs(a.rooms) do
+    map.rooms[id] = nil
+    map.links[id] = nil
+    if map.current_room_id == id then map.current_room_id = nil end
+  end
+  for from, list in pairs(map.links) do
+    local kept = {}
+    for _, link in ipairs(list) do
+      if not a.rooms[link.to] then kept[#kept + 1] = link end
+    end
+    map.links[from] = #kept > 0 and kept or nil
+  end
+  for wp, rid in pairs(map.waypoints) do
+    if a.rooms[rid] then map.waypoints[wp] = nil end
+  end
+  map.areas[name] = nil
+  save_map()
+  return true
+end
+
+-- Area `name` as plain data: its record, rooms and learned links.
+function M.export_area(name)
+  local a = map.areas[name]
+  if not a then return nil end
+  local out = { format = "atlas-area", version = 1, rooms = {}, links = {},
+    area = { name = name, mode = a.mode, display = a.display, notes = a.notes,
+      submaps = a.submaps, hand = a.hand, first_seen = a.first_seen, last_seen = a.last_seen } }
+  for id in pairs(a.rooms) do
+    local r = map.rooms[id]
+    out.rooms[id] = { name = r.name, exits = r.exits, connections = r.connections,
+      x = r.x, y = r.y, layer = r.layer, last_seen = r.last_seen }
+    if map.links[id] then out.links[id] = map.links[id] end
+  end
+  return out
+end
+
+-- Load an area exported by export_area; its rooms replace any of the same
+-- id. Returns the area name, or nil and why.
+function M.import_area(data)
+  if type(data) ~= "table" or data.format ~= "atlas-area" or type(data.area) ~= "table"
+      or type(data.area.name) ~= "string" or type(data.rooms) ~= "table" then
+    return nil, "not an exported area map"
+  end
+  local name = data.area.name
+  local a = ensure_area(name)
+  a.mode = MODES[data.area.mode] and data.area.mode or "fixed"
+  a.display, a.notes, a.hand = data.area.display, data.area.notes, data.area.hand
+  a.submaps = type(data.area.submaps) == "table" and data.area.submaps or {}
+  a.first_seen = data.area.first_seen or a.first_seen
+  a.last_seen = data.area.last_seen or a.last_seen
+  for id, r in pairs(data.rooms) do
+    id = tonumber(id)
+    if id and type(r) == "table" then
+      map.rooms[id] = { id = id, name = tostring(r.name or "Unknown"), area = name,
+        exits = type(r.exits) == "table" and r.exits or {},
+        connections = type(r.connections) == "table" and r.connections or {},
+        x = tonumber(r.x) or 0, y = tonumber(r.y) or 0, layer = r.layer or "default",
+        virtual = false, last_seen = tonumber(r.last_seen) or 0 }
+      file_room(id, map.rooms[id])
+    end
+  end
+  for from, list in pairs(type(data.links) == "table" and data.links or {}) do
+    from = tonumber(from)
+    if from and type(list) == "table" then map.links[from] = list end
+  end
+  save_map()
+  return name
+end
+
 -- The mode `area` looks like it needs, and why. The player confirms it.
 function M.suggest_mode(area)
   local a = map.areas[area]

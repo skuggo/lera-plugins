@@ -9,6 +9,7 @@
 -- without the GUI's vector drawing gets mapview's text map instead.
 local layout = require("atlas_layout")
 local view = require("atlas_view")
+local library = require("atlas_library")
 
 local M = {}
 M.name = "atlas"
@@ -246,30 +247,92 @@ local function toggle_popup()
   end
 end
 
+local library_open = false
+
+local function toggle_library(q)
+  local ok, wm = pcall(require, "wm")
+  library.set_query(q)
+  if not ok then return end
+  if library_open and wm.popup.is_open() then
+    wm.popup.close()
+    library_open = false
+  end
+  wm.popup.open(library, { title = "Atlas library", width = 0.7, height = 0.6,
+    on_close = function() library_open = false end })
+  library_open = true
+end
+
+-- Where /atlas export writes an area: beside the plugin's store.
+local function export_path(area)
+  local dir = (store and store.path and store.path()) or "."
+  return dir .. "/atlas-" .. area:gsub("[^%w%-_]", "_") .. ".lua"
+end
+
+local function export_area(area)
+  local text = library.export(area)
+  if not text then return "[atlas] no map of " .. area end
+  local path = export_path(area)
+  local f = io.open(path, "w")
+  if not f then return "[atlas] cannot write " .. path end
+  f:write(text)
+  f:close()
+  return "[atlas] " .. area .. " exported to " .. path
+end
+
+local function import_file(path)
+  local f = io.open(path, "r")
+  if not f then return "[atlas] cannot read " .. path end
+  local text = f:read("*a")
+  f:close()
+  local name, err = library.import(text)
+  if not name then return "[atlas] import failed: " .. tostring(err) end
+  redraw()
+  return "[atlas] imported " .. name
+end
+
+-- /atlas [library [search]|pin <area>|follow|top|forget <area>|export <area>|
+-- import <file>]; returns what it reports.
 local function handle_command(args)
   local words = {}
   for word in tostring(args or ""):gmatch("%S+") do words[#words + 1] = word end
   local cmd = words[1]
+  local rest = #words > 1 and table.concat(words, " ", 2) or nil
+  local said = nil
   if cmd == "follow" or cmd == "unpin" then
     M.unpin()
   elseif cmd == "top" then
     KEYS["alt-t"]()
     redraw()
-  elseif cmd == "pin" and words[2] then
-    M.pin(table.concat(words, " ", 2), nil)
+  elseif cmd == "pin" and rest then
+    M.pin(rest, nil)
+  elseif cmd == "library" or cmd == "find" then
+    toggle_library(rest)
+  elseif cmd == "forget" and rest then
+    said = library.forget(rest) and ("[atlas] forgot " .. rest) or ("[atlas] no map of " .. rest)
+    redraw()
+  elseif cmd == "export" and rest then
+    said = export_area(rest)
+  elseif cmd == "import" and rest then
+    said = import_file(rest)
   else
     toggle_popup()
   end
+  if said then print(said) end
+  return said
 end
+
+M.command = handle_command
 
 local function register_command()
   if not command then return end
   local id = command.register({
     name = "/atlas",
-    usage = "/atlas [pin <area>|follow|top]",
+    usage = "/atlas [library [search]|pin <area>|follow|top|forget <area>|export <area>|"
+      .. "import <file>]",
     summary = "Area maps in 3D",
-    description = "Opens the area map. 'pin' keeps one area on show, 'follow' goes back "
-      .. "to the area you stand in, 'top' gives the flat top view.",
+    description = "Opens the area map. 'library' lists every mapped area, 'pin' keeps one "
+      .. "area on show, 'follow' goes back to the area you stand in, 'top' gives the flat "
+      .. "top view. 'forget' drops an area's map; 'export' and 'import' share one as a file.",
     accepts_args = true,
     handler = handle_command,
   })

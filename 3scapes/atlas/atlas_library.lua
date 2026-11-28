@@ -1,0 +1,300 @@
+-- atlas_library: every mapped area, searchable, with export and import.
+--
+-- Each entry carries its room count, the share of its rooms explored
+-- (visited rooms against those plus the rooms seen through an exit), its
+-- last visit, map mode, notes and submaps. Picking one pins it in the atlas
+-- panel. An export is a plain Lua table literal; import reads it back with
+-- a parser that accepts only tables, strings, numbers and booleans, so a
+-- map file can never run code.
+local layout = require("atlas_layout")
+
+local M = {}
+
+local function mapper()
+  return plugin.get("mapper")
+end
+
+local query = nil   -- the library popup's search
+local shown_rows = {}
+
+-- Visited rooms against visited plus seen-through-an-exit.
+local function explored(m, a)
+  local visited, seen = 0, {}
+  for id in pairs(a.rooms) do
+    visited = visited + 1
+    local room = m.get_room(id)
+    for _, dest in pairs(room and room.connections or {}) do
+      if not a.rooms[dest] and not m.get_room(dest) then seen[dest] = true end
+    end
+  end
+  local unvisited = 0
+  for _ in pairs(seen) do unvisited = unvisited + 1 end
+  if visited + unvisited == 0 then return 0 end
+  return visited / (visited + unvisited)
+end
+
+local function matches(a, q)
+  if not q or q == "" then return true end
+  q = q:lower()
+  -- Not ipairs over {name, display, notes}: a missing display name would
+  -- end the loop before the notes.
+  for _, key in ipairs({ "name", "display", "notes" }) do
+    local field = a[key]
+    if type(field) == "string" and field:lower():find(q, 1, true) then return true end
+  end
+  return false
+end
+
+-- The areas matching `q` (name, display name or notes), last visited first.
+function M.entries(q)
+  local m = mapper()
+  if not m or not m.areas then return {} end
+  local out = {}
+  for _, name in ipairs(m.areas()) do
+    local a = m.get_area(name)
+    if a and matches(a, q) then
+      local count = 0
+      for _ in pairs(a.rooms) do count = count + 1 end
+      local subs = {}
+      local l = count > 0 and layout.build(name)
+      for _, info in pairs(l and l.submaps or {}) do subs[#subs + 1] = info.label end
+      table.sort(subs)
+      out[#out + 1] = { name = name, display = a.display, rooms = count,
+        explored = explored(m, a), last_seen = a.last_seen or 0, mode = a.mode,
+        notes = a.notes, submaps = subs }
+    end
+  end
+  table.sort(out, function(x, y)
+    if x.last_seen ~= y.last_seen then return x.last_seen > y.last_seen end
+    return x.name < y.name
+  end)
+  return out
+end
+
+-- Bring area `name` up in the atlas panel and keep it there.
+function M.pick(name)
+  local atlas = plugin.get("atlas") or package.loaded["init"]
+  if atlas and atlas.pin then atlas.pin(name, nil) end
+end
+
+function M.forget(name)
+  local m = mapper()
+  return m and m.forget_area and m.forget_area(name) or false
+end
+
+-- Export ----------------------------------------------------------------
+
+local function serialize(v, indent, out)
+  local t = type(v)
+  if t == "string" then
+    out[#out + 1] = string.format("%q", v)
+  elseif t == "number" or t == "boolean" then
+    out[#out + 1] = tostring(v)
+  elseif t == "table" then
+    local keys = {}
+    for k in pairs(v) do keys[#keys + 1] = k end
+    table.sort(keys, function(a, b)
+      if type(a) == type(b) then return a < b end
+      return type(a) == "number"
+    end)
+    out[#out + 1] = "{\n"
+    for _, k in ipairs(keys) do
+      local kv = v[k]
+      local kt, vt = type(k), type(kv)
+      if (kt == "string" or kt == "number") and vt ~= "function" and vt ~= "userdata" then
+        out[#out + 1] = indent .. "  ["
+        serialize(k, "", out)
+        out[#out + 1] = "] = "
+        serialize(kv, indent .. "  ", out)
+        out[#out + 1] = ",\n"
+      end
+    end
+    out[#out + 1] = indent .. "}"
+  else
+    out[#out + 1] = "nil"
+  end
+end
+
+-- Area `name` as text to save or share; nil when there is no such area.
+function M.export(name)
+  local m = mapper()
+  local data = m and m.export_area and m.export_area(name)
+  if not data then return nil end
+  local out = {}
+  serialize(data, "", out)
+  return table.concat(out)
+end
+
+-- Import: a parser for plain data only ------------------------------------
+
+local function parser(text)
+  local pos = 1
+  local p = {}
+  local function skip()
+    while true do
+      local s, e = text:find("^%s+", pos)
+      if s then pos = e + 1 end
+      local c1, c2 = text:find("^%-%-[^\n]*", pos)
+      if c1 then pos = c2 + 1 elseif not s then return end
+    end
+  end
+  local function fail(what) error({ atlas_parse = what .. " at " .. pos }, 0) end
+  function p.value()
+    skip()
+    local c = text:sub(pos, pos)
+    if c == "{" then return p.table() end
+    if c == '"' or c == "'" then return p.string() end
+    local num = text:match("^%-?%d+%.?%d*[eE]?[%-+]?%d*", pos)
+    if num and num ~= "" and num ~= "-" then
+      pos = pos + #num
+      return tonumber(num) or fail("bad number")
+    end
+    for word, val in pairs({ ["true"] = true, ["false"] = false }) do
+      if text:sub(pos, pos + #word - 1) == word then
+        pos = pos + #word
+        return val
+      end
+    end
+    fail("unexpected input")
+  end
+  function p.string()
+    local q = text:sub(pos, pos)
+    local out = {}
+    pos = pos + 1
+    while pos <= #text do
+      local c = text:sub(pos, pos)
+      if c == q then
+        pos = pos + 1
+        return table.concat(out)
+      elseif c == "\\" then
+        local n = text:sub(pos + 1, pos + 1)
+        local esc = { n = "\n", t = "\t", r = "\r", ["\\"] = "\\", ['"'] = '"', ["'"] = "'",
+          ["\n"] = "\n" }
+        local d = text:match("^%d%d?%d?", pos + 1)
+        if d then
+          out[#out + 1] = string.char(tonumber(d) % 256)
+          pos = pos + 1 + #d
+        elseif esc[n] then
+          out[#out + 1] = esc[n]
+          pos = pos + 2
+        else
+          fail("bad escape")
+        end
+      else
+        out[#out + 1] = c
+        pos = pos + 1
+      end
+    end
+    fail("unfinished string")
+  end
+  function p.table()
+    pos = pos + 1
+    local t, n = {}, 0
+    while true do
+      skip()
+      local c = text:sub(pos, pos)
+      if c == "}" then
+        pos = pos + 1
+        return t
+      end
+      local key
+      if c == "[" then
+        pos = pos + 1
+        key = p.value()
+        skip()
+        if text:sub(pos, pos) ~= "]" then fail("expected ]") end
+        pos = pos + 1
+        skip()
+        if text:sub(pos, pos) ~= "=" then fail("expected =") end
+        pos = pos + 1
+      else
+        local ident = text:match("^[%a_][%w_]*", pos)
+        local after = ident and text:match("^%s*=", pos + #ident)
+        if ident and after and ident ~= "true" and ident ~= "false" then
+          key = ident
+          pos = pos + #ident + #after
+        end
+      end
+      local v = p.value()
+      if key == nil then
+        n = n + 1
+        key = n
+      end
+      t[key] = v
+      skip()
+      local sep = text:sub(pos, pos)
+      if sep == "," or sep == ";" then pos = pos + 1 elseif sep ~= "}" then fail("expected , or }") end
+    end
+  end
+  function p.parse()
+    local v = p.value()
+    skip()
+    if pos <= #text then fail("trailing input") end
+    return v
+  end
+  return p
+end
+
+-- Read an export back in. Returns the area name, or nil and why.
+function M.import(text)
+  if type(text) ~= "string" then return nil, "nothing to import" end
+  local ok, data = pcall(function() return parser(text).parse() end)
+  if not ok then
+    return nil, type(data) == "table" and data.atlas_parse or tostring(data)
+  end
+  local m = mapper()
+  if not m or not m.import_area then return nil, "mapper is not loaded" end
+  return m.import_area(data)
+end
+
+-- The library popup -------------------------------------------------------
+
+function M.set_query(q)
+  query = q
+end
+
+function M.rows()
+  return shown_rows
+end
+
+local function age(seconds)
+  if seconds < 3600 then return math.floor(seconds / 60) .. "m" end
+  if seconds < 86400 then return math.floor(seconds / 3600) .. "h" end
+  return math.floor(seconds / 86400) .. "d"
+end
+
+-- One line per area: name, rooms, explored, last visit, mode; submaps
+-- indented under their area.
+function M.render(rect)
+  local x, y, w, h
+  if type(rect.x) == "function" then x, y, w, h = rect:x(), rect:y(), rect:w(), rect:h()
+  else x, y, w, h = rect.x, rect.y, rect.w, rect.h end
+  ui.box(rect, "single", query and ("Atlas library: " .. query) or "Atlas library")
+  shown_rows = {}
+  local now = lera.time()
+  for _, e in ipairs(M.entries(query)) do
+    shown_rows[#shown_rows + 1] = { name = e.name }
+    local line = string.format("%-24s %5d rooms %3d%%  %4s  %s",
+      (e.display or e.name):sub(1, 24), e.rooms, math.floor(e.explored * 100 + 0.5),
+      age(now - e.last_seen), e.mode)
+    if e.notes then line = line .. "  " .. e.notes end
+    for _, sub in ipairs(e.submaps) do
+      shown_rows[#shown_rows + 1] = { name = e.name, submap = sub, text = "    > " .. sub }
+    end
+    shown_rows[#shown_rows - #e.submaps].text = line
+  end
+  for i, row in ipairs(shown_rows) do
+    if i > h - 2 then break end
+    ui.text(ui.rect(x + 1, y + i, w - 2, 1), row.text:sub(1, w - 2))
+  end
+end
+
+-- A click on a row brings its area up in the panel.
+function M.on_pointer(event)
+  if event.kind ~= "up" or event.button ~= "left" then return event.kind == "down" end
+  local row = shown_rows[event.y]
+  if row then M.pick(row.name) end
+  return true
+end
+
+return M
