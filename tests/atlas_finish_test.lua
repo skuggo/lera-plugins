@@ -39,6 +39,14 @@ local fake_speedwalk = {
 }
 local reboot_left = 7200
 local fake_mudstatus = { reboot_left = function() return reboot_left end }
+local gmcp_handlers = {}
+gmcp = {
+  on = function(pkg, fn) gmcp_handlers[#gmcp_handlers + 1] = { pkg = pkg, fn = fn }; return #gmcp_handlers end,
+  remove = function(id) gmcp_handlers[id] = nil end,
+}
+local function deliver(pkg, data)
+  for _, h in pairs(gmcp_handlers) do if h.pkg == pkg then h.fn(pkg, data) end end
+end
 plugin = { get = function(name)
   if name == "roominfo" then return fake_roominfo end
   if name == "mudstatus" then return fake_mudstatus end
@@ -139,6 +147,11 @@ print = function() end
 atlas.command("go inn")
 print = real_print
 check("go_walks_to_a_waypoint", sent[1] == "w", tostring(sent[1]))
+print = function() end
+deliver("Char.Combat", { attacker = "a goblin", attacker_hp = 90, rounds = 1 })
+print = real_print
+check("char_combat_stops_a_map_walk", not require("atlas_route").is_walking())
+deliver("Char.Combat", { attacker = "" })
 -- Leave no walk running: the mapper learns nothing while one is.
 print = function() end
 require("atlas_route").stop()

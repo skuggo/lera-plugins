@@ -99,10 +99,11 @@ check("loads without touching mip", load_ok, load_err)
 -- Kills: keeping the movement-tracking hooks. Their only purpose was to
 -- correlate a typed direction with the next room report, which destinations
 -- make unnecessary.
--- on_input is back for one job only: learning hidden and special links
--- (tests/mapper_links_test.lua). It must not move or position rooms.
+-- on_input and on_send are back for one job only: learning hidden and special
+-- links (tests/mapper_links_test.lua). They must not move or position rooms,
+-- and on_send must never change or block what goes out.
 check("on_input only learns links", type(mp.on_input) == "function")
-check("no on_send hook", mp.on_send == nil)
+check("on_send passes every send through", mp.on_send("north") == "north")
 check("no on_line hook", mp.on_line == nil)
 
 -- ---- mapping mode retired ---------------------------------------------------

@@ -202,6 +202,16 @@ at(3010.5)
 enter(33, "Loft", "Wood", {}, {})
 check("a_client_sent_command_spoils_a_typed_one", #mp.links(32) == 0)
 
+-- Every automated send (triggers, autostepper, walkers) passes on_send:
+-- it goes out unchanged and spoils a typed command before it.
+at(3020)
+enter(34, "Well", "Wood", {}, {})
+mp.on_input("look")
+check("on_send_lets_the_command_through", mp.on_send("climb rope") == "climb rope")
+at(3020.5)
+enter(35, "Shaft", "Wood", {}, {})
+check("an_automated_send_spoils_a_typed_command", #mp.links(34) == 0)
+
 mp.save()
 local mp2 = fresh(stored)
 check("links_survive_a_reload", #mp2.links(20) == 1 and mp2.links(20)[1].fails == 2)
