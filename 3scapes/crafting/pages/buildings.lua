@@ -7,7 +7,7 @@ local state = require("state")
 
 local C = pagelib.C
 local M = {}
-local REALMS = { "Chaos", "Fantasy", "Science", "Global" }
+local REALMS = { "Chaos", "Fantasy", "Science", "Global", "Other" }
 local LEGACY_MAX_TIER = 5
 
 local function tier_color(t)
@@ -80,7 +80,7 @@ local function add_unbuilt(lines, actions, width, s, entries)
   local heading = false
   for _, realm in ipairs(REALMS) do
     local plans = groups[realm]
-    if #plans > 0 then
+    if plans and #plans > 0 then
       if not heading then
         lines[#lines + 1] = ""
         lines[#lines + 1] = pagelib.header(width, "Unbuilt Buildings")
@@ -136,9 +136,13 @@ function M.lines(width)
   for _, b in ipairs(s.builds) do entry(b.building or "?").build = b end
   table.sort(names)
 
-  local rows, buttons, plans = {}, {}, {}
+  local plans, groups = {}, {}
+  for _, realm in ipairs(REALMS) do groups[realm] = { rows = {}, buttons = {} } end
   for _, plan in ipairs(s.build_plans) do plans[plan.name] = plan end
   for _, name in ipairs(names) do
+    local plan = plans[name]
+    local group = (plan and groups[plan.realm]) or groups.Other
+    local rows, buttons = group.rows, group.buttons
     local b = entries[name]
     local current = b.tier and (tier_color(b.tier) .. "T" .. b.tier .. pagelib.RESET) or "-"
     local target = b.build and b.build.tier or b.pending
@@ -149,12 +153,18 @@ function M.lines(width)
     rows[#rows + 1] = { label, current, target and ("T" .. target) or "-", status, timer, "" }
     buttons[#rows] = button
   end
-  if #rows > 0 then
+  if #names > 0 then
     add(pagelib.header(width, "Buildings"))
-    pagelib.add_table(lines, width, {
-      { title = "Building", w = "*" }, { title = "Tier", w = 6 }, { title = "Target", w = 7 },
-      { title = "Status", w = 20 }, { title = "Completion", w = 25 }, { title = "Action", w = 11 },
-    }, rows, actions, buttons)
+    for _, realm in ipairs(REALMS) do
+      local group = groups[realm]
+      if #group.rows > 0 then
+        add(pagelib.header(width, realm, pagelib.REALM_COLOR[realm]))
+        pagelib.add_table(lines, width, {
+          { title = "Building", w = "*" }, { title = "Tier", w = 6 }, { title = "Target", w = 7 },
+          { title = "Status", w = 20 }, { title = "Completion", w = 25 }, { title = "Action", w = 11 },
+        }, group.rows, actions, group.buttons)
+      end
+    end
   end
   add_unbuilt(lines, actions, width, s, entries)
 
