@@ -16,7 +16,25 @@ local map = {
   current_layer = "default",
   waypoints = {},       -- name -> room_id
   areas = {},           -- name -> area table (see ensure_area)
+  -- from room id -> list of learned links {to, command, kind, boot,
+  -- learned_at, fails}; kind is "hidden" (an unlisted direction) or
+  -- "special" (any other command).
+  links = {},
+  boot = 1,             -- boot counter, see current_boot
+  boot_end = nil,       -- predicted reboot moment of the current boot
 }
+
+-- A command followed within this many seconds by a room change, with no
+-- other command between, teaches a link.
+local LEARN_WINDOW = 2
+-- Two failed walks take a link out of use until it is walked again.
+local MAX_FAILS = 2
+-- A predicted reboot this much later than the last one is a new boot: a
+-- fresh countdown after a reboot.
+local BOOT_JUMP = 1800
+-- The player's last command, waiting for a room change: {command, at, from,
+-- several}. `several` is set when another command came within the window.
+local pending = nil
 
 -- Rooms whose Room.Info names no area are kept together under this name.
 local UNGROUPED = "Ungrouped"
@@ -138,6 +156,8 @@ local has_store = (type(store) == "table" and type(store.get) == "function")
 
 local function save_map()
   if not has_store then return end
+  local saved_links = {}
+  for from, list in pairs(map.links) do saved_links[tostring(from)] = list end
 
   local save_data = {
     version = 2,
@@ -145,6 +165,9 @@ local function save_map()
     areas = {},
     current_layer = map.current_layer,
     waypoints = map.waypoints,
+    links = saved_links,
+    boot = map.boot,
+    boot_end = map.boot_end,
   }
   -- Area membership is not saved: it is rebuilt from each room's area.
   for name, a in pairs(map.areas) do
@@ -201,6 +224,12 @@ local function load_map()
 
   map.current_layer = data.current_layer or "default"
   map.waypoints = data.waypoints or {}
+  map.boot, map.boot_end = data.boot or 1, data.boot_end
+  map.links = {}
+  for from, list in pairs(type(data.links) == "table" and data.links or {}) do
+    local id = tonumber(from)
+    if id and type(list) == "table" then map.links[id] = list end
+  end
 
   -- Version 2 saves carry area settings; a version 1 save has none and gets
   -- its areas from the names its rooms carry, below.
@@ -259,6 +288,74 @@ end
 --------------------------------------------------------------------------------
 -- Room Processing (fed by roominfo's GMCP Room.Info snapshot)
 --------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+-- Boots and learned links
+--------------------------------------------------------------------------------
+
+local learn_from_move
+
+-- The current boot number. mudstatus counts down to the next reboot; the
+-- moment it predicts stays put within one boot, so a moment much later than
+-- the saved one means the mud rebooted and the countdown started again.
+-- Without mudstatus the boot never moves.
+local function current_boot()
+  local ms = plugin.get("mudstatus")
+  local left = ms and ms.reboot_left and ms.reboot_left()
+  if type(left) ~= "number" then return map.boot end
+  local predicted = lera.time() + left
+  if not map.boot_end then
+    map.boot_end = predicted
+  elseif predicted > map.boot_end + BOOT_JUMP then
+    map.boot = map.boot + 1
+    map.boot_end = predicted
+  end
+  return map.boot
+end
+
+-- Commands that are directions: an unlisted one is a hidden exit.
+local DIRECTIONS = {
+  n = true, s = true, e = true, w = true, ne = true, nw = true, se = true, sw = true,
+  u = true, d = true, up = true, down = true, ["in"] = true, out = true,
+}
+
+local function is_listed(room, command)
+  local short = normalize_dir(command)
+  if short == "up" then short = "u" elseif short == "down" then short = "d" end
+  for _, dir in ipairs(room.exits or {}) do
+    if dir == short or dir == command then return true end
+  end
+  return false
+end
+
+-- Record (or refresh) the link from -> to by `command`. Walking a link
+-- again clears its failures.
+local function add_link(from, to, command, kind)
+  local list = map.links[from] or {}
+  map.links[from] = list
+  for _, link in ipairs(list) do
+    if link.to == to and link.command == command then
+      link.kind, link.boot, link.learned_at, link.fails = kind, current_boot(), lera.time(), 0
+      return
+    end
+  end
+  list[#list + 1] = { to = to, command = command, kind = kind, boot = current_boot(),
+    learned_at = lera.time(), fails = 0 }
+end
+
+-- A room change from `from` to `to`: learn a link when the player's own
+-- command, alone and within the window, led here by no listed exit.
+-- Teleports, deaths, summons and follows come with no such command.
+learn_from_move = function(from, to)
+  local p = pending
+  pending = nil
+  if not p or p.several or not from or from == to or p.from ~= from then return end
+  if lera.time() - p.at > LEARN_WINDOW then return end
+  local room = map.rooms[from]
+  if not room or is_listed(room, p.command) then return end
+  local kind = DIRECTIONS[normalize_dir(p.command)] and "hidden" or "special"
+  add_link(from, to, p.command, kind)
+end
 
 -- Core room processing logic - called when we detect a room change
 local function process_room(rid, name, exits, destinations, area)
@@ -355,6 +452,8 @@ local function process_room(rid, name, exits, destinations, area)
       room.connections[normalize_dir(dir)] = dest
     end
   end
+
+  learn_from_move(map.current_room_id, rid)
 
   -- Position the room on first sight, relative to where we came from.
   local previous_id = map.current_room_id
@@ -991,6 +1090,7 @@ end
 function M.clear()
   map.rooms = {}
   map.areas = {}
+  map.links = {}
   map.current_room_id = nil
   map.current_layer = "default"
   map.waypoints = {}
@@ -1045,6 +1145,69 @@ local function all_single_steps(a)
     end
   end
   return true
+end
+
+-- The player typed a command: it may be the one that moves them.
+function M.on_input(text)
+  local command = tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", ""):lower()
+  if command == "" then return end
+  local now = lera.time()
+  if pending and now - pending.at <= LEARN_WINDOW then
+    pending.several, pending.at = true, now
+    return
+  end
+  pending = { command = command, at = now, from = map.current_room_id, several = false }
+end
+
+function M.current_boot()
+  return current_boot()
+end
+
+-- The learned links out of `room_id`. Each carries `usable`: false after two
+-- failed walks, or in a per_boot area when it was learned in another boot.
+function M.links(room_id)
+  local out = {}
+  local room = map.rooms[room_id]
+  local area = room and map.areas[room.area or UNGROUPED]
+  local boot = current_boot()
+  for _, link in ipairs(map.links[room_id] or {}) do
+    local copy = {}
+    for k, v in pairs(link) do copy[k] = v end
+    copy.usable = link.fails < MAX_FAILS
+      and not (area and area.mode == "per_boot" and link.boot ~= boot)
+    out[#out + 1] = copy
+  end
+  return out
+end
+
+local function find_links(from, to)
+  local found = {}
+  for _, link in ipairs(map.links[from] or {}) do
+    if link.to == to then found[#found + 1] = link end
+  end
+  return found
+end
+
+-- Change the command of the link(s) from -> to; false when there is none.
+function M.edit_link(from, to, command)
+  local found = find_links(from, to)
+  for _, link in ipairs(found) do link.command = command end
+  return #found > 0
+end
+
+-- Forget the link(s) from -> to; false when there is none.
+function M.delete_link(from, to)
+  local list, kept = map.links[from] or {}, {}
+  for _, link in ipairs(list) do
+    if link.to ~= to then kept[#kept + 1] = link end
+  end
+  map.links[from] = #kept > 0 and kept or nil
+  return #kept < #list
+end
+
+-- A walk along from -> to did not arrive.
+function M.link_failed(from, to)
+  for _, link in ipairs(find_links(from, to)) do link.fails = link.fails + 1 end
 end
 
 -- The mode `area` looks like it needs, and why. The player confirms it.
