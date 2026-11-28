@@ -50,7 +50,8 @@ local function edges_of(m, id)
     out[#out + 1] = { dir = dir, to = dest, kind = "exit" }
   end
   for _, link in ipairs(m.links and m.links(id) or {}) do
-    out[#out + 1] = { dir = link.command, to = link.to, kind = link.kind, command = link.command }
+    out[#out + 1] = { dir = link.command, to = link.to, kind = link.kind, command = link.command,
+      usable = link.usable }
   end
   table.sort(out, function(a, b)
     local ra, rb = RANK[a.dir] or 50, RANK[b.dir] or 50
@@ -155,7 +156,7 @@ local function connect(l, id, e)
     and placed.y == here.y + step[2] and placed.z == here.z + step[3]
   l.connectors[#l.connectors + 1] = { from = id, to = e.to, kind = e.kind,
     command = e.command, dir = e.dir, long = not exact and placed.submap == here.submap,
-    cross = placed.submap ~= here.submap }
+    cross = placed.submap ~= here.submap, usable = e.usable ~= false }
 end
 
 -- Place the rooms reachable from `start` inside `area`, breadth first. A

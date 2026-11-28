@@ -1,0 +1,295 @@
+-- Atlas Plugin for Lera
+-- Per-area maps in 3D, built from mapper's rooms and learned links.
+--
+-- As a pane (wm.assign("map", atlas)) or a popup (/atlas), the map follows
+-- the area and submap you stand in unless one is pinned. Drag to turn,
+-- wheel to zoom, right-drag or Alt-arrows to pan, Alt-PgUp/PgDn for the
+-- floor, Alt-F for one floor alone, Alt-T for the flat top view. Click a
+-- submap's [marker] to open it and the top row to go back. A terminal
+-- without the GUI's vector drawing gets mapview's text map instead.
+local layout = require("atlas_layout")
+local view = require("atlas_view")
+
+local M = {}
+M.name = "atlas"
+M.version = "1.0"
+M.priority = 65
+
+local command
+do
+  local ok, mod = pcall(require, "command")
+  if ok then command = mod end
+end
+
+local cam = view.camera()
+-- What the panel shows, and whether it follows you.
+local shown = { area = nil, submap = nil, pinned = false, last_room = nil }
+local drag = nil
+local hovered = nil   -- the room under the pointer, named on the map
+local bind_ids = {}
+local command_id = nil
+local popup_open = false
+
+-- Turning and panning speeds, per cell of pointer travel.
+local YAW_PER_CELL = 0.08
+local PITCH_PER_CELL = 0.15
+local MAX_PITCH = 1.45
+local MIN_ZOOM, MAX_ZOOM = 1.5, 20
+
+local function mapper()
+  return plugin.get("mapper")
+end
+
+local function redraw()
+  if ui.dirty then ui.dirty() end
+end
+
+local function rect_xywh(rect)
+  if type(rect.x) == "function" then return rect:x(), rect:y(), rect:w(), rect:h() end
+  return rect.x, rect.y, rect.w, rect.h
+end
+
+-- Follow the room you stand in: when it changes, show its area and the
+-- submap it belongs to. Between moves, what you browsed to stays.
+local function follow()
+  if shown.pinned then return end
+  local m = mapper()
+  local cur = m and m.current_room and m.current_room()
+  if not cur or cur.id == shown.last_room then return end
+  shown.last_room = cur.id
+  shown.area = cur.area or "Ungrouped"
+  local l = layout.build(shown.area)
+  local r = l and l.rooms[cur.id]
+  shown.submap = r and r.submap or nil
+end
+
+-- "Town > Hall > Cellar": the way from the area's main map to this one.
+function M.breadcrumb()
+  if not shown.area then return "" end
+  local parts = {}
+  local l = shown.submap and layout.build(shown.area)
+  local sub = shown.submap
+  while sub and l and l.submaps[sub] do
+    table.insert(parts, 1, l.submaps[sub].label)
+    sub = l.submaps[sub].parent
+  end
+  table.insert(parts, 1, shown.area)
+  return table.concat(parts, " > ")
+end
+
+function M.render(rect, opts)
+  opts = opts or {}
+  if not ui.line then
+    -- No vector drawing here: the text map stands in.
+    local text = plugin.get("mapview") or mapper()
+    if text and text.render then text.render(rect, opts) end
+    return
+  end
+  follow()
+  local x, y, w, h = rect_xywh(rect)
+  ui.box(rect, "single", shown.area and M.breadcrumb() or (opts.title or "Atlas"))
+  if w <= 2 or h <= 2 or not shown.area then return end
+  local m = mapper()
+  local cur = m and m.current_room and m.current_room()
+  view.draw(ui.rect(x + 1, y + 1, w - 2, h - 2), shown.area, shown.submap, cam,
+    { current = cur and cur.id, hover = hovered })
+end
+
+-- Go up from a submap to its parent map.
+local function go_back()
+  if not shown.submap then return end
+  local l = layout.build(shown.area)
+  local info = l and l.submaps[shown.submap]
+  shown.submap = info and info.parent or nil
+end
+
+-- A click that did not drag: the top row leads back, a marker opens its
+-- submap, a room is handed to M.on_room_click.
+local function click(fx, fy)
+  if fy < 1 then
+    go_back()
+    return
+  end
+  local hit = view.pick(fx - 1, fy - 1)
+  if type(hit) == "string" then
+    shown.submap = hit
+  elseif type(hit) == "number" and M.on_room_click then
+    M.on_room_click(hit)
+  end
+end
+
+local function pan_by(dx, dy)
+  -- Screen travel back into the map's own directions.
+  local c, s = math.cos(cam.yaw), math.sin(cam.yaw)
+  cam.pan_x = cam.pan_x - (dx * c + dy * s)
+  cam.pan_y = cam.pan_y - (-dx * s + dy * c)
+end
+
+function M.on_pointer(event)
+  local fx = event.fx or (event.x + 0.5)
+  local fy = event.fy or (event.y + 0.5)
+  if event.kind == "down" then
+    drag = { button = event.button, x = fx, y = fy, moved = false }
+    return true
+  end
+  if not drag then
+    -- Moving with no button held: name the room under the pointer.
+    if event.kind == "move" then
+      local hit = view.pick(fx - 1, fy - 1)
+      local room = type(hit) == "number" and hit or nil
+      if room ~= hovered then
+        hovered = room
+        redraw()
+      end
+      return true
+    end
+    return false
+  end
+  if event.kind == "move" then
+    local dx, dy = fx - drag.x, fy - drag.y
+    if math.abs(dx) + math.abs(dy) > 0.5 then drag.moved = true end
+    if drag.button == "right" then
+      pan_by(dx / cam.zoom, dy * 2 / cam.zoom)
+    else
+      cam.yaw = cam.yaw + dx * YAW_PER_CELL
+      cam.pitch = math.max(0, math.min(MAX_PITCH, cam.pitch + dy * PITCH_PER_CELL))
+    end
+    drag.x, drag.y = fx, fy
+    redraw()
+    return true
+  end
+  if event.kind == "up" then
+    if not drag.moved and drag.button == "left" then click(fx, fy) end
+    drag = nil
+    redraw()
+    return true
+  end
+  if event.kind == "cancel" then drag = nil end
+  return true
+end
+
+function M.on_wheel(event)
+  local lines = event.lines or 0
+  cam.zoom = math.max(MIN_ZOOM, math.min(MAX_ZOOM, cam.zoom * (1.15 ^ (-lines))))
+  redraw()
+  return true
+end
+
+-- Keys --------------------------------------------------------------------
+
+local KEYS = {
+  ["alt-t"] = function() cam.yaw, cam.pitch = 0, 0 end,
+  ["alt-f"] = function() cam.solo = not cam.solo end,
+  ["alt-pageup"] = function() cam.floor = cam.floor + 1 end,
+  ["alt-pagedown"] = function() cam.floor = cam.floor - 1 end,
+  ["alt-left"] = function() pan_by(-1, 0) end,
+  ["alt-right"] = function() pan_by(1, 0) end,
+  ["alt-up"] = function() pan_by(0, -1) end,
+  ["alt-down"] = function() pan_by(0, 1) end,
+}
+
+local function bind_keys()
+  if not (bind and bind.add) then return end
+  for spec, fn in pairs(KEYS) do
+    local id = bind.add(spec, function()
+      fn()
+      redraw()
+    end)
+    if id then bind_ids[#bind_ids + 1] = id end
+  end
+end
+
+-- Public state --------------------------------------------------------------
+
+function M.camera()
+  return cam
+end
+
+function M.hovered()
+  return hovered
+end
+
+-- The area and submap on show.
+function M.showing()
+  return shown.area, shown.submap
+end
+
+-- Show `area` (and `submap`) and stop following.
+function M.pin(area, submap)
+  shown.area, shown.submap, shown.pinned = area, submap, true
+  redraw()
+end
+
+-- Follow the room you stand in again.
+function M.unpin()
+  shown.pinned = false
+  shown.last_room = nil
+  redraw()
+end
+
+function M.is_pinned()
+  return shown.pinned
+end
+
+-- Popup and command ---------------------------------------------------------
+
+local function toggle_popup()
+  local ok, wm = pcall(require, "wm")
+  if not ok then return end
+  if popup_open and wm.popup.is_open() then
+    wm.popup.close()
+    popup_open = false
+  else
+    wm.popup.open(M, { title = "Atlas", width = 0.7, height = 0.7,
+      on_close = function() popup_open = false end })
+    popup_open = true
+  end
+end
+
+local function handle_command(args)
+  local words = {}
+  for word in tostring(args or ""):gmatch("%S+") do words[#words + 1] = word end
+  local cmd = words[1]
+  if cmd == "follow" or cmd == "unpin" then
+    M.unpin()
+  elseif cmd == "top" then
+    KEYS["alt-t"]()
+    redraw()
+  elseif cmd == "pin" and words[2] then
+    M.pin(table.concat(words, " ", 2), nil)
+  else
+    toggle_popup()
+  end
+end
+
+local function register_command()
+  if not command then return end
+  local id = command.register({
+    name = "/atlas",
+    usage = "/atlas [pin <area>|follow|top]",
+    summary = "Area maps in 3D",
+    description = "Opens the area map. 'pin' keeps one area on show, 'follow' goes back "
+      .. "to the area you stand in, 'top' gives the flat top view.",
+    accepts_args = true,
+    handler = handle_command,
+  })
+  command_id = id
+end
+
+function M.on_load()
+  bind_keys()
+  register_command()
+end
+
+function M.on_unload()
+  if bind and bind.remove then
+    for _, id in ipairs(bind_ids) do pcall(bind.remove, id) end
+  end
+  bind_ids = {}
+  if command and command_id then
+    pcall(command.unregister, command_id)
+    command_id = nil
+  end
+end
+
+return M

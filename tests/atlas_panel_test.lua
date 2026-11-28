@@ -1,0 +1,128 @@
+-- atlas plugin panel: fallback, follow, camera input, submaps (Task 8).
+package.path = "3scapes/atlas/?.lua;3scapes/?.lua;generic/?.lua;" .. package.path
+
+local failures = 0
+local function check(name, ok, detail)
+  print("CASE " .. name .. ": " .. (ok and "PASS" or ("FAIL" .. (detail and (" - " .. tostring(detail)) or ""))))
+  if not ok then failures = failures + 1 end
+end
+
+local stubs = dofile("tests/atlas_stubs.lua")
+lera = { time = function() return 1000 end }
+
+local rooms, areas = {}, {}
+local current = 1
+local fake_mapper = {
+  get_room = function(id) return rooms[id] end,
+  get_area = function(name) return areas[name] end,
+  links = function() return {} end,
+  current_room = function() return rooms[current] end,
+  list_waypoints = function() return {} end,
+}
+local town = { name = "Town", rooms = {}, mode = "fixed", submaps = {} }
+areas.Town = town
+local function room(id, name, conn)
+  rooms[id] = { id = id, name = name, area = "Town", connections = conn or {}, exits = {} }
+  town.rooms[id] = true
+end
+room(1, "Square", { e = 2, enter = 3 })
+room(2, "Market", { w = 1 })
+room(3, "Inn", { out = 1 })
+
+local text_map_drawn = 0
+local fake_mapview = { render = function() text_map_drawn = text_map_drawn + 1 end }
+local binds = {}
+bind = { add = function(spec, fn) binds[spec] = fn; return #binds + 1 end, remove = function() end }
+plugin = { get = function(name)
+  if name == "mapper" then return fake_mapper end
+  if name == "mapview" then return fake_mapview end
+end }
+local real_require = require
+require = function(name)
+  if name == "command" then
+    return { register = function() return 1 end, unregister = function() return true end }
+  end
+  return real_require(name)
+end
+
+-- A terminal: no vector drawing, so the text map draws instead.
+ui = stubs.ui({ vectors = false })
+ui.dirty = function() end
+local atlas = require("init")
+atlas.on_load()
+local rect = ui.rect(0, 0, 42, 22)
+atlas.render(rect, {})
+check("a_terminal_without_vectors_falls_back_to_the_text_map", text_map_drawn == 1)
+
+ui = stubs.ui()
+ui.dirty = function() end
+atlas.render(rect, {})
+check("the_panel_draws_the_current_area", #stubs.drawn("polygon") == 2 and text_map_drawn == 1)
+local area, sub = atlas.showing()
+check("it_follows_the_area_you_stand_in", area == "Town" and sub == nil)
+
+-- Hovering names the room under the pointer.
+stubs.clear()
+atlas.render(rect, {})
+local market = nil
+for _, d in ipairs(stubs.drawn("polygon")) do market = d end
+atlas.on_pointer({ kind = "move", x = 0, y = 0, fx = 21.5 + 6, fy = 11.5 })
+check("hover_picks_a_room", atlas.hovered() == 2, tostring(atlas.hovered()))
+
+-- Drag to rotate, wheel to zoom.
+local cam = atlas.camera()
+local yaw, zoom = cam.yaw, cam.zoom
+atlas.on_pointer({ kind = "down", button = "left", x = 10, y = 5, fx = 10.5, fy = 5.5 })
+atlas.on_pointer({ kind = "move", button = "left", x = 14, y = 5, fx = 14.5, fy = 5.5 })
+atlas.on_pointer({ kind = "up", button = "left", x = 14, y = 5, fx = 14.5, fy = 5.5 })
+check("dragging_turns_the_map", cam.yaw ~= yaw)
+atlas.on_wheel({ x = 10, y = 5, lines = -1 })
+check("the_wheel_zooms_in", cam.zoom > zoom)
+local pitch = cam.pitch
+binds["alt-t"]()
+check("alt_t_gives_the_top_view", cam.pitch == 0 and cam.yaw == 0 and pitch ~= 0)
+binds["alt-pageup"]()
+check("alt_pageup_moves_up_a_floor", cam.floor == 1)
+binds["alt-pagedown"]()
+binds["alt-f"]()
+check("alt_f_shows_one_floor", cam.solo == true)
+binds["alt-f"]()
+
+-- Clicking the inn's marker opens it; the top row leads back.
+stubs.clear()
+atlas.render(rect, {})
+local marker = nil
+for _, d in ipairs(stubs.drawn("label")) do
+  if d.text == "[Inn]" then marker = d end
+end
+check("the_inn_has_a_marker", marker ~= nil)
+if marker then
+  local mx, my = marker.x + 2 + 1, marker.y + 0.5 + 1   -- pane cells: inner rect + border
+  atlas.on_pointer({ kind = "down", button = "left", x = math.floor(mx), y = math.floor(my),
+    fx = mx, fy = my })
+  atlas.on_pointer({ kind = "up", button = "left", x = math.floor(mx), y = math.floor(my),
+    fx = mx, fy = my })
+end
+area, sub = atlas.showing()
+check("clicking_a_marker_opens_the_submap", sub == "Inn", tostring(sub))
+check("the_breadcrumb_names_the_way_back", atlas.breadcrumb() == "Town > Inn")
+atlas.on_pointer({ kind = "down", button = "left", x = 5, y = 0, fx = 5.5, fy = 0.5 })
+atlas.on_pointer({ kind = "up", button = "left", x = 5, y = 0, fx = 5.5, fy = 0.5 })
+area, sub = atlas.showing()
+check("the_top_row_leads_back", sub == nil)
+
+-- Walking into the inn follows you in; pinning stops following.
+current = 3
+atlas.render(rect, {})
+area, sub = atlas.showing()
+check("the_panel_follows_you_into_a_submap", sub == "Inn")
+atlas.pin("Town", nil)
+current = 1
+atlas.render(rect, {})
+current = 3
+atlas.render(rect, {})
+area, sub = atlas.showing()
+check("a_pinned_map_stays", sub == nil and atlas.is_pinned())
+
+if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
+print("ALL PASS")
