@@ -172,7 +172,8 @@ local function save_map()
   -- Area membership is not saved: it is rebuilt from each room's area.
   for name, a in pairs(map.areas) do
     save_data.areas[name] = { name = name, first_seen = a.first_seen, last_seen = a.last_seen,
-      mode = a.mode, display = a.display, notes = a.notes, submaps = a.submaps, obs = a.obs }
+      mode = a.mode, display = a.display, notes = a.notes, submaps = a.submaps, obs = a.obs,
+      hand = a.hand }
   end
 
   for id, room in pairs(map.rooms) do
@@ -242,6 +243,8 @@ local function load_map()
       area.mode = MODES[a.mode] and a.mode or "fixed"
       area.display, area.notes = a.display, a.notes
       area.submaps = a.submaps or {}
+      -- The atlas's hand edits: room id -> submap name ("" = main map).
+      area.hand = type(a.hand) == "table" and a.hand or nil
       area.obs = { zero = a.obs and a.obs.zero or false, renamed = a.obs and a.obs.renamed or 0 }
     end
   end

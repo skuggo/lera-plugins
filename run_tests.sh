@@ -74,6 +74,7 @@ LERA_ROOT=$lera_root "$luajit" tests/minimap_next_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/mapper_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/mapper_areas_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/mapper_links_test.lua
+LERA_ROOT=$lera_root "$luajit" tests/atlas_layout_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/atlas_stubs_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/mapview_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/autostepper_test.lua

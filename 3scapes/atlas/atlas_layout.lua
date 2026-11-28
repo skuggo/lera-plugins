@@ -1,0 +1,321 @@
+-- atlas_layout: where each room of an area sits on its map.
+--
+-- The layout is computed from mapper's rooms and links every time, never
+-- stored: the first room at the origin, compass steps one cell, up/down one
+-- floor. A room whose spot is taken moves to the nearest free one and its
+-- link draws as a long connector. Rooms reached by enter/in or a special
+-- link form an interior submap; out/leave return to the parent. Hand edits
+-- (area.hand: room id -> submap name, "" for the main map, and
+-- area.submaps: name -> {label}) persist in mapper's area record and win
+-- over every automatic rule.
+local M = {}
+
+local source = nil
+
+-- The room source: mapper, or a stand-in for tests.
+function M.set_source(src)
+  source = src
+end
+
+local function src()
+  return source or (plugin and plugin.get and plugin.get("mapper"))
+end
+
+local STEP = {
+  n = { 0, -1, 0 }, s = { 0, 1, 0 }, e = { 1, 0, 0 }, w = { -1, 0, 0 },
+  ne = { 1, -1, 0 }, nw = { -1, -1, 0 }, se = { 1, 1, 0 }, sw = { -1, 1, 0 },
+  north = { 0, -1, 0 }, south = { 0, 1, 0 }, east = { 1, 0, 0 }, west = { -1, 0, 0 },
+  northeast = { 1, -1, 0 }, northwest = { -1, -1, 0 },
+  southeast = { 1, 1, 0 }, southwest = { -1, 1, 0 },
+  u = { 0, 0, 1 }, up = { 0, 0, 1 }, d = { 0, 0, -1 }, down = { 0, 0, -1 },
+}
+local INTO = { enter = true, ["in"] = true }
+local OUT_OF = { out = true, leave = true, exit = true }
+-- A room pushed further than this from where its link points does not fit
+-- its map: it starts a submap of its own.
+local TANGLE = 3
+-- Compass order keeps the layout the same from one build to the next.
+local RANK = { n = 1, ne = 2, e = 3, se = 4, s = 5, sw = 6, w = 7, nw = 8, u = 9, up = 9,
+  d = 10, down = 10 }
+
+local function key(sub, x, y, z)
+  return (sub or "") .. ":" .. x .. "," .. y .. "," .. z
+end
+
+-- Every way out of room `id`: listed exits, then learned links.
+local function edges_of(m, id)
+  local out = {}
+  local room = m.get_room(id)
+  for dir, dest in pairs(room and room.connections or {}) do
+    out[#out + 1] = { dir = dir, to = dest, kind = "exit" }
+  end
+  for _, link in ipairs(m.links and m.links(id) or {}) do
+    out[#out + 1] = { dir = link.command, to = link.to, kind = link.kind, command = link.command }
+  end
+  table.sort(out, function(a, b)
+    local ra, rb = RANK[a.dir] or 50, RANK[b.dir] or 50
+    if ra ~= rb then return ra < rb end
+    if a.dir ~= b.dir then return a.dir < b.dir end
+    return a.to < b.to
+  end)
+  return out
+end
+
+-- The free cell nearest (x, y) on floor z of `sub`: rings outward, closest
+-- first, in a fixed order.
+local function nearest_free(occ, sub, x, y, z)
+  if not occ[key(sub, x, y, z)] then return x, y end
+  for r = 1, 64 do
+    local ring = {}
+    for dy = -r, r do
+      for dx = -r, r do
+        if math.max(math.abs(dx), math.abs(dy)) == r then ring[#ring + 1] = { dx, dy } end
+      end
+    end
+    table.sort(ring, function(a, b)
+      local da, db = a[1] * a[1] + a[2] * a[2], b[1] * b[1] + b[2] * b[2]
+      if da ~= db then return da < db end
+      if a[2] ~= b[2] then return a[2] < b[2] end
+      return a[1] < b[1]
+    end)
+    for _, d in ipairs(ring) do
+      if not occ[key(sub, x + d[1], y + d[2], z)] then return x + d[1], y + d[2] end
+    end
+  end
+  return x, y
+end
+
+-- The hand-set submap of room `id`: a name, false for the main map, nil
+-- when the automatic rules decide.
+local function hand_of(area, id)
+  local h = area.hand and area.hand[tostring(id)]
+  if h == nil then return nil end
+  if h == "" then return false end
+  return h
+end
+
+-- A submap name not used yet in this layout, from a room name.
+local function fresh_name(l, base)
+  local name, n = base, 1
+  while l.submaps[name] do
+    n = n + 1
+    name = base .. " " .. n
+  end
+  return name
+end
+
+-- Which submap room `to` belongs in when reached from `from` by edge `e`,
+-- and whether it starts that submap. Hand edits first; grid areas keep
+-- everything on one map.
+local function target_submap(l, area, m, from, e, grid)
+  local hand = hand_of(area, e.to)
+  if hand == false then return nil, false end
+  if hand then return hand, l.submaps[hand] == nil end
+  local here = l.rooms[from].submap
+  if grid then return here, false end
+  if OUT_OF[e.dir] then return here and l.submaps[here].parent or nil, false end
+  if INTO[e.dir] or e.kind == "special" or (not STEP[e.dir] and e.kind == "exit") then
+    local room = m.get_room(e.to)
+    return fresh_name(l, room and room.name or tostring(e.to)), true
+  end
+  return here, false
+end
+
+local function new_submap(l, area, name, entrance, parent)
+  local saved = area.submaps and area.submaps[name]
+  l.submaps[name] = { rooms = {}, entrance = entrance, parent = parent,
+    label = saved and saved.label or name }
+end
+
+-- Put room `id` at (x, y, z) of `sub`.
+local function place(l, occ, id, sub, x, y, z)
+  l.rooms[id] = { x = x, y = y, z = z, submap = sub }
+  occ[key(sub, x, y, z)] = id
+  if sub then l.submaps[sub].rooms[id] = true end
+end
+
+-- Where room `e.to` goes when reached from `id` by edge `e`: its submap,
+-- the spot its link points at, and whether that submap starts with it.
+local function aim(l, occ, area, m, id, e, grid)
+  local here = l.rooms[id]
+  local sub, starts = target_submap(l, area, m, id, e, grid)
+  if starts then return sub, 0, 0, 0, true end
+  if sub ~= here.submap then
+    local x, y = nearest_free(occ, sub, 0, 0, 0)
+    return sub, x, y, 0, false
+  end
+  local step = STEP[e.dir] or { 1, 0, 0 }
+  return sub, here.x + step[1], here.y + step[2], here.z + step[3], false
+end
+
+local function connect(l, id, e)
+  local here, placed = l.rooms[id], l.rooms[e.to]
+  local step = STEP[e.dir]
+  local exact = step and placed.submap == here.submap and placed.x == here.x + step[1]
+    and placed.y == here.y + step[2] and placed.z == here.z + step[3]
+  l.connectors[#l.connectors + 1] = { from = id, to = e.to, kind = e.kind,
+    command = e.command, dir = e.dir, long = not exact and placed.submap == here.submap,
+    cross = placed.submap ~= here.submap }
+end
+
+-- Place the rooms reachable from `start` inside `area`, breadth first. A
+-- room whose spot is taken waits in `waiting` until everything that fits
+-- has been placed, so it moves aside only as far as it really must.
+local function flood(l, occ, area, m, start, grid, waiting)
+  local queue = { start }
+  local head = 1
+  while queue[head] do
+    local id = queue[head]
+    head = head + 1
+    for _, e in ipairs(edges_of(m, id)) do
+      if area.rooms[e.to] and e.to ~= id then
+        if not l.rooms[e.to] then
+          local sub, x, y, z, starts = aim(l, occ, area, m, id, e, grid)
+          if starts then new_submap(l, area, sub, e.to, l.rooms[id].submap) end
+          if starts or grid or not occ[key(sub, x, y, z)] then
+            place(l, occ, e.to, sub, x, y, z)
+            queue[#queue + 1] = e.to
+          else
+            waiting[#waiting + 1] = { from = id, edge = e }
+          end
+        end
+        if l.rooms[e.to] then connect(l, id, e) end
+      end
+    end
+  end
+end
+
+-- Place the rooms that waited: the nearest free spot, or a submap of their
+-- own when that is too far from where their link points.
+local function place_waiting(l, occ, area, m, grid, waiting)
+  local i = 1
+  while waiting[i] do
+    local w = waiting[i]
+    i = i + 1
+    local id, e = w.from, w.edge
+    if not l.rooms[e.to] then
+      local sub, x, y, z = aim(l, occ, area, m, id, e, grid)
+      local fx, fy = nearest_free(occ, sub, x, y, z)
+      if math.max(math.abs(fx - x), math.abs(fy - y)) > TANGLE and hand_of(area, e.to) == nil then
+        local room = m.get_room(e.to)
+        sub = fresh_name(l, room and room.name or tostring(e.to))
+        new_submap(l, area, sub, e.to, l.rooms[id].submap)
+        fx, fy, z = 0, 0, 0
+      end
+      place(l, occ, e.to, sub, fx, fy, z)
+      connect(l, id, e)
+      flood(l, occ, area, m, e.to, grid, waiting)
+    else
+      connect(l, id, e)
+    end
+  end
+end
+
+-- The layout of area `name`: rooms {id = {x, y, z, submap}}, submaps
+-- {name = {rooms, entrance, label, parent}}, connectors {{from, to, kind,
+-- command, dir, long, cross}}. nil for an unknown area.
+function M.build(name)
+  local m = src()
+  local area = m and m.get_area(name)
+  if not area then return nil end
+  local l = { rooms = {}, submaps = {}, connectors = {} }
+  local occ = {}
+  local grid = area.mode == "grid"
+  -- Hand-made submaps exist even before a room of theirs is reached.
+  for sub, info in pairs(area.submaps or {}) do
+    if info.hand then new_submap(l, area, sub, nil, nil) end
+  end
+  local ids = {}
+  for id in pairs(area.rooms) do ids[#ids + 1] = id end
+  table.sort(ids)
+  for _, id in ipairs(ids) do
+    if not l.rooms[id] then
+      -- Each unconnected piece starts beside what is already drawn.
+      local sub = hand_of(area, id) or nil
+      if sub and not l.submaps[sub] then new_submap(l, area, sub, id, nil) end
+      local x, y = nearest_free(occ, sub, 0, 0, 0)
+      if next(l.rooms) then
+        local maxx = 0
+        for _, r in pairs(l.rooms) do
+          if r.submap == sub and r.x > maxx then maxx = r.x end
+        end
+        x, y = nearest_free(occ, sub, maxx + 2, 0, 0)
+      end
+      place(l, occ, id, sub, x, y, 0)
+      if sub and not l.submaps[sub].entrance then l.submaps[sub].entrance = id end
+      local waiting = {}
+      flood(l, occ, area, m, id, grid, waiting)
+      place_waiting(l, occ, area, m, grid, waiting)
+    end
+  end
+  for sub, info in pairs(l.submaps) do
+    if not next(info.rooms) then l.submaps[sub] = nil end
+  end
+  return l
+end
+
+local function area_of(name)
+  local m = src()
+  return m and m.get_area(name)
+end
+
+-- Hand edits ---------------------------------------------------------------
+
+-- Put rooms `ids` into submap `sub` (nil: the main map), by hand.
+function M.move_rooms(name, ids, sub)
+  local area = area_of(name)
+  if not area then return false end
+  area.hand = area.hand or {}
+  area.submaps = area.submaps or {}
+  if sub and not area.submaps[sub] then area.submaps[sub] = { label = sub, hand = true } end
+  for _, id in ipairs(ids) do area.hand[tostring(id)] = sub or "" end
+  return true
+end
+
+-- A new hand-made submap `sub` holding rooms `ids`.
+function M.make_submap(name, ids, sub)
+  if type(sub) ~= "string" or sub == "" then return false end
+  local area = area_of(name)
+  if not area then return false end
+  area.submaps = area.submaps or {}
+  area.submaps[sub] = { label = sub, hand = true }
+  return M.move_rooms(name, ids, sub)
+end
+
+-- The rooms of submap `sub` in the current layout.
+local function rooms_in(name, sub)
+  local l = M.build(name)
+  local ids = {}
+  for id, r in pairs(l and l.rooms or {}) do
+    if r.submap == sub then ids[#ids + 1] = id end
+  end
+  table.sort(ids)
+  return ids
+end
+
+-- Move every room of submap `b` into `a`; `b` is gone.
+function M.merge(name, a, b)
+  local area = area_of(name)
+  if not area or a == b then return false end
+  local ids = rooms_in(name, b)
+  M.make_submap(name, rooms_in(name, a), a)
+  M.move_rooms(name, ids, a)
+  if area.submaps then area.submaps[b] = nil end
+  return true
+end
+
+-- Move rooms `ids` out of submap `sub` into a new one; returns its name.
+function M.split(name, sub, ids)
+  local area = area_of(name)
+  if not area then return nil end
+  local new, n = sub .. " 2", 2
+  while area.submaps and area.submaps[new] do
+    n = n + 1
+    new = sub .. " " .. n
+  end
+  M.make_submap(name, rooms_in(name, sub), sub)
+  M.make_submap(name, ids, new)
+  return new
+end
+
+return M
