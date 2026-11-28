@@ -29,6 +29,9 @@ room(1, "Square", { e = 2, enter = 3 })
 room(2, "Market", { w = 1 })
 room(3, "Inn", { out = 1 })
 
+local sent = {}
+mud = { send = function(c) sent[#sent + 1] = c end }
+local fake_speedwalk = { place_rooms = function() return { bank = 2 } end }
 local text_map_drawn = 0
 local fake_mapview = { render = function() text_map_drawn = text_map_drawn + 1 end }
 local binds = {}
@@ -36,6 +39,7 @@ bind = { add = function(spec, fn) binds[spec] = fn; return #binds + 1 end, remov
 plugin = { get = function(name)
   if name == "mapper" then return fake_mapper end
   if name == "mapview" then return fake_mapview end
+  if name == "speedwalk" then return fake_speedwalk end
 end }
 local real_require = require
 require = function(name)
@@ -123,6 +127,26 @@ current = 3
 atlas.render(rect, {})
 area, sub = atlas.showing()
 check("a_pinned_map_stays", sub == nil and atlas.is_pinned())
+
+-- Pinned speedwalk places show on the map; clicking a room walks there.
+atlas.unpin()
+current = 1
+stubs.clear()
+atlas.render(rect, {})
+local place_label = false
+for _, d in ipairs(stubs.drawn("label")) do
+  if d.text:find(".bank", 1, true) then place_label = true end
+end
+check("pinned_places_show_on_the_map", place_label)
+local view = require("atlas_view")
+local cam2 = atlas.camera()
+local px, py = view.project(cam2, 1, 0, 0)
+local real_print = print
+print = function() end
+atlas.on_pointer({ kind = "down", button = "left", x = 0, y = 0, fx = px + 1, fy = py + 1 })
+atlas.on_pointer({ kind = "up", button = "left", x = 0, y = 0, fx = px + 1, fy = py + 1 })
+print = real_print
+check("clicking_a_room_walks_there", sent[1] == "e", tostring(sent[1]))
 
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
