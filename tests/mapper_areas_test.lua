@@ -101,6 +101,14 @@ check("saves_version_2", stored and stored.version == 2 and stored.areas ~= nil)
 local mp2 = fresh(stored)
 check("areas_survive_a_reload", mp2.get_area("Haugheim") ~= nil
   and mp2.get_area("Maze of Doors").mode == "dont_map")
+-- The atlas keeps its hand edits on the area record.
+mp2.get_area("Haugheim").hand = { ["101"] = "Hall" }
+mp2.get_area("Haugheim").submaps = { Hall = { label = "Town Hall", hand = true } }
+mp2.save()
+local mp4 = fresh(stored)
+check("hand_edits_survive_a_reload", mp4.get_area("Haugheim").hand
+  and mp4.get_area("Haugheim").hand["101"] == "Hall"
+  and mp4.get_area("Haugheim").submaps.Hall.label == "Town Hall")
 
 -- A save from today's mapper: rooms carry an area, there is no version.
 local v1 = {

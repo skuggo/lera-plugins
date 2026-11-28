@@ -1,0 +1,152 @@
+-- atlas layout: rooms placed per area from directions, submaps (Task 7).
+package.path = "3scapes/atlas/?.lua;" .. package.path
+
+local failures = 0
+local function check(name, ok, detail)
+  print("CASE " .. name .. ": " .. (ok and "PASS" or ("FAIL" .. (detail and (" - " .. tostring(detail)) or ""))))
+  if not ok then failures = failures + 1 end
+end
+
+-- A fake mapper: rooms with connections, areas, learned links.
+local rooms, areas, links = {}, {}, {}
+local fake = {
+  get_room = function(id) return rooms[id] end,
+  get_area = function(name) return areas[name] end,
+  links = function(id) return links[id] or {} end,
+}
+local function area(name, mode)
+  areas[name] = { name = name, rooms = {}, mode = mode or "fixed", submaps = {} }
+  return areas[name]
+end
+local function room(a, id, name, conn)
+  rooms[id] = { id = id, name = name, area = a.name, connections = conn or {}, exits = {} }
+  for dir in pairs(conn or {}) do table.insert(rooms[id].exits, dir) end
+  a.rooms[id] = true
+end
+local function at(l, id) local r = l.rooms[id]; return r and (r.x .. "," .. r.y .. "," .. r.z) end
+
+local layout = require("atlas_layout")
+layout.set_source(fake)
+
+-- A cross: centre 1 with n, e, s, w and a ne diagonal.
+local town = area("Town")
+room(town, 1, "Square", { n = 2, e = 3, s = 4, w = 5, ne = 6 })
+room(town, 2, "North St", { s = 1 })
+room(town, 3, "East St", { w = 1 })
+room(town, 4, "South St", { n = 1 })
+room(town, 5, "West St", { e = 1 })
+room(town, 6, "Corner", { sw = 1 })
+local l = layout.build("Town")
+check("exits_place_rooms_one_step_apart", at(l, 1) == "0,0,0" and at(l, 2) == "0,-1,0"
+  and at(l, 3) == "1,0,0" and at(l, 4) == "0,1,0" and at(l, 5) == "-1,0,0" and at(l, 6) == "1,-1,0",
+  at(l, 6))
+
+-- Up and down are floors.
+local tower = area("Tower")
+room(tower, 10, "Base", { up = 11 })
+room(tower, 11, "Middle", { down = 10, u = 12 })
+room(tower, 12, "Top", { d = 11 })
+l = layout.build("Tower")
+check("up_and_down_change_z", at(l, 10) == "0,0,0" and at(l, 11) == "0,0,1" and at(l, 12) == "0,0,2")
+
+-- Two rooms that both claim east of 20.
+local yard = area("Yard")
+room(yard, 20, "Yard", { e = 21, s = 22 })
+room(yard, 21, "Shed", { w = 20 })
+room(yard, 22, "Path", { ne = 23 })
+room(yard, 23, "Well", {})
+l = layout.build("Yard")
+local well = l.rooms[23]
+local long = nil
+for _, c in ipairs(l.connectors) do if c.from == 22 and c.to == 23 then long = c end end
+check("a_taken_spot_moves_to_the_nearest_free_one", at(l, 21) == "1,0,0" and at(l, 23) ~= "1,0,0"
+  and math.max(math.abs(well.x - 1), math.abs(well.y)) == 1 and long and long.long == true,
+  at(l, 23))
+
+-- A loop of four easts and three norths that never closes on its start.
+local maze = area("Maze")
+room(maze, 30, "A", { e = 31 })
+room(maze, 31, "B", { n = 32 })
+room(maze, 32, "C", { w = 33 })
+room(maze, 33, "D", { s = 34 })
+room(maze, 34, "E", { s = 35 })
+room(maze, 35, "F", { e = 36 })
+room(maze, 36, "G", { n = 37 })
+room(maze, 37, "H", {})
+l = layout.build("Maze")
+local seen, overlap = {}, false
+for id, r in pairs(l.rooms) do
+  local key = (r.submap or "") .. ":" .. r.x .. "," .. r.y .. "," .. r.z
+  if seen[key] then overlap = true end
+  seen[key] = id
+end
+check("a_loop_that_does_not_close_never_overlaps", not overlap)
+
+-- Enter leads into a building: its own submap, entrance at its origin.
+local street = area("Street")
+room(street, 40, "Street", { e = 41, enter = 42 })
+room(street, 41, "Lane", { w = 40 })
+room(street, 42, "Inn Hall", { out = 40, n = 43 })
+room(street, 43, "Inn Bar", { s = 42 })
+l = layout.build("Street")
+local sub = l.rooms[42].submap
+check("enter_starts_an_interior_submap", sub ~= nil and l.rooms[40].submap == nil
+  and l.rooms[43].submap == sub and l.submaps[sub].entrance == 42
+  and l.submaps[sub].label == "Inn Hall" and at(l, 42) == "0,0,0" and at(l, 43) == "0,-1,0")
+-- A special link leads into a submap too.
+links[41] = { { to = 44, command = "climb tree", kind = "special", usable = true } }
+room(street, 44, "Treehouse", {})
+l = layout.build("Street")
+check("a_special_link_starts_a_submap", l.rooms[44].submap ~= nil
+  and l.rooms[44].submap ~= l.rooms[42].submap)
+links[41] = nil
+
+-- Hand edits: a submap made by hand outlives a rebuild and beats the rules.
+check("make_submap_takes_rooms", layout.make_submap("Town", { 2, 6 }, "Northside") == true)
+l = layout.build("Town")
+check("a_hand_made_submap_survives_a_rebuild", l.rooms[2].submap == "Northside"
+  and l.rooms[6].submap == "Northside" and l.rooms[1].submap == nil
+  and l.submaps.Northside.label == "Northside")
+layout.move_rooms("Street", { 42, 43 }, nil)
+l = layout.build("Street")
+check("moving_rooms_to_the_main_map_beats_enter", l.rooms[42].submap == nil
+  and l.rooms[43].submap == nil)
+layout.make_submap("Town", { 3 }, "Eastside")
+layout.merge("Town", "Northside", "Eastside")
+l = layout.build("Town")
+check("merge_joins_two_submaps", l.rooms[3].submap == "Northside" and l.submaps.Eastside == nil)
+local part = layout.split("Town", "Northside", { 6 })
+l = layout.build("Town")
+check("split_moves_rooms_to_a_new_submap", part and l.rooms[6].submap == part
+  and l.rooms[2].submap == "Northside")
+
+-- Grid mode: every room exactly where its steps say, enter included, no
+-- moving aside.
+local plains = area("Plains", "grid")
+room(plains, 50, "P", { e = 51, s = 53 })
+room(plains, 51, "P", { s = 52, enter = 54 })
+room(plains, 52, "P", {})
+room(plains, 53, "P", { e = 52 })
+room(plains, 54, "P", {})
+l = layout.build("Plains")
+check("grid_mode_snaps_to_the_grid", at(l, 52) == "1,1,0" and at(l, 53) == "0,1,0"
+  and l.rooms[54].submap == nil and next(l.submaps) == nil)
+
+-- A filled 9 x 9 square; a room north of its centre has nowhere near to go.
+local block = area("Block")
+for i = 0, 8 do
+  for j = 0, 8 do
+    local conn = {}
+    if i < 8 then conn.e = 100 + (i + 1) * 9 + j end
+    if j < 8 then conn.s = 100 + i * 9 + j + 1 end
+    room(block, 100 + i * 9 + j, "Cell", conn)
+  end
+end
+rooms[100 + 4 * 9 + 4].connections.n = 300
+room(block, 300, "Pocket", {})
+l = layout.build("Block")
+check("a_room_that_does_not_fit_starts_a_submap", l.rooms[300].submap == "Pocket"
+  and at(l, 300) == "0,0,0", at(l, 300))
+
+if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
+print("ALL PASS")
