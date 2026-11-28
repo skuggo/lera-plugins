@@ -491,3 +491,22 @@ assert(drawn[fantasy_pos]:find("Awaiting funding", 1, true))
 assert(drawn[global_pos]:find("Under construction", 1, true))
 assert(select(2, button("Bone Forge")) > unbuilt_pos)
 print("Built, pending, and active construction grouped by realm: PASS")
+
+protocol.reset_connection()
+assert(protocol.on_gmcp("Craft.Market", { mkt_a_1_2_m = {{ material_name = "Flesh Pulp" }} }))
+assert(not protocol.mirror("Market"), "partial market batch replaced the previous snapshot")
+assert(protocol.on_gmcp("Craft.Market", { mkt_a_2_2_l = {} }))
+assert(state.get().material_orders[1].material_name == "Flesh Pulp")
+print("Crafting Market batches: PASS")
+
+assert(protocol.on_gmcp("Craft.Recipes", { known_chaos = {{ name = "Old base" }} }))
+assert(protocol.on_gmcp("Craft.Recipes", { known_chaos_1 = {{ name = "Old tail" }} }))
+assert(protocol.on_gmcp("Craft.Recipes", { known_chaos = {{ name = "New base" }} }))
+assert(protocol.on_gmcp("Craft.Recipes", { known_fantasy = {{ name = "Fantasy recipe" }} }))
+assert(protocol.on_gmcp("Craft.Recipes", { recipe_chunk_counts = {
+  "known_chaos|1", "known_fantasy|1",
+} }))
+assert(#state.get().recipes_known.chaos == 1 and state.get().recipes_known.chaos[1].name == "New base")
+assert(protocol.on_gmcp("Craft.Recipes", { recipe_chunk_counts = { "known_chaos|0" } }))
+assert(#state.get().recipes_known.chaos == 0 and #state.get().recipes_known.fantasy == 1)
+print("Crafting recipe refresh removes old chunks: PASS")
