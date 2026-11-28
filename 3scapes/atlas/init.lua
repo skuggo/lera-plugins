@@ -513,6 +513,13 @@ local function register_command()
 end
 
 local roominfo_cb = nil
+local combat_handler = nil
+
+-- A fight stops a map walk (Char.Combat names who you fight).
+local function watch_combat()
+  if combat_handler or not (gmcp and gmcp.on) then return end
+  combat_handler = gmcp.on("Char.Combat", function(_, data) route.on_combat(data) end)
+end
 
 -- Room changes drive a walk in progress.
 local function watch_rooms()
@@ -535,10 +542,13 @@ function M.on_load()
   bind_keys()
   register_command()
   watch_rooms()
+  watch_combat()
 end
 
 function M.on_unload()
   route.stop()
+  if combat_handler and gmcp and gmcp.remove then gmcp.remove(combat_handler) end
+  combat_handler = nil
   local roominfo = plugin.get("roominfo")
   if roominfo_cb and roominfo and roominfo.off_room_change then
     roominfo.off_room_change(roominfo_cb)

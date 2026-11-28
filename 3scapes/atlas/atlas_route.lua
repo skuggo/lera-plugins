@@ -5,7 +5,8 @@
 -- Submaps are only drawing, so a route crosses them freely. A walk sends
 -- one step and waits for the room it should reach: arriving anywhere else
 -- stops it and says where you are; a step that reaches no room in time
--- stops it too, and a learned link that did so is marked failed.
+-- stops it too, and a learned link that did so is marked failed. A fight
+-- (Char.Combat) stops it at once.
 local M = {}
 
 -- How long a step may take before the walk gives up on it.
@@ -138,6 +139,7 @@ end
 -- Walking ------------------------------------------------------------------
 
 local walk = nil   -- {route, index, from, timer}
+local fighting = nil   -- who you fight (Char.Combat), nil when nobody
 
 local function stop(message)
   if walk and walk.timer and timer and timer.cancel then timer.cancel(walk.timer) end
@@ -152,8 +154,6 @@ local function send_next()
     stop("arrived")
     return
   end
-  local m = mapper()
-  if m and m.client_sent then m.client_sent(step) end
   mud.send(step)
   if timer and timer.after then
     local this = walk
@@ -169,8 +169,14 @@ local function send_next()
   end
 end
 
--- Walk from room `from` to room `to`. False and why when there is no route.
+-- Walk from room `from` to room `to`. False and why when there is no route
+-- or you are fighting.
 function M.walk(from, to)
+  if fighting then
+    local why = "you are fighting " .. fighting .. "; walk when it is over"
+    print("[atlas] " .. why)
+    return false, why
+  end
   local r, why = M.find(from, to)
   if not r then
     print("[atlas] " .. why)
@@ -199,6 +205,13 @@ function M.on_room(rid)
   local room = m and m.get_room(rid)
   stop("walk stopped: you are in " .. (room and room.name or ("room " .. tostring(rid)))
     .. ", not where the map said")
+end
+
+-- Char.Combat: a fight stops a walk, and none starts until it is over.
+function M.on_combat(data)
+  if type(data) ~= "table" or type(data.attacker) ~= "string" then return end
+  fighting = data.attacker ~= "" and data.attacker or nil
+  if fighting and walk then stop("walk stopped: you are fighting " .. fighting) end
 end
 
 function M.is_walking()

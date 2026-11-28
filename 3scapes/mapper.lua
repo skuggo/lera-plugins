@@ -1226,12 +1226,19 @@ function M.generation(area)
   return generation
 end
 
--- The client sends `command` itself (a map walk, a speedwalk): a command
--- typed just before is not what moves you, so it teaches nothing.
+-- The client sends `command` itself (a map walk, a speedwalk, a trigger): a
+-- command typed just before is not what moves you, so it teaches nothing.
 function M.client_sent(command)
   pending = { command = tostring(command or ""), at = lera.time(),
     from = map.current_room_id, several = true }
   last_learned = nil
+end
+
+-- Lera calls this for every automated send (mud.send from any plugin):
+-- note it and let it through unchanged.
+function M.on_send(text)
+  M.client_sent(text)
+  return text
 end
 
 -- The area named `name`, or nil.
