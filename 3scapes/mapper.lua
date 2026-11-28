@@ -15,7 +15,40 @@ local map = {
   current_room_id = nil,
   current_layer = "default",
   waypoints = {},       -- name -> room_id
+  areas = {},           -- name -> area table (see ensure_area)
 }
+
+-- Rooms whose Room.Info names no area are kept together under this name.
+local UNGROUPED = "Ungrouped"
+-- How an area is mapped. fixed: learn and keep. grid: VR areas, strict grid
+-- layout. per_boot: rooms change between reboots. dont_map: record nothing.
+local MODES = { fixed = true, grid = true, per_boot = true, dont_map = true }
+-- An area this big whose every link is one grid step is a VR grid.
+local GRID_MIN_ROOMS = 200
+
+-- The area named `name`, created on first sight. `rooms` is derived from the
+-- rooms' own `area` and rebuilt on load; `obs` keeps what the mode guess
+-- reads: whether the area reported room id 0, and how often a known id came
+-- back under another name.
+local function ensure_area(name)
+  local a = map.areas[name]
+  if not a then
+    local now = lera.time()
+    a = { name = name, rooms = {}, first_seen = now, last_seen = now, mode = "fixed",
+      display = nil, notes = nil, submaps = {}, obs = { zero = false, renamed = 0 } }
+    map.areas[name] = a
+  end
+  return a
+end
+
+-- Put room `id` in the area its `area` field names, out of any other.
+local function file_room(id, room)
+  local name = room.area or UNGROUPED
+  for other, a in pairs(map.areas) do
+    if other ~= name then a.rooms[id] = nil end
+  end
+  ensure_area(name).rooms[id] = true
+end
 
 local command_id = nil
 local roominfo_callback_id = nil
@@ -107,10 +140,17 @@ local function save_map()
   if not has_store then return end
 
   local save_data = {
+    version = 2,
     rooms = {},
+    areas = {},
     current_layer = map.current_layer,
     waypoints = map.waypoints,
   }
+  -- Area membership is not saved: it is rebuilt from each room's area.
+  for name, a in pairs(map.areas) do
+    save_data.areas[name] = { name = name, first_seen = a.first_seen, last_seen = a.last_seen,
+      mode = a.mode, display = a.display, notes = a.notes, submaps = a.submaps, obs = a.obs }
+  end
 
   for id, room in pairs(map.rooms) do
     save_data.rooms[tostring(id)] = {
@@ -162,6 +202,21 @@ local function load_map()
   map.current_layer = data.current_layer or "default"
   map.waypoints = data.waypoints or {}
 
+  -- Version 2 saves carry area settings; a version 1 save has none and gets
+  -- its areas from the names its rooms carry, below.
+  map.areas = {}
+  if data.version == 2 and type(data.areas) == "table" then
+    for name, a in pairs(data.areas) do
+      local area = ensure_area(name)
+      area.first_seen = a.first_seen or area.first_seen
+      area.last_seen = a.last_seen or area.last_seen
+      area.mode = MODES[a.mode] and a.mode or "fixed"
+      area.display, area.notes = a.display, a.notes
+      area.submaps = a.submaps or {}
+      area.obs = { zero = a.obs and a.obs.zero or false, renamed = a.obs and a.obs.renamed or 0 }
+    end
+  end
+
   -- Repair a map saved before unmappable areas were refused: drop any node whose
   -- name matches an ignore pattern, then drop every edge that pointed at one of
   -- them, plus any self-referential edge. A dangling edge is worse than a
@@ -178,6 +233,25 @@ local function load_map()
       if dest == id or removed[dest] then
         room.connections[dir] = nil
       end
+    end
+  end
+
+  -- Group rooms into areas. An area a v1 save never stored spans the visits
+  -- of its rooms.
+  local fresh = {}
+  for name in pairs(map.areas) do fresh[name] = false end
+  for id, room in pairs(map.rooms) do
+    local name = room.area or UNGROUPED
+    if fresh[name] == nil then
+      fresh[name] = true
+      local a = ensure_area(name)
+      a.first_seen, a.last_seen = room.last_seen, room.last_seen
+    end
+    local a = ensure_area(name)
+    a.rooms[id] = true
+    if fresh[name] then
+      a.first_seen = math.min(a.first_seen, room.last_seen)
+      a.last_seen = math.max(a.last_seen, room.last_seen)
     end
   end
 end
@@ -205,6 +279,22 @@ local function process_room(rid, name, exits, destinations, area)
   name = name:gsub("%s*%([^)]*%)%s*$", "")
   -- Collapse multiple spaces into single space and trim
   name = name:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+
+  -- The room's area decides whether it is recorded at all. Room.Info that
+  -- names no area keeps the area an earlier visit learned.
+  local known = map.rooms[rid]
+  local area_name = area or (known and known.area) or UNGROUPED
+  local a = ensure_area(area_name)
+  a.last_seen = lera.time()
+  if a.mode == "dont_map" then
+    map.current_room_id = nil
+    return
+  end
+  -- A known id under a new name means the area's rooms change: a hint for
+  -- the mode guess, nothing more.
+  if known and known.name ~= name and (known.area or UNGROUPED) == area_name then
+    a.obs.renamed = a.obs.renamed + 1
+  end
 
   -- Get or create room
   local room = map.rooms[rid]
@@ -301,6 +391,7 @@ local function process_room(rid, name, exits, destinations, area)
     end
   end
 
+  file_room(rid, room)
   map.current_room_id = rid
 
   if room.layer then
@@ -431,7 +522,14 @@ local function on_roominfo_change(new_room, old_room)
   local roominfo = plugin.get("roominfo")
   if not roominfo or not roominfo.room_id then return end
   local rid = roominfo.room_id()
-  if not rid or rid <= 0 then return end
+  if not rid or rid <= 0 then
+    -- An area that reports id 0 cannot be mapped room by room: remember it
+    -- for the mode guess, and drop the anchor the way an ignored room does.
+    local area = roominfo.area and roominfo.area() or nil
+    if rid == 0 and area then ensure_area(area).obs.zero = true end
+    map.current_room_id = nil
+    return
+  end
   process_room(rid, new_room,
     roominfo.exits and roominfo.exits() or {},
     roominfo.exit_destinations and roominfo.exit_destinations() or {},
@@ -892,6 +990,7 @@ end
 -- Clear all map data
 function M.clear()
   map.rooms = {}
+  map.areas = {}
   map.current_room_id = nil
   map.current_layer = "default"
   map.waypoints = {}
@@ -907,6 +1006,61 @@ function M.export()
     current_layer = map.current_layer,
     waypoints = map.waypoints,
   }
+end
+
+--------------------------------------------------------------------------------
+-- Areas and map modes
+--------------------------------------------------------------------------------
+
+-- The area named `name`, or nil.
+function M.get_area(name)
+  return map.areas[name]
+end
+
+-- Every known area name, sorted.
+function M.areas()
+  local names = {}
+  for name in pairs(map.areas) do names[#names + 1] = name end
+  table.sort(names)
+  return names
+end
+
+-- Set how `area` is mapped; false for an unknown mode.
+function M.set_mode(area, mode)
+  if not MODES[mode] then return false end
+  ensure_area(area).mode = mode
+  return true
+end
+
+-- True when every recorded link in the area is one grid step: a cardinal
+-- direction whose destination sits exactly one cell that way.
+local function all_single_steps(a)
+  for id in pairs(a.rooms) do
+    local room = map.rooms[id]
+    for dir, dest in pairs(room and room.connections or {}) do
+      local to, off = map.rooms[dest], cardinal_offsets[dir]
+      if to and a.rooms[dest] then
+        if not off or to.x - room.x ~= off[1] or to.y - room.y ~= off[2] then return false end
+      end
+    end
+  end
+  return true
+end
+
+-- The mode `area` looks like it needs, and why. The player confirms it.
+function M.suggest_mode(area)
+  local a = map.areas[area]
+  if not a then return "fixed", "not seen yet" end
+  if a.obs.zero then return "dont_map", "the area reports no room ids" end
+  if a.obs.renamed > 0 then
+    return "per_boot", "rooms came back under other names; the area changes"
+  end
+  local count = 0
+  for _ in pairs(a.rooms) do count = count + 1 end
+  if count > GRID_MIN_ROOMS and all_single_steps(a) then
+    return "grid", "a large area of single grid steps"
+  end
+  return "fixed", "rooms stay the same"
 end
 
 function M.stats()
