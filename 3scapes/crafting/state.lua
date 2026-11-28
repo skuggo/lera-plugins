@@ -61,6 +61,7 @@ function M.reset()
     skills = {},
 
     buildings = {}, refineries = {}, build_plans = {}, upgrade_tiers = {}, refinery_skills = {},
+    building_types = {},
 
     builds = {}, pending_builds = {}, masterwork = {}, queues = {}, queue_total = 0, queue_cap = 0, ready = {},
     repeat_rules = {},
@@ -273,6 +274,11 @@ local function apply_buildings(m)
   for _, row in ipairs(collect_rows(m, "refinery_skills")) do
     local name, skill = tostring(row):match("^([^|]+)|([^|]*)$")
     if name then rec.refinery_skills[name] = skill end
+  end
+  rec.building_types = {}
+  for _, row in ipairs(collect_rows(m, "building_types")) do
+    local name, kind = tostring(row):match("^([^|]+)|(%a+)$")
+    if name then rec.building_types[name] = kind end
   end
   rec.build_plans = {}
   for _, row in ipairs(collect_rows(m, "buildplans")) do
