@@ -130,5 +130,26 @@ check("an_old_save_upgrades",
   and mp3.get_waypoint("home").id == 11 and mp3.get_room(12).name == "Yard"
   and old.last_seen == 60)
 
+
+-- Layouts are cached per area: walking known rooms, or mapping another
+-- area, must not throw them away.
+local mp4 = fresh(nil)
+enter(401, "Gate", "Burg", { "north" }, { north = 402 })
+enter(402, "Keep", "Burg", { "south" }, { south = 401 })
+local g_burg = mp4.generation("Burg")
+enter(401, "Gate", "Burg", { "north" }, { north = 402 })
+enter(402, "Keep", "Burg", { "south" }, { south = 401 })
+check("walking_known_rooms_keeps_the_area_generation", mp4.generation("Burg") == g_burg)
+enter(501, "Bog", "Fen", {}, {})
+check("mapping_another_area_keeps_this_one", mp4.generation("Burg") == g_burg)
+local g_fen = mp4.generation("Fen")
+enter(502, "Pool", "Fen", { "west" }, { west = 501 })
+check("a_new_room_moves_its_area_on", mp4.generation("Fen") ~= g_fen)
+enter(402, "Keep", "Burg", { "south", "east" }, { south = 401, east = 403 })
+check("a_changed_exit_moves_its_area_on", mp4.generation("Burg") ~= g_burg)
+g_burg = mp4.generation("Burg")
+mp4.set_area_info("Burg", "notes", "old castle")
+check("area_edits_move_it_on", mp4.generation("Burg") ~= g_burg)
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

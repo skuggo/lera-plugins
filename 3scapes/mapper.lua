@@ -46,9 +46,20 @@ local QUICK_SECOND_MOVE = 1.0
 local SAVE_EVERY = 10
 local last_save = nil
 -- Moves on whenever the map changes; the atlas caches layouts against it.
+-- `generation` moves on for every change, `area_generation[name]` only for
+-- changes to that area, so walking one area keeps every other's layout.
 local generation = 0
-local function changed()
+local area_generation = {}
+local function changed(area)
   generation = generation + 1
+  if area then
+    area_generation[area] = (area_generation[area] or 0) + 1
+  else
+    -- A change of unknown reach moves every area on: each reads `base`,
+    -- which is past any value an area had before.
+    local base = generation
+    area_generation = setmetatable({}, { __index = function() return base end })
+  end
 end
 
 -- Rooms whose Room.Info names no area are kept together under this name.
@@ -388,9 +399,29 @@ learn_from_move = function(from, to)
   if lera.time() - p.at > LEARN_WINDOW then return end
   local room = map.rooms[from]
   if not room or is_listed(room, p.command) then return end
+  -- A listed exit that leads there explains the move (a map walk, a
+  -- speedwalk step) better than whatever was typed just before.
+  for _, dest in pairs(room.connections or {}) do
+    if dest == to then return end
+  end
   local kind = DIRECTIONS[normalize_dir(p.command)] and "hidden" or "special"
   local new = add_link(from, to, p.command, kind)
   last_learned = { from = from, to = to, command = p.command, at = lera.time(), new = new }
+end
+
+-- What a layout reads of a room, as text to compare.
+local function room_signature(room)
+  local parts = { tostring(room.name), tostring(room.area), tostring(room.x), tostring(room.y),
+    tostring(room.layer), tostring(room.virtual) }
+  local dirs = {}
+  for dir in pairs(room.connections or {}) do dirs[#dirs + 1] = dir end
+  table.sort(dirs)
+  for _, dir in ipairs(dirs) do parts[#parts + 1] = dir .. "=" .. tostring(room.connections[dir]) end
+  local exits = {}
+  for _, e in ipairs(room.exits or {}) do exits[#exits + 1] = e end
+  table.sort(exits)
+  parts[#parts + 1] = table.concat(exits, ",")
+  return table.concat(parts, "|")
 end
 
 -- Core room processing logic - called when we detect a room change
@@ -432,6 +463,7 @@ local function process_room(rid, name, exits, destinations, area)
   -- Get or create room
   local room = map.rooms[rid]
   local is_new_room = (room == nil)
+  local known_sig = room and { text = room_signature(room), area = room.area or UNGROUPED }
 
   if not room then
     room = {
@@ -526,9 +558,23 @@ local function process_room(rid, name, exits, destinations, area)
     end
   end
 
+  local old_area = known_sig and known_sig.area
   file_room(rid, room)
   map.current_room_id = rid
-  changed()
+  -- Only a room that is new or looks different changes the map: walking
+  -- known rooms keeps every cached layout.
+  local sig = room_signature(room)
+  if not known_sig or known_sig.text ~= sig then
+    changed(old_area or room.area or UNGROUPED)
+    changed(room.area or UNGROUPED)
+    -- A neighbour in another area draws this room as its way across.
+    for _, dest in pairs(room.connections) do
+      local n = map.rooms[dest]
+      if n and (n.area or UNGROUPED) ~= (room.area or UNGROUPED) then
+        changed(n.area or UNGROUPED)
+      end
+    end
+  end
   local now = lera.time()
   last_save = last_save or now
   if now - last_save >= SAVE_EVERY then
@@ -1168,14 +1214,24 @@ function M.set_area_info(name, field, value)
   local a = map.areas[name]
   if not a then return false end
   a[field] = value
-  changed()
+  changed(name)
   save_map()
   return true
 end
 
 -- A number that moves on whenever the map changes.
-function M.generation()
+-- With `area`, the generation of that area alone; without, of the map.
+function M.generation(area)
+  if area then return area_generation[area] or 0 end
   return generation
+end
+
+-- The client sends `command` itself (a map walk, a speedwalk): a command
+-- typed just before is not what moves you, so it teaches nothing.
+function M.client_sent(command)
+  pending = { command = tostring(command or ""), at = lera.time(),
+    from = map.current_room_id, several = true }
+  last_learned = nil
 end
 
 -- The area named `name`, or nil.
@@ -1195,7 +1251,7 @@ end
 function M.set_mode(area, mode)
   if not MODES[mode] then return false end
   ensure_area(area).mode = mode
-  changed()
+  changed(area)
   return true
 end
 

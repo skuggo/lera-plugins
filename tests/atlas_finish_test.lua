@@ -139,6 +139,10 @@ print = function() end
 atlas.command("go inn")
 print = real_print
 check("go_walks_to_a_waypoint", sent[1] == "w", tostring(sent[1]))
+-- Leave no walk running: the mapper learns nothing while one is.
+print = function() end
+require("atlas_route").stop()
+print = real_print
 
 -- Commands for what mapper and the layout already keep.
 local function run(args)
