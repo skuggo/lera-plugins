@@ -75,6 +75,8 @@ end
 function M.pick(name)
   local atlas = plugin.get("atlas") or package.loaded["init"]
   if atlas and atlas.pin then atlas.pin(name, nil) end
+  -- The library popup is in the map's place: bring the map back.
+  if atlas and atlas.open then atlas.open() end
 end
 
 function M.forget(name)

@@ -176,11 +176,20 @@ function M.on_pointer(event)
   return true
 end
 
-function M.on_wheel(event)
-  local lines = event.lines or 0
-  cam.zoom = math.max(MIN_ZOOM, math.min(MAX_ZOOM, cam.zoom * (1.15 ^ (-lines))))
+-- Zoom by wheel lines (negative = in). A pane calls on_wheel, a popup
+-- calls scroll.
+local function zoom_by(lines)
+  cam.zoom = math.max(MIN_ZOOM, math.min(MAX_ZOOM, cam.zoom * (1.15 ^ (-(lines or 0)))))
   redraw()
   return true
+end
+
+function M.on_wheel(event)
+  return zoom_by(event.lines)
+end
+
+function M.scroll(lines)
+  return zoom_by(lines)
 end
 
 -- Walk the map's route from where you stand to room `room_id`.
@@ -254,6 +263,12 @@ end
 
 -- Popup and command ---------------------------------------------------------
 
+local function open_popup(wm)
+  wm.popup.open(M, { title = "Atlas", width = 0.7, height = 0.7,
+    on_close = function() popup_open = false end })
+  popup_open = true
+end
+
 local function toggle_popup()
   local ok, wm = pcall(require, "wm")
   if not ok then return end
@@ -261,10 +276,14 @@ local function toggle_popup()
     wm.popup.close()
     popup_open = false
   else
-    wm.popup.open(M, { title = "Atlas", width = 0.7, height = 0.7,
-      on_close = function() popup_open = false end })
-    popup_open = true
+    open_popup(wm)
   end
+end
+
+-- Show the map popup (the library uses it after a pick).
+function M.open()
+  local ok, wm = pcall(require, "wm")
+  if ok then open_popup(wm) end
 end
 
 local library_open = false
@@ -297,6 +316,36 @@ local function export_area(area)
   f:write(text)
   f:close()
   return "[atlas] " .. area .. " exported to " .. path
+end
+
+-- The room a waypoint or ".place" names: mapper's waypoints include pinned
+-- places, so one lookup answers both; a bare place name works too.
+local function room_named(name)
+  local m = mapper()
+  for _, wp in ipairs(m and m.list_waypoints and m.list_waypoints() or {}) do
+    if wp.name == name or wp.name == "." .. name then return wp.room_id end
+  end
+  return nil
+end
+
+-- /atlas place <name> [waypoint]: make a speedwalk place of a waypoint's
+-- room, or of the room you stand in.
+local function make_place(name, waypoint)
+  local sw = plugin.get("speedwalk")
+  if not (sw and sw.pin_place) then return "[atlas] speedwalk is not loaded" end
+  local m = mapper()
+  local rid
+  if waypoint then
+    rid = room_named(waypoint)
+    if not rid then return "[atlas] no waypoint " .. waypoint end
+  else
+    local cur = m and m.current_room and m.current_room()
+    rid = cur and cur.id
+    if not rid then return "[atlas] where you stand is not on the map yet" end
+  end
+  sw.pin_place(name, rid)
+  redraw()
+  return "[atlas] place ." .. name .. " is room " .. rid
 end
 
 local function import_file(path)
@@ -334,6 +383,11 @@ local function handle_command(args)
     said = export_area(rest)
   elseif cmd == "import" and rest then
     said = import_file(rest)
+  elseif cmd == "place" and words[2] then
+    said = make_place(words[2], words[3])
+  elseif cmd == "go" and rest then
+    local rid = room_named(rest)
+    if rid then M.walk_to(rid) else said = "[atlas] no waypoint or place " .. rest end
   else
     toggle_popup()
   end
@@ -347,12 +401,14 @@ local function register_command()
   if not command then return end
   local id = command.register({
     name = "/atlas",
-    usage = "/atlas [library [search]|pin <area>|follow|top|forget <area>|export <area>|"
-      .. "import <file>]",
+    usage = "/atlas [library [search]|go <waypoint|.place>|place <name> [waypoint]|pin <area>|"
+      .. "follow|top|forget <area>|export <area>|import <file>]",
     summary = "Area maps in 3D",
     description = "Opens the area map. 'library' lists every mapped area, 'pin' keeps one "
       .. "area on show, 'follow' goes back to the area you stand in, 'top' gives the flat "
-      .. "top view. 'forget' drops an area's map; 'export' and 'import' share one as a file.",
+      .. "top view. 'go' walks by map to a waypoint or place; 'place' makes the room you "
+      .. "stand in (or a waypoint's) a speedwalk place. 'forget' drops an area's map; "
+      .. "'export' and 'import' share one as a file.",
     accepts_args = true,
     handler = handle_command,
   })

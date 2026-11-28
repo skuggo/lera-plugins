@@ -11,6 +11,10 @@
 local M = {}
 
 local source = nil
+-- Layouts are rebuilt only when mapper's map or a hand edit changed:
+-- area name -> {gen, hand_gen, layout}.
+local cache = {}
+local hand_gen = 0
 
 -- The room source: mapper, or a stand-in for tests.
 function M.set_source(src)
@@ -62,24 +66,33 @@ local function edges_of(m, id)
   return out
 end
 
+-- The cells r steps out from a spot, closest first in a fixed order; built
+-- once per distance.
+local rings = {}
+local function ring_of(r)
+  if rings[r] then return rings[r] end
+  local ring = {}
+  for dy = -r, r do
+    for dx = -r, r do
+      if math.max(math.abs(dx), math.abs(dy)) == r then ring[#ring + 1] = { dx, dy } end
+    end
+  end
+  table.sort(ring, function(a, b)
+    local da, db = a[1] * a[1] + a[2] * a[2], b[1] * b[1] + b[2] * b[2]
+    if da ~= db then return da < db end
+    if a[2] ~= b[2] then return a[2] < b[2] end
+    return a[1] < b[1]
+  end)
+  rings[r] = ring
+  return ring
+end
+
 -- The free cell nearest (x, y) on floor z of `sub`: rings outward, closest
 -- first, in a fixed order.
 local function nearest_free(occ, sub, x, y, z)
   if not occ[key(sub, x, y, z)] then return x, y end
   for r = 1, 64 do
-    local ring = {}
-    for dy = -r, r do
-      for dx = -r, r do
-        if math.max(math.abs(dx), math.abs(dy)) == r then ring[#ring + 1] = { dx, dy } end
-      end
-    end
-    table.sort(ring, function(a, b)
-      local da, db = a[1] * a[1] + a[2] * a[2], b[1] * b[1] + b[2] * b[2]
-      if da ~= db then return da < db end
-      if a[2] ~= b[2] then return a[2] < b[2] end
-      return a[1] < b[1]
-    end)
-    for _, d in ipairs(ring) do
+    for _, d in ipairs(ring_of(r)) do
       if not occ[key(sub, x + d[1], y + d[2], z)] then return x + d[1], y + d[2] end
     end
   end
@@ -219,6 +232,17 @@ function M.build(name)
   local m = src()
   local area = m and m.get_area(name)
   if not area then return nil end
+  -- The panel asks several times a frame; reuse until something changed.
+  local gen = m.generation and m.generation()
+  local hit = cache[name]
+  if gen and hit and hit.gen == gen and hit.hand_gen == hand_gen then return hit.layout end
+  local l = M.compute(name, m, area)
+  if gen then cache[name] = { gen = gen, hand_gen = hand_gen, layout = l } end
+  return l
+end
+
+-- Lay area `name` out afresh.
+function M.compute(name, m, area)
   local l = { rooms = {}, submaps = {}, connectors = {} }
   local occ = {}
   local grid = area.mode == "grid"
@@ -266,6 +290,7 @@ end
 function M.move_rooms(name, ids, sub)
   local area = area_of(name)
   if not area then return false end
+  hand_gen = hand_gen + 1
   area.hand = area.hand or {}
   area.submaps = area.submaps or {}
   if sub and not area.submaps[sub] then area.submaps[sub] = { label = sub, hand = true } end
@@ -280,6 +305,7 @@ function M.make_submap(name, ids, sub)
   if not area then return false end
   area.submaps = area.submaps or {}
   area.submaps[sub] = { label = sub, hand = true }
+  hand_gen = hand_gen + 1
   return M.move_rooms(name, ids, sub)
 end
 
@@ -302,6 +328,7 @@ function M.merge(name, a, b)
   M.make_submap(name, rooms_in(name, a), a)
   M.move_rooms(name, ids, a)
   if area.submaps then area.submaps[b] = nil end
+  hand_gen = hand_gen + 1
   return true
 end
 
