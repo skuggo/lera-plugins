@@ -185,6 +185,23 @@ check("edit_link_changes_the_command", mp.edit_link(10, 12, "climb oak") == true
   and mp.links(10)[1].command == "climb oak")
 check("delete_link_removes_it", mp.delete_link(10, 12) == true and #mp.links(10) == 0)
 
+-- A typed command followed by a move the room's own exit explains (a map
+-- walk, a speedwalk step) teaches nothing.
+at(3000)
+enter(30, "Lane", "Wood", { "east" }, { east = 31 })
+mp.on_input("look")
+at(3000.5)
+enter(31, "Yard", "Wood", { "west" }, { west = 30 })
+check("a_move_a_listed_exit_explains_teaches_nothing", #mp.links(30) == 0)
+-- A command the client sends itself spoils the typed one before it.
+at(3010)
+enter(32, "Shed", "Wood", {}, {})
+mp.on_input("look")
+mp.client_sent("climb hatch")
+at(3010.5)
+enter(33, "Loft", "Wood", {}, {})
+check("a_client_sent_command_spoils_a_typed_one", #mp.links(32) == 0)
+
 mp.save()
 local mp2 = fresh(stored)
 check("links_survive_a_reload", #mp2.links(20) == 1 and mp2.links(20)[1].fails == 2)

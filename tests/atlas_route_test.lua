@@ -22,12 +22,13 @@ local function fire_timers()
   for _, fn in pairs(pending) do fn() end
 end
 
-local rooms, links, failed = {}, {}, {}
+local rooms, links, failed, told = {}, {}, {}, {}
 local fake = {
   get_room = function(id) return rooms[id] end,
   get_rooms = function() return rooms end,
   links = function(id) return links[id] or {} end,
   link_failed = function(from, to) failed[#failed + 1] = from .. ">" .. to end,
+  client_sent = function(cmd) told[#told + 1] = cmd end,
 }
 plugin = { get = function(name) if name == "mapper" then return fake end end }
 local printed = {}
@@ -79,6 +80,7 @@ check("no_route_names_the_nearest_known_room", near == 3 and reason:find("East E
 sent = {}
 quiet(function() route.walk(1, 5) end)
 check("a_walk_sends_its_first_step", #sent == 1 and sent[1] == "e")
+check("a_walk_tells_the_mapper_what_it_sends", told[#told] == "e")
 quiet(function() route.on_room(2) end)
 check("arriving_sends_the_next_step", #sent == 2 and sent[2] == "e")
 quiet(function() route.on_room(3) end)

@@ -22,7 +22,8 @@ local stored = nil
 store = { load = function() end, get = function() return stored end, set = function(d) stored = d end,
   save = function() end, path = function() return "/tmp" end }
 alias = { add = function() return 1 end, remove = function() return true end }
-mud = { send = function() end }
+local sent, told = {}, {}
+mud = { send = function(cmd) sent[#sent + 1] = cmd end }
 local timers = {}
 timer = { after = function(ms, fn) timers[#timers + 1] = fn; return #timers end,
   cancel = function(id) timers[id] = nil end }
@@ -38,7 +39,11 @@ local fake_roominfo = {
   on_room_change = function(fn) callbacks[#callbacks + 1] = fn; return #callbacks end,
   off_room_change = function() return true end,
 }
-plugin = { get = function(name) if name == "roominfo" then return fake_roominfo end end }
+local fake_mapper = { client_sent = function(cmd) told[#told + 1] = cmd end }
+plugin = { get = function(name)
+  if name == "roominfo" then return fake_roominfo end
+  if name == "mapper" then return fake_mapper end
+end }
 local function arrive(id)
   current_id = id
   for _, fn in ipairs(callbacks) do fn("Room " .. id, nil) end
@@ -58,6 +63,8 @@ print = real_print
 check("a_place_is_pinned_where_its_walk_ends", sw.place_room("bank") == 103,
   tostring(sw.place_room("bank")))
 check("an_unwalked_place_has_no_room", sw.place_room("home") == nil)
+check("speedwalk_tells_the_mapper_what_it_sends", #sent > 0
+  and table.concat(told, ",") == table.concat(sent, ","), #sent .. "/" .. #told)
 local pins = sw.place_rooms()
 check("place_rooms_lists_the_pins", pins.bank == 103)
 

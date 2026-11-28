@@ -79,13 +79,21 @@ local function parse_walk_command(text)
   return nil, route
 end
 
+-- Send `cmd` and tell mapper the client sent it, so a command typed just
+-- before is not learned as the way there.
+local function send(cmd)
+  local mapper = plugin and plugin.get and plugin.get("mapper")
+  if mapper and mapper.client_sent then mapper.client_sent(cmd) end
+  mud.send(cmd)
+end
+
 -- Send a command to the MUD
 local function send_command(cmd)
   if cmd == "" then
     -- Empty command is a pause marker - handled elsewhere
     return
   end
-  mud.send(cmd)
+  send(cmd)
 end
 
 -- Process the next command in the walk queue
@@ -182,7 +190,7 @@ local function single_step()
           " (" .. #step.commands .. " cmds)")
     -- Send all commands in this step
     for _, cmd in ipairs(step.commands) do
-      mud.send(cmd)
+      send(cmd)
     end
     return true
   end
@@ -212,7 +220,7 @@ local function unstep()
       local cmd = step.commands[i]
       local rev = reverse_dir[cmd]
       if rev then
-        mud.send(rev)
+        send(rev)
       else
         -- For non-direction commands, just send the same command
         -- (might not be reversible, but that's the user's problem)

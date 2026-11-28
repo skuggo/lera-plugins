@@ -16,6 +16,8 @@ end
 
 local query = nil   -- the library popup's search
 local shown_rows = {}
+local offset = 0     -- rows scrolled off the top
+local visible = 1    -- rows the popup has room for
 
 -- Visited rooms against visited plus seen-through-an-exit.
 local function explored(m, a)
@@ -55,13 +57,17 @@ function M.entries(q)
     if a and matches(a, q) then
       local count = 0
       for _ in pairs(a.rooms) do count = count + 1 end
-      local subs = {}
+      local subs, keys, by_label = {}, {}, {}
       local l = count > 0 and layout.build(name)
-      for _, info in pairs(l and l.submaps or {}) do subs[#subs + 1] = info.label end
+      for key, info in pairs(l and l.submaps or {}) do
+        subs[#subs + 1] = info.label
+        by_label[info.label] = key
+      end
       table.sort(subs)
+      for i, label in ipairs(subs) do keys[i] = by_label[label] end
       out[#out + 1] = { name = name, display = a.display, rooms = count,
         explored = explored(m, a), last_seen = a.last_seen or 0, mode = a.mode,
-        notes = a.notes, submaps = subs }
+        notes = a.notes, submaps = subs, submap_keys = keys }
     end
   end
   table.sort(out, function(x, y)
@@ -71,10 +77,10 @@ function M.entries(q)
   return out
 end
 
--- Bring area `name` up in the atlas panel and keep it there.
-function M.pick(name)
+-- Bring area `name` (and `submap`) up in the atlas panel and keep it there.
+function M.pick(name, submap)
   local atlas = plugin.get("atlas") or package.loaded["init"]
-  if atlas and atlas.pin then atlas.pin(name, nil) end
+  if atlas and atlas.pin then atlas.pin(name, submap) end
   -- The library popup is in the map's place: bring the map back.
   if atlas and atlas.open then atlas.open() end
 end
@@ -253,6 +259,14 @@ end
 
 function M.set_query(q)
   query = q
+  offset = 0
+end
+
+-- The popup's wheel: move the list by `lines`, keeping a full page shown.
+function M.scroll(lines)
+  local most = math.max(0, #shown_rows - visible)
+  offset = math.max(0, math.min(most, offset + math.floor(lines or 0)))
+  if ui and ui.dirty then ui.dirty() end
 end
 
 function M.rows()
@@ -280,13 +294,17 @@ function M.render(rect)
       (e.display or e.name):sub(1, 24), e.rooms, math.floor(e.explored * 100 + 0.5),
       age(now - e.last_seen), e.mode)
     if e.notes then line = line .. "  " .. e.notes end
-    for _, sub in ipairs(e.submaps) do
-      shown_rows[#shown_rows + 1] = { name = e.name, submap = sub, text = "    > " .. sub }
+    for i, sub in ipairs(e.submaps) do
+      shown_rows[#shown_rows + 1] = { name = e.name, submap = e.submap_keys[i],
+        text = "    > " .. sub }
     end
     shown_rows[#shown_rows - #e.submaps].text = line
   end
-  for i, row in ipairs(shown_rows) do
-    if i > h - 2 then break end
+  visible = math.max(1, h - 2)
+  offset = math.max(0, math.min(offset, #shown_rows - visible))
+  for i = 1, visible do
+    local row = shown_rows[offset + i]
+    if not row then break end
     ui.text(ui.rect(x + 1, y + i, w - 2, 1), row.text:sub(1, w - 2))
   end
 end
@@ -294,8 +312,8 @@ end
 -- A click on a row brings its area up in the panel.
 function M.on_pointer(event)
   if event.kind ~= "up" or event.button ~= "left" then return event.kind == "down" end
-  local row = shown_rows[event.y]
-  if row then M.pick(row.name) end
+  local row = event.y >= 1 and event.y <= visible and shown_rows[offset + event.y]
+  if row then M.pick(row.name, row.submap) end
   return true
 end
 

@@ -152,6 +152,8 @@ local function send_next()
     stop("arrived")
     return
   end
+  local m = mapper()
+  if m and m.client_sent then m.client_sent(step) end
   mud.send(step)
   if timer and timer.after then
     local this = walk

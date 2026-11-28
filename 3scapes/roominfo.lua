@@ -43,14 +43,12 @@ local history = {}
 local history_max = 50
 
 -- Callbacks for when room changes
-local on_room_change_callbacks = {}
+local on_room_change_callbacks = {}   -- array of { id = n, fn = f }
+local next_room_change_id = 0
 
--- Frame-arrival callbacks. Deliberately NOT the on_room_change pattern: that
--- one allocates ids with table.insert and releases them with table.remove, so
--- removing any handler renumbers every later one and the surviving ids point at
--- the wrong callbacks. It is latent only because mapper is its sole caller and
--- never removes. Here the id is stored in the record, so removal never
--- renumbers, and the array preserves registration order.
+-- Frame-arrival callbacks. Like on_room_change, the id is stored in the
+-- record, so removal never renumbers, and the array preserves registration
+-- order.
 local on_room_info_callbacks = {}   -- array of { id = n, fn = f }
 local next_room_info_id = 0
 
@@ -104,8 +102,8 @@ end
 --------------------------------------------------------------------------------
 
 local function notify_room_change(old_room, new_room)
-  for _, callback in ipairs(on_room_change_callbacks) do
-    local ok, err = pcall(callback, new_room, old_room)
+  for _, entry in ipairs(on_room_change_callbacks) do
+    local ok, err = pcall(entry.fn, new_room, old_room)
     if not ok then
       print("[roominfo] Callback error: " .. tostring(err))
     end
@@ -598,15 +596,22 @@ end
 -- Register callback for room changes
 -- callback(new_room, old_room)
 function M.on_room_change(callback)
-  table.insert(on_room_change_callbacks, callback)
-  return #on_room_change_callbacks
+  if type(callback) ~= "function" then return nil end
+  next_room_change_id = next_room_change_id + 1
+  on_room_change_callbacks[#on_room_change_callbacks + 1] =
+    { id = next_room_change_id, fn = callback }
+  return next_room_change_id
 end
 
--- Unregister callback
+-- Unregister callback. The id is kept in the record, so removing one never
+-- renumbers the others (mapper, speedwalk and atlas all register here).
 function M.off_room_change(id)
-  if id and on_room_change_callbacks[id] then
-    table.remove(on_room_change_callbacks, id)
-    return true
+  if id == nil then return false end
+  for i, entry in ipairs(on_room_change_callbacks) do
+    if entry.id == id then
+      table.remove(on_room_change_callbacks, i)
+      return true
+    end
   end
   return false
 end

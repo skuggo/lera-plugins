@@ -233,7 +233,7 @@ function M.build(name)
   local area = m and m.get_area(name)
   if not area then return nil end
   -- The panel asks several times a frame; reuse until something changed.
-  local gen = m.generation and m.generation()
+  local gen = m.generation and m.generation(name)
   local hit = cache[name]
   if gen and hit and hit.gen == gen and hit.hand_gen == hand_gen then return hit.layout end
   local l = M.compute(name, m, area)

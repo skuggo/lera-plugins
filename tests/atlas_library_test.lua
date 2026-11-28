@@ -128,6 +128,26 @@ library.on_pointer({ kind = "down", button = "left", x = 3, y = row })
 library.on_pointer({ kind = "up", button = "left", x = 3, y = row })
 check("clicking_a_row_picks_its_area", (atlas.showing()) == "Mirkwood")
 
+-- A submap's row opens that submap.
+local sub_row = nil
+for i, r in ipairs(library.rows()) do if r.submap then sub_row = i end end
+library.on_pointer({ kind = "down", button = "left", x = 3, y = sub_row })
+library.on_pointer({ kind = "up", button = "left", x = 3, y = sub_row })
+local a_shown, s_shown = atlas.showing()
+check("clicking_a_submap_row_opens_the_submap", a_shown == "Haugheim" and s_shown ~= nil,
+  tostring(a_shown) .. "/" .. tostring(s_shown))
+
+-- A list longer than the popup scrolls.
+stubs.clear()
+library.render(ui.rect(0, 0, 60, 4))   -- room for two rows
+library.scroll(1)
+library.render(ui.rect(0, 0, 60, 4))
+library.on_pointer({ kind = "down", button = "left", x = 3, y = 1 })
+library.on_pointer({ kind = "up", button = "left", x = 3, y = 1 })
+check("a_scrolled_library_clicks_the_row_it_shows", (atlas.showing()) == "Haugheim"
+  and select(2, atlas.showing()) == nil)
+library.scroll(-10)
+
 -- The /atlas command exports to a file beside the store and imports it.
 local dir = os.tmpname()
 os.remove(dir)
