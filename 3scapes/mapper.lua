@@ -41,6 +41,15 @@ local pending = nil
 -- just created is taken back.
 local last_learned = nil
 local QUICK_SECOND_MOVE = 1.0
+-- Moves save the map at most this often (and always on quit), so a crash
+-- loses little without writing the whole map on every step.
+local SAVE_EVERY = 10
+local last_save = nil
+-- Moves on whenever the map changes; the atlas caches layouts against it.
+local generation = 0
+local function changed()
+  generation = generation + 1
+end
 
 -- Rooms whose Room.Info names no area are kept together under this name.
 local UNGROUPED = "Ungrouped"
@@ -203,6 +212,7 @@ end
 
 local function load_map()
   if not has_store then return end
+  generation = generation + 1
 
   store.load()
   local data = store.get()
@@ -350,6 +360,7 @@ local function add_link(from, to, command, kind)
   end
   list[#list + 1] = { to = to, command = command, kind = kind, boot = current_boot(),
     learned_at = lera.time(), fails = 0 }
+  changed()
   return true
 end
 
@@ -361,6 +372,7 @@ local function retract(l)
     if list[i].to == l.to and list[i].command == l.command then table.remove(list, i) end
   end
   if #list == 0 then map.links[l.from] = nil end
+  changed()
 end
 
 -- A room change from `from` to `to`: learn a link when the player's own
@@ -516,6 +528,13 @@ local function process_room(rid, name, exits, destinations, area)
 
   file_room(rid, room)
   map.current_room_id = rid
+  changed()
+  local now = lera.time()
+  last_save = last_save or now
+  if now - last_save >= SAVE_EVERY then
+    last_save = now
+    save_map()
+  end
 
   if room.layer then
     map.current_layer = room.layer
@@ -1019,6 +1038,13 @@ function M.list_waypoints()
       layer = room and room.layer or "unknown",
     })
   end
+  -- Speedwalk places pinned to a room show here too, as ".place".
+  local sw = plugin and plugin.get and plugin.get("speedwalk")
+  for place, rid in pairs(sw and sw.place_rooms and sw.place_rooms() or {}) do
+    local room = map.rooms[rid]
+    table.insert(result, { name = "." .. place, room_id = rid, place = true,
+      room_name = room and room.name or "Unknown", layer = room and room.layer or "unknown" })
+  end
   table.sort(result, function(a, b) return a.name < b.name end)
   return result
 end
@@ -1136,6 +1162,11 @@ end
 -- Areas and map modes
 --------------------------------------------------------------------------------
 
+-- A number that moves on whenever the map changes.
+function M.generation()
+  return generation
+end
+
 -- The area named `name`, or nil.
 function M.get_area(name)
   return map.areas[name]
@@ -1153,6 +1184,7 @@ end
 function M.set_mode(area, mode)
   if not MODES[mode] then return false end
   ensure_area(area).mode = mode
+  changed()
   return true
 end
 
@@ -1224,6 +1256,7 @@ end
 function M.edit_link(from, to, command)
   local found = find_links(from, to)
   for _, link in ipairs(found) do link.command = command end
+  changed()
   return #found > 0
 end
 
@@ -1234,12 +1267,14 @@ function M.delete_link(from, to)
     if link.to ~= to then kept[#kept + 1] = link end
   end
   map.links[from] = #kept > 0 and kept or nil
+  changed()
   return #kept < #list
 end
 
 -- A walk along from -> to did not arrive.
 function M.link_failed(from, to)
   for _, link in ipairs(find_links(from, to)) do link.fails = link.fails + 1 end
+  changed()
 end
 
 -- Forget area `name`: its rooms, the links and waypoints into or out of
@@ -1263,6 +1298,7 @@ function M.forget_area(name)
     if a.rooms[rid] then map.waypoints[wp] = nil end
   end
   map.areas[name] = nil
+  changed()
   save_map()
   return true
 end
@@ -1312,6 +1348,7 @@ function M.import_area(data)
     from = tonumber(from)
     if from and type(list) == "table" then map.links[from] = list end
   end
+  changed()
   save_map()
   return name
 end

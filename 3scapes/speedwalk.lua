@@ -141,6 +141,8 @@ end
 
 -- Clear the walk queue
 local function clear_walk()
+  -- A walk stopped part way did not reach its place: do not pin it here.
+  pin_pending = nil
   walk_queue = {}
   walk_paused = false
   if walk_timer then
@@ -818,6 +820,14 @@ end
 -- The room place `name` was pinned to, or nil.
 function M.place_room(name)
   return place_rooms[name]
+end
+
+-- Pin place `name` to room `room_id` by hand (a waypoint made a place).
+function M.pin_place(name, room_id)
+  if type(name) ~= "string" or name == "" or type(room_id) ~= "number" then return false end
+  place_rooms[name] = room_id
+  if graph then graph:add_place(name) end
+  return true
 end
 
 -- Every pinned place: name -> room id.

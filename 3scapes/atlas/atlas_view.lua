@@ -187,7 +187,10 @@ function M.draw(rect, area, submap, cam, opts)
   end)
   local marks = {}
   for _, wp in ipairs(m.list_waypoints and m.list_waypoints() or {}) do
-    marks[wp.room_id] = (marks[wp.room_id] and marks[wp.room_id] .. " " or "") .. "*" .. wp.name
+    -- Places come in opts.marks from the panel; label waypoints only.
+    if not wp.place then
+      marks[wp.room_id] = (marks[wp.room_id] and marks[wp.room_id] .. " " or "") .. "*" .. wp.name
+    end
   end
   for id, label in pairs(opts.marks or {}) do
     marks[id] = (marks[id] and marks[id] .. " " or "") .. label
