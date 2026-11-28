@@ -125,6 +125,39 @@ at(1611)
 enter(61, "Courtyard", "Wood", {}, {})
 check("a_stale_command_does_not_block_the_next", #mp.links(60) == 1)
 
+-- Client commands (speedwalk, slash commands) move you without being the
+-- way: they teach nothing.
+at(1650)
+enter(62, "Square", "Wood", {}, {})
+mp.on_input(".bank")
+at(1651)
+enter(63, "Road", "Wood", {}, {})
+mp.on_input("/atlas")
+at(1653)
+mp.on_input("n;n")
+at(1654)
+enter(64, "Lane", "Wood", {}, {})
+check("client_commands_teach_nothing", #mp.links(62) == 0 and #mp.links(63) == 0)
+
+-- One command that moves you twice (an alias, a follow) is not a link.
+at(1660)
+enter(65, "Stair Top", "Wood", {}, {})
+mp.on_input("go home")
+at(1660.5)
+enter(66, "Stair Mid", "Wood", {}, {})
+at(1661)
+enter(67, "Stair Foot", "Wood", {}, {})
+check("a_command_that_moves_twice_teaches_nothing", #mp.links(65) == 0, #mp.links(65))
+-- A link learned earlier stays when a quick second move follows.
+at(1670)
+enter(10, "Clearing", "Wood", { "south" }, { south = 11 })
+mp.on_input("climb tree")
+at(1671)
+enter(12, "Treetop", "Wood", { "down" }, { down = 10 })
+at(1671.5)
+enter(13, "Branch", "Wood", {}, {})
+check("a_known_link_survives_a_quick_second_move", #mp.links(10) == 1)
+
 -- Boots: a fresh countdown after a reboot starts the next boot.
 local b1 = mp.current_boot()
 check("per_boot_links_carry_the_boot", mp.links(10)[1].boot == b1)

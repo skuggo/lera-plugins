@@ -35,6 +35,12 @@ local BOOT_JUMP = 1800
 -- The player's last command, waiting for a room change: {command, at, from,
 -- several}. `several` is set when another command came within the window.
 local pending = nil
+-- The link the last room change taught: {from, to, command, at, new}. A
+-- second room change hard on its heels with nothing typed means the
+-- command moved you more than once -- an alias, a follow -- so a link it
+-- just created is taken back.
+local last_learned = nil
+local QUICK_SECOND_MOVE = 1.0
 
 -- Rooms whose Room.Info names no area are kept together under this name.
 local UNGROUPED = "Ungrouped"
@@ -339,17 +345,31 @@ local function add_link(from, to, command, kind)
   for _, link in ipairs(list) do
     if link.to == to and link.command == command then
       link.kind, link.boot, link.learned_at, link.fails = kind, current_boot(), lera.time(), 0
-      return
+      return false
     end
   end
   list[#list + 1] = { to = to, command = command, kind = kind, boot = current_boot(),
     learned_at = lera.time(), fails = 0 }
+  return true
+end
+
+-- Take back the link just learned when it was new.
+local function retract(l)
+  local list = map.links[l.from]
+  if not (l.new and list) then return end
+  for i = #list, 1, -1 do
+    if list[i].to == l.to and list[i].command == l.command then table.remove(list, i) end
+  end
+  if #list == 0 then map.links[l.from] = nil end
 end
 
 -- A room change from `from` to `to`: learn a link when the player's own
 -- command, alone and within the window, led here by no listed exit.
 -- Teleports, deaths, summons and follows come with no such command.
 learn_from_move = function(from, to)
+  local l = last_learned
+  last_learned = nil
+  if l and lera.time() - l.at <= QUICK_SECOND_MOVE then retract(l) end
   local p = pending
   pending = nil
   if not p or p.several or not from or from == to or p.from ~= from then return end
@@ -357,7 +377,8 @@ learn_from_move = function(from, to)
   local room = map.rooms[from]
   if not room or is_listed(room, p.command) then return end
   local kind = DIRECTIONS[normalize_dir(p.command)] and "hidden" or "special"
-  add_link(from, to, p.command, kind)
+  local new = add_link(from, to, p.command, kind)
+  last_learned = { from = from, to = to, command = p.command, at = lera.time(), new = new }
 end
 
 -- Core room processing logic - called when we detect a room change
@@ -1155,6 +1176,14 @@ function M.on_input(text)
   local command = tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", ""):lower()
   if command == "" then return end
   local now = lera.time()
+  last_learned = nil
+  -- Client commands (".place" speedwalks, "/commands") and several commands
+  -- on one line move you without being the way there: they teach nothing,
+  -- and like any command they spoil one typed just before.
+  if command:match("^[%./]") or command:find(";", 1, true) then
+    pending = { command = command, at = now, from = map.current_room_id, several = true }
+    return
+  end
   if pending and now - pending.at <= LEARN_WINDOW then
     pending.several, pending.at = true, now
     return
