@@ -1162,6 +1162,17 @@ end
 -- Areas and map modes
 --------------------------------------------------------------------------------
 
+-- Set an area's notes or display name (nil clears it).
+function M.set_area_info(name, field, value)
+  if field ~= "notes" and field ~= "display" then return false end
+  local a = map.areas[name]
+  if not a then return false end
+  a[field] = value
+  changed()
+  save_map()
+  return true
+end
+
 -- A number that moves on whenever the map changes.
 function M.generation()
   return generation

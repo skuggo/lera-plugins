@@ -140,5 +140,42 @@ atlas.command("go inn")
 print = real_print
 check("go_walks_to_a_waypoint", sent[1] == "w", tostring(sent[1]))
 
+-- Commands for what mapper and the layout already keep.
+local function run(args)
+  local said
+  print = function() end
+  said = atlas.command(args)
+  print = real_print
+  return said or ""
+end
+enter(1, "Square", "Haugheim", { "east", "north" }, { east = 2, north = 3 })
+local said = run("mode")
+check("mode_shows_the_mode_and_the_guess", said:find("fixed", 1, true) ~= nil, said)
+run("mode per_boot")
+check("mode_sets_the_current_area", mp.get_area("Haugheim").mode == "per_boot")
+check("a_bad_mode_is_refused", run("mode sideways"):find("fixed", 1, true) ~= nil
+  and mp.get_area("Haugheim").mode == "per_boot")
+run("note spiders in the cellar")
+run("name Haugheim Town")
+check("note_and_name_set_the_area", mp.get_area("Haugheim").notes == "spiders in the cellar"
+  and mp.get_area("Haugheim").display == "Haugheim Town")
+run("submap Plaza")
+check("submap_puts_the_room_you_stand_in_there", layout.build("Haugheim").rooms[1].submap == "Plaza")
+run("submap main")
+check("submap_main_puts_it_back", layout.build("Haugheim").rooms[1].submap == nil)
+run("merge Lanes Plaza")
+-- A learned link to list, change and drop.
+mp.on_input("climb fountain")
+clock = clock + 1
+enter(4, "Fountain Top", "Haugheim", {}, {})
+clock = clock + 5
+enter(1, "Square", "Haugheim", { "east", "north" }, { east = 2, north = 3 })
+said = run("links")
+check("links_lists_the_rooms_learned_links", said:find("climb fountain", 1, true) ~= nil, said)
+run("relink 4 climb the fountain")
+check("relink_changes_the_command", mp.links(1)[1].command == "climb the fountain")
+run("unlink 4")
+check("unlink_drops_it", #mp.links(1) == 0)
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

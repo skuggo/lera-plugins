@@ -359,8 +359,51 @@ local function import_file(path)
   return "[atlas] imported " .. name
 end
 
+-- The room you stand in and its area, or nil and why not.
+local function here()
+  local m = mapper()
+  local cur = m and m.current_room and m.current_room()
+  if not cur then return nil, nil, "[atlas] where you stand is not on the map yet" end
+  return cur, cur.area or "Ungrouped"
+end
+
+local MODE_NAMES = "fixed, grid, per_boot, dont_map"
+
+-- /atlas mode [mode]: show or set the map mode of the area you are in.
+local function mode_command(arg)
+  local cur, area, why = here()
+  if not cur then return why end
+  local m = mapper()
+  if arg and m.set_mode(area, arg) then
+    redraw()
+    return "[atlas] " .. area .. " is now mapped " .. arg
+  end
+  local guess, reason = m.suggest_mode(area)
+  local a = m.get_area(area)
+  local text = "[atlas] " .. area .. ": mode " .. (a and a.mode or "fixed")
+    .. " (looks like " .. guess .. ": " .. reason .. "). Modes: " .. MODE_NAMES
+  if arg then text = "[atlas] no mode '" .. arg .. "'. " .. text end
+  return text
+end
+
+-- /atlas links: the learned links out of the room you stand in.
+local function links_command()
+  local cur, _, why = here()
+  if not cur then return why end
+  local m = mapper()
+  local lines = {}
+  for _, link in ipairs(m.links(cur.id)) do
+    local to = m.get_room(link.to)
+    lines[#lines + 1] = string.format("  %d %s: %s (%s%s)", link.to,
+      to and to.name or "?", link.command, link.kind, link.usable and "" or ", not used")
+  end
+  if #lines == 0 then return "[atlas] no learned links from " .. cur.name end
+  return "[atlas] learned links from " .. cur.name .. ":\n" .. table.concat(lines, "\n")
+end
+
 -- /atlas [library [search]|pin <area>|follow|top|forget <area>|export <area>|
--- import <file>]; returns what it reports.
+-- import <file>|mode|note|name|submap|merge|links|relink|unlink]; returns
+-- what it reports.
 local function handle_command(args)
   local words = {}
   for word in tostring(args or ""):gmatch("%S+") do words[#words + 1] = word end
@@ -385,6 +428,56 @@ local function handle_command(args)
     said = import_file(rest)
   elseif cmd == "place" and words[2] then
     said = make_place(words[2], words[3])
+  elseif cmd == "mode" then
+    said = mode_command(words[2])
+  elseif (cmd == "note" or cmd == "name") then
+    local cur, area, why = here()
+    if not cur then said = why else
+      mapper().set_area_info(area, cmd == "note" and "notes" or "display", rest)
+      said = "[atlas] " .. area .. " " .. cmd .. (rest and (": " .. rest) or " cleared")
+      redraw()
+    end
+  elseif cmd == "submap" and rest then
+    -- Put the room you stand in into a submap by hand ("main": back out).
+    local cur, area, why = here()
+    if not cur then said = why else
+      local m = mapper()
+      local a = m.get_area(area)
+      if rest == "main" then
+        layout.move_rooms(area, { cur.id }, nil)
+      elseif a and a.submaps and a.submaps[rest] then
+        layout.move_rooms(area, { cur.id }, rest)
+      else
+        layout.make_submap(area, { cur.id }, rest)
+      end
+      m.save()
+      said = "[atlas] " .. cur.name .. " is in " .. (rest == "main" and "the main map" or rest)
+      redraw()
+    end
+  elseif cmd == "merge" and words[3] then
+    local cur, area, why = here()
+    if not cur then said = why else
+      layout.merge(area, words[2], words[3])
+      mapper().save()
+      said = "[atlas] " .. words[3] .. " merged into " .. words[2]
+      redraw()
+    end
+  elseif cmd == "links" then
+    said = links_command()
+  elseif (cmd == "relink" and words[3]) or (cmd == "unlink" and words[2]) then
+    local cur, _, why = here()
+    local to = tonumber(words[2])
+    if not cur then said = why
+    elseif not to then said = "[atlas] give the room number from /atlas links"
+    elseif cmd == "relink" then
+      local command = table.concat(words, " ", 3)
+      said = mapper().edit_link(cur.id, to, command) and ("[atlas] link now: " .. command)
+        or "[atlas] no learned link to " .. to
+    else
+      said = mapper().delete_link(cur.id, to) and "[atlas] link dropped"
+        or "[atlas] no learned link to " .. to
+    end
+    redraw()
   elseif cmd == "go" and rest then
     local rid = room_named(rest)
     if rid then M.walk_to(rid) else said = "[atlas] no waypoint or place " .. rest end
@@ -402,13 +495,17 @@ local function register_command()
   local id = command.register({
     name = "/atlas",
     usage = "/atlas [library [search]|go <waypoint|.place>|place <name> [waypoint]|pin <area>|"
-      .. "follow|top|forget <area>|export <area>|import <file>]",
+      .. "follow|top|mode [mode]|note <text>|name <text>|submap <name|main>|merge <a> <b>|"
+      .. "links|relink <room> <command>|unlink <room>|forget <area>|export <area>|import <file>]",
     summary = "Area maps in 3D",
     description = "Opens the area map. 'library' lists every mapped area, 'pin' keeps one "
       .. "area on show, 'follow' goes back to the area you stand in, 'top' gives the flat "
       .. "top view. 'go' walks by map to a waypoint or place; 'place' makes the room you "
       .. "stand in (or a waypoint's) a speedwalk place. 'forget' drops an area's map; "
-      .. "'export' and 'import' share one as a file.",
+      .. "'export' and 'import' share one as a file. 'mode' shows or sets how the area you "
+      .. "are in is mapped; 'note' and 'name' label it; 'submap' puts the room you stand in "
+      .. "into a named submap ('main' takes it out) and 'merge' joins two; 'links' lists "
+      .. "the room's learned links, 'relink' and 'unlink' fix or drop one.",
     accepts_args = true,
     handler = handle_command,
   })
