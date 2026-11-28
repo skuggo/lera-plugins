@@ -10,6 +10,7 @@
 local layout = require("atlas_layout")
 local view = require("atlas_view")
 local library = require("atlas_library")
+local route = require("atlas_route")
 
 local M = {}
 M.name = "atlas"
@@ -92,8 +93,14 @@ function M.render(rect, opts)
   if w <= 2 or h <= 2 or not shown.area then return end
   local m = mapper()
   local cur = m and m.current_room and m.current_room()
+  -- Speedwalk places pinned to their rooms show beside the waypoints.
+  local marks = {}
+  local sw = plugin.get("speedwalk")
+  for name, id in pairs(sw and sw.place_rooms and sw.place_rooms() or {}) do
+    marks[id] = (marks[id] and marks[id] .. " " or "") .. "." .. name
+  end
   view.draw(ui.rect(x + 1, y + 1, w - 2, h - 2), shown.area, shown.submap, cam,
-    { current = cur and cur.id, hover = hovered })
+    { current = cur and cur.id, hover = hovered, marks = marks })
 end
 
 -- Go up from a submap to its parent map.
@@ -175,6 +182,19 @@ function M.on_wheel(event)
   redraw()
   return true
 end
+
+-- Walk the map's route from where you stand to room `room_id`.
+function M.walk_to(room_id)
+  local m = mapper()
+  local cur = m and m.current_room and m.current_room()
+  if not cur then
+    print("[atlas] where you stand is not on the map yet")
+    return false
+  end
+  return route.walk(cur.id, room_id)
+end
+
+M.on_room_click = M.walk_to
 
 -- Keys --------------------------------------------------------------------
 
@@ -339,12 +359,38 @@ local function register_command()
   command_id = id
 end
 
+local roominfo_cb = nil
+
+-- Room changes drive a walk in progress.
+local function watch_rooms()
+  if roominfo_cb then return end
+  local roominfo = plugin.get("roominfo")
+  if roominfo and roominfo.on_room_change then
+    roominfo_cb = roominfo.on_room_change(function()
+      local rid = roominfo.room_id and roominfo.room_id()
+      if rid and rid > 0 then route.on_room(rid) end
+      redraw()
+    end)
+  end
+end
+
+function M.on_setup()
+  watch_rooms()
+end
+
 function M.on_load()
   bind_keys()
   register_command()
+  watch_rooms()
 end
 
 function M.on_unload()
+  route.stop()
+  local roominfo = plugin.get("roominfo")
+  if roominfo_cb and roominfo and roominfo.off_room_change then
+    roominfo.off_room_change(roominfo_cb)
+  end
+  roominfo_cb = nil
   if bind and bind.remove then
     for _, id in ipairs(bind_ids) do pcall(bind.remove, id) end
   end

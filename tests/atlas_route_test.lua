@@ -1,0 +1,104 @@
+-- atlas routes and walking (Task 10).
+package.path = "3scapes/atlas/?.lua;3scapes/?.lua;generic/?.lua;" .. package.path
+
+local failures = 0
+local function check(name, ok, detail)
+  print("CASE " .. name .. ": " .. (ok and "PASS" or ("FAIL" .. (detail and (" - " .. tostring(detail)) or ""))))
+  if not ok then failures = failures + 1 end
+end
+
+local clock = 1000
+lera = { time = function() return clock end }
+local sent = {}
+mud = { send = function(cmd) sent[#sent + 1] = cmd end }
+local timers = {}
+timer = {
+  after = function(ms, fn) timers[#timers + 1] = fn; return #timers end,
+  cancel = function(id) timers[id] = nil end,
+}
+local function fire_timers()
+  local pending = timers
+  timers = {}
+  for _, fn in pairs(pending) do fn() end
+end
+
+local rooms, links, failed = {}, {}, {}
+local fake = {
+  get_room = function(id) return rooms[id] end,
+  get_rooms = function() return rooms end,
+  links = function(id) return links[id] or {} end,
+  link_failed = function(from, to) failed[#failed + 1] = from .. ">" .. to end,
+}
+plugin = { get = function(name) if name == "mapper" then return fake end end }
+local printed = {}
+local real_print = print
+local function quiet(fn)
+  print = function(s) printed[#printed + 1] = tostring(s) end
+  local r = { fn() }
+  print = real_print
+  return table.unpack and table.unpack(r) or unpack(r)
+end
+
+local function room(id, name, area, x, y, conn)
+  rooms[id] = { id = id, name = name, area = area, x = x, y = y, connections = conn or {} }
+end
+-- A street: 1 -e-> 2 -e-> 3, 3 enter -> 4 (inn), 4 n -> 5 (bar).
+room(1, "West End", "Town", 0, 0, { e = 2 })
+room(2, "Middle", "Town", 1, 0, { e = 3, w = 1 })
+room(3, "East End", "Town", 2, 0, { w = 2, enter = 4 })
+room(4, "Inn", "Town", 0, 0, { out = 3, n = 5 })
+room(5, "Bar", "Town", 0, -1, { s = 4 })
+-- A cellar reached only by a special link from the bar.
+room(6, "Cellar", "Town", 0, 0, {})
+links[5] = { { to = 6, command = "climb down hatch", kind = "special", usable = true } }
+-- An island nobody reached.
+room(9, "Island", "Town", 9, 9, {})
+
+local route = require("atlas_route")
+
+local r = route.find(1, 5)
+check("shortest_route_crosses_submaps", r and #r.steps == 4 and r.steps[3] == "enter"
+  and r.rooms[#r.rooms] == 5, r and table.concat(r.steps, ","))
+check("consecutive_moves_compress", r and route.steps_string(r) == "2e|enter|n",
+  r and route.steps_string(r))
+
+r = route.find(1, 6)
+check("special_commands_are_sent_as_typed", r and r.steps[#r.steps] == "climb down hatch"
+  and route.steps_string(r) == "2e|enter|n|climb down hatch")
+
+links[5][1].usable = false
+local none, why, nearest = route.find(1, 6)
+check("stale_links_are_skipped_in_per_boot_areas", none == nil and nearest == 5, why)
+links[5][1].usable = true
+
+local _, reason, near = route.find(1, 9)
+check("no_route_names_the_nearest_known_room", near == 3 and reason:find("East End", 1, true) ~= nil,
+  reason)
+
+-- Walking: one step per arrival.
+sent = {}
+quiet(function() route.walk(1, 5) end)
+check("a_walk_sends_its_first_step", #sent == 1 and sent[1] == "e")
+quiet(function() route.on_room(2) end)
+check("arriving_sends_the_next_step", #sent == 2 and sent[2] == "e")
+quiet(function() route.on_room(3) end)
+quiet(function() route.on_room(4) end)
+quiet(function() route.on_room(5) end)
+check("a_walk_finishes_where_it_was_going", #sent == 4 and not route.is_walking())
+
+sent = {}
+printed = {}
+quiet(function() route.walk(1, 5) end)
+quiet(function() route.on_room(9) end)
+check("an_unexpected_room_stops_the_walk", not route.is_walking() and #sent == 1
+  and table.concat(printed, " "):find("Island", 1, true) ~= nil)
+
+-- A special link that leads nowhere counts as failed.
+sent = {}
+quiet(function() route.walk(5, 6) end)
+quiet(fire_timers)
+check("a_step_that_goes_nowhere_stops_and_marks_the_link", not route.is_walking()
+  and failed[1] == "5>6")
+
+if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
+print("ALL PASS")

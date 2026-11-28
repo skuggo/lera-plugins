@@ -38,6 +38,7 @@ local mapview      = load_plugin("mapview")
 local minimap      = load_plugin("minimap")
 local speedwalk    = load_plugin("speedwalk")
 local autostepper  = load_plugin("autostepper")
+local atlas        = load_plugin("atlas")         -- /atlas: area maps in 3D
 local pstats       = load_plugin("player_stats")
 local stats_window = load_plugin("stats_window")
 local merc         = load_plugin("mercenary")
