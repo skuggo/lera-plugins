@@ -190,6 +190,9 @@ function M.render(rect, opts)
   for name, id in pairs(sw and sw.place_rooms and sw.place_rooms() or {}) do
     marks[id] = (marks[id] and marks[id] .. " " or "") .. "." .. name
   end
+  -- A speedwalk that just ended may have tied its place: trace from it
+  -- (cheap when nothing changed).
+  tree.maybe_tie()
   if glide() then keep_gliding() end
   view.draw(ui.rect(x + 1 + map_dx, y + 1, w - 2 - map_dx, h - 2), shown.area, shown.submap, seen,
     { current = cur and cur.id, hover = hovered, marks = marks })
