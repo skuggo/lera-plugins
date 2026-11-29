@@ -12,6 +12,13 @@ local layout = require("atlas_layout")
 
 local M = {}
 
+-- Lera's C speedwalk module (parse/flatten), taken before the local
+-- speedwalk() below hides its global name; not the speedwalk plugin.
+local SPEEDWALK_C = speedwalk
+local function speedwalk_c()
+  return SPEEDWALK_C
+end
+
 -- The column's width in cells, separator included.
 M.WIDTH = 30
 
@@ -425,6 +432,86 @@ function M.on_room(rid)
   end
 end
 
+-- Tying places to rooms -------------------------------------------------------
+
+local LONG_DIR = { north = "n", south = "s", east = "e", west = "w", northeast = "ne",
+  northwest = "nw", southeast = "se", southwest = "sw", up = "u", down = "d" }
+
+-- Where `command` leads from room `id` on the map: a listed exit, or a
+-- usable learned link with that command. nil when the map does not know.
+local function step_from(m, id, command)
+  local room = m.get_room(id)
+  if not room then return nil end
+  local cmd = tostring(command):lower():gsub("^%s+", ""):gsub("%s+$", "")
+  local dest = (room.connections or {})[LONG_DIR[cmd] or cmd]
+  if dest then return dest end
+  for _, link in ipairs(m.links and m.links(id) or {}) do
+    if link.command == cmd and link.usable ~= false then return link.to end
+  end
+  return nil
+end
+
+-- Tie speedwalk places to room ids without walking them: from each place
+-- already tied, follow each of its routes through the map step by step; a
+-- route whose every step the map knows ties the place at its end to the
+-- room it reaches. New ties are followed in turn. Returns how many places
+-- were tied.
+function M.tie_places()
+  local m = mapper()
+  local sw = speedwalk()
+  local graph = sw and sw.get_graph and sw.get_graph()
+  local api = speedwalk_c()
+  local flatten = api and api.flatten
+  if not (m and graph and graph.edges and graph.places and sw.pin_place and flatten) then
+    return 0
+  end
+  local names = {}
+  for _, p in ipairs(graph:places() or {}) do names[p.id] = p.name end
+  local edges = graph:edges() or {}
+  local pinned = sw.place_rooms and sw.place_rooms() or {}
+  local tied, changed = 0, true
+  while changed do
+    changed = false
+    for _, e in ipairs(edges) do
+      local from, to = names[e.from_id], names[e.to_id]
+      local at = from and pinned[from]
+      if at and to and not pinned[to] and e.path then
+        local ok, commands = pcall(flatten, e.path)
+        if ok and type(commands) == "table" and #commands > 0 then
+          for _, cmd in ipairs(commands) do
+            at = at and step_from(m, at, cmd)
+          end
+          if at and m.get_room(at) then
+            sw.pin_place(to, at)
+            pinned[to] = at
+            tied = tied + 1
+            changed = true
+          end
+        end
+      end
+    end
+  end
+  return tied
+end
+
+-- What tie_places last saw: the ties and the map's generation.
+local tie_key = nil
+
+-- tie_places, when a tie or the map changed since it last ran.
+function M.maybe_tie()
+  local m = mapper()
+  local sw = speedwalk()
+  if not (m and sw and sw.place_rooms) then return 0 end
+  local count = 0
+  for _ in pairs(sw.place_rooms()) do count = count + 1 end
+  local key = count .. "/" .. tostring(m.generation and m.generation() or 0)
+  if key == tie_key then return 0 end
+  local tied = M.tie_places()
+  -- Ties made just now are part of what was seen.
+  tie_key = (count + tied) .. "/" .. tostring(m.generation and m.generation() or 0)
+  return tied
+end
+
 -- Info ----------------------------------------------------------------------
 
 local function count_steps(steps)
@@ -563,6 +650,8 @@ function M.set_here(entry)
   local cur = m and m.current_room and m.current_room()
   if cur and sw.pin_place then
     sw.pin_place(entry.name, cur.id)
+    local more = M.maybe_tie()
+    if more > 0 then print("[atlas] traced " .. more .. " more places from there") end
     print("[atlas] you are at ." .. entry.name .. " (tied to " .. tostring(cur.name) .. ")")
   else
     print("[atlas] speedwalk now has you at ." .. entry.name
