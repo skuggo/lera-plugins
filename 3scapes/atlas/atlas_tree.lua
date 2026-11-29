@@ -451,6 +451,33 @@ local function step_from(m, id, command)
   return nil
 end
 
+-- Jump commands: a learned link command ("fantasy", "home") that leads to
+-- the same room from at least two different rooms is taken to work from
+-- anywhere. command -> room id.
+local function jumps_of(m)
+  local dest, origins, mixed = {}, {}, {}
+  for id in pairs(m.get_rooms and m.get_rooms() or {}) do
+    for _, link in ipairs(m.links and m.links(id) or {}) do
+      local c = link.command
+      if c and link.usable ~= false then
+        if dest[c] == nil then
+          dest[c], origins[c] = link.to, {}
+        elseif dest[c] ~= link.to then
+          mixed[c] = true
+        end
+        origins[c][id] = true
+      end
+    end
+  end
+  local jumps = {}
+  for c, to in pairs(dest) do
+    local n = 0
+    for _ in pairs(origins[c]) do n = n + 1 end
+    if not mixed[c] and n >= 2 then jumps[c] = to end
+  end
+  return jumps
+end
+
 -- Tie speedwalk places to room ids without walking them: from each place
 -- already tied, follow each of its routes through the map step by step; a
 -- route whose every step the map knows ties the place at its end to the
@@ -469,17 +496,25 @@ function M.tie_places()
   for _, p in ipairs(graph:places() or {}) do names[p.id] = p.name end
   local edges = graph:edges() or {}
   local pinned = sw.place_rooms and sw.place_rooms() or {}
+  local jumps = jumps_of(m)
   local tied, changed = 0, true
   while changed do
     changed = false
     for _, e in ipairs(edges) do
       local from, to = names[e.from_id], names[e.to_id]
       local at = from and pinned[from]
-      if at and to and not pinned[to] and e.path then
+      if to and not pinned[to] and e.path then
         local ok, commands = pcall(flatten, e.path)
         if ok and type(commands) == "table" and #commands > 0 then
-          for _, cmd in ipairs(commands) do
-            at = at and step_from(m, at, cmd)
+          -- A route starting with a jump needs no tied start.
+          for i, cmd in ipairs(commands) do
+            local key = tostring(cmd):lower()
+            if at then
+              at = step_from(m, at, cmd) or jumps[key]
+            elseif i == 1 then
+              at = jumps[key]
+            end
+            if not at then break end
           end
           if at and m.get_room(at) then
             sw.pin_place(to, at)
