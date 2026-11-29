@@ -198,7 +198,19 @@ print = function(s) said[#said + 1] = s end
 how = tree.go({ kind = "place", name = "tower" })
 print = real_print
 check("away_from_a_pinned_place_no_speedwalk", how == nil and #walked == 0
-  and table.concat(said, " "):find("no known way", 1, true) ~= nil, table.concat(said, " "))
+  and table.concat(said, " "):find("Right-click", 1, true) ~= nil, table.concat(said, " "))
+-- At a place the map knows but with no speedwalk route to the target.
+current, current_place, walked, said = 2, nil, {}, {}
+print = function(s) said[#said + 1] = s end
+how = tree.go({ kind = "place", name = "guild" })
+print = real_print
+check("no_route_from_a_known_place_says_so", how == nil
+  and table.concat(said, " "):find("no speedwalk route from .bank to .guild", 1, true) ~= nil,
+  table.concat(said, " "))
+-- The tree marks the place you stand at.
+rows = tree.rows()
+local _, at = find(function(r) return r.speedwalk and r.name == "bank" end)
+check("the_place_you_stand_at_is_marked", at and at.text:find("@", 1, true) ~= nil, at and at.text)
 current, current_place, walked = 2, nil, {}
 -- Not at a place: the map walks to the place's room.
 current = 1

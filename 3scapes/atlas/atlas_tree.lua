@@ -218,6 +218,7 @@ function M.rows()
       local sw = speedwalk()
       local pinned = sw and sw.place_rooms and sw.place_rooms() or {}
       local m = mapper()
+      local cur = m and m.current_room and m.current_room()
       local function add(node, depth)
         local kids = #node.children
         local opened = kids > 0 and M.place_is_open(node.name, depth == 1)
@@ -226,6 +227,7 @@ function M.rows()
         rows[#rows + 1] = { kind = "place", speedwalk = true, depth = depth, name = node.name,
           room = pinned[node.name], children = node.size - 1, open = opened,
           text = arrow .. "." .. node.name .. (kids > 0 and (" (" .. (node.size - 1) .. ")") or "")
+            .. ((cur and pinned[node.name] == cur.id) and " @" or "")
             .. (where and ("  " .. where) or "") }
         if opened then
           for _, child in ipairs(node.children) do add(child, depth + 1) end
@@ -320,6 +322,16 @@ function M.go(entry)
         .. "confirm it. Click ." .. entry.name .. " again within " .. CONFIRM_SECONDS
         .. " s to speedwalk from ." .. guess .. ".")
       return "confirm"
+    end
+    if not entry.room then
+      if here then
+        print("[atlas] no speedwalk route from ." .. here .. " to ." .. entry.name)
+      else
+        print("[atlas] the map does not know which speedwalk place you are at. Right-click it "
+          .. "in the tree (I am here), or /speedwalk set <place>, then click ." .. entry.name
+          .. " again.")
+      end
+      return nil
     end
   end
   if entry.room then
