@@ -231,7 +231,8 @@ lera.time = function() return 1030 end
 window.set_page("jobs")
 render()
 assert(button("(2m 0s)"), "paused Jobs countdown decreased")
-assert(click(button("[Repeat]")))
+assert(visible("Repeat: Mana Crystal Axe"))
+assert(click(button("[Repeat set]")))
 assert(menu.items[1].label:find("Needs 3 more Mana Crystal", 1, true))
 choose("Stop repeating this recipe")
 assert(sent[#sent] == "cmake auto clear Grand Forge")
@@ -330,7 +331,10 @@ local recipes = require("pages.recipes")
 local function check_recipe_order()
   recipes.search("")
   state.apply("Buildings", { bldgs = { "Grand Forge|2" } })
-  state.apply("Jobs", { queue_cap = 5, automation = { { enabled = 1 } } })
+  state.apply("Jobs", { queue_cap = 5, automation = {
+    { enabled = 1 },
+    { building = "Grand Forge", recipe = "Alpha High", status = "Paused" },
+  } })
   state.apply("Skills", { skills_0 = { woodwork = { rank = 20, unlocked = 1 } } })
   state.apply("Recipes", {
     known_chaos = {
@@ -364,17 +368,18 @@ local function check_recipe_order()
   assert(not catalogue:find("Alpha High", high + 1, true), "learned recipe repeated in catalogue")
   assert(not catalogue:find("Zulu Low", same_name + 1, true), "station match was listed twice")
   local jobs = table.concat(require("pages.jobs").lines(106), "\n")
-  assert(jobs:find("Zulu Low", 1, true) < jobs:find("Alpha High", 1, true))
-  assert(not jobs:find("Zulu Unknown", 1, true))
   local C = pagelib.C
+  assert(jobs:find("Zulu Low", 1, true) < jobs:find(C.gray .. "Alpha High", 1, true))
+  assert(not jobs:find("Zulu Unknown", 1, true))
   for _, page in ipairs({ catalogue, jobs }) do
     local row = assert(page:match("[^\n]*Zulu Low[^\n]*"))
     assert(row:find(C.bright_white .. "Zulu Low", 1, true), "actionable name overrides the stripe")
     assert(row:find(C.bright_green .. "[Queue 1]", 1, true))
     assert(row:find(C.bright_cyan .. "[More]", 1, true))
     assert(row:find(C.yellow .. "[Repeat]", 1, true), "controls should fit on the recipe row")
+    local saved = assert(page:match("[^\n]*Alpha High[^\n]*%[Repeat set%]"))
+    assert(saved:find(C.bright_green .. "[Repeat set]", 1, true), "saved recipe needs its own marker")
   end
-  assert(jobs:find(C.gray .. "Alpha High", 1, true))
 end
 
 window.set_page("recipes")
