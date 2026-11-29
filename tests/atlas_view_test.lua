@@ -179,5 +179,21 @@ for _, d in ipairs(stubs.drawn("label")) do
 end
 check("zoomed_out_marks_wait_for_the_pointer", marks == 0, marks)
 
+-- A compass in the corner turns with the map: N, E and U (up) arms.
+stubs.clear()
+local spun = view.camera()
+spun.yaw, spun.pitch = 0, 0
+view.draw(rect, "Town", nil, spun, { current = 1 })
+local arms = {}
+for _, d in ipairs(stubs.drawn("label")) do
+  if d.text == "N" or d.text == "E" or d.text == "U" then arms[d.text] = d end
+end
+check("the_compass_shows_n_e_and_up", arms.N and arms.E and arms.U)
+-- From straight above, north points up the screen and east to the right.
+local cx, cy = view.compass_centre()
+check("from_above_north_is_up_and_east_is_right", arms.N and arms.E
+  and arms.N.y < cy and math.abs(arms.N.x - cx) < 1.5 and arms.E.x > cx,
+  arms.N and (arms.N.x .. "," .. arms.N.y .. " c " .. cx .. "," .. cy))
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
