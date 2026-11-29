@@ -104,6 +104,17 @@ end
 
 -- Follow the room you stand in: when it changes, show its area and the
 -- submap it belongs to. Between moves, what you browsed to stays.
+-- Point the camera at the middle of `area`'s map (`submap`, nil for main).
+local function centre_on(area, submap)
+  local l = area and layout.build(area)
+  if not l then return end
+  local sx, sy, n = 0, 0, 0
+  for _, r in pairs(l.rooms) do
+    if r.submap == submap then sx, sy, n = sx + r.x, sy + r.y, n + 1 end
+  end
+  if n > 0 then cam.pan_x, cam.pan_y = sx / n, sy / n end
+end
+
 local function follow()
   if shown.pinned then return end
   local m = mapper()
@@ -126,6 +137,10 @@ local function follow()
   local l = layout.build(shown.area)
   local r = l and l.rooms[cur.id]
   shown.submap = r and r.submap or nil
+  -- Keep your room in the middle; the view glides there.
+  if r then
+    cam.pan_x, cam.pan_y, cam.floor = r.x, r.y, r.z
+  end
 end
 
 -- "Town > Hall > Cellar": the way from the area's main map to this one.
@@ -186,6 +201,7 @@ local function go_back()
   local l = layout.build(shown.area)
   local info = l and l.submaps[shown.submap]
   shown.submap = info and info.parent or nil
+  centre_on(shown.area, shown.submap)
 end
 
 -- A click that did not drag: the top row leads back, a marker opens its
@@ -206,6 +222,7 @@ local function click(fx, fy)
   local hit = view.pick(fx - 1 - map_dx, fy - 1)
   if type(hit) == "string" then
     shown.submap = hit
+    centre_on(shown.area, hit)
   elseif type(hit) == "number" and M.on_room_click then
     M.on_room_click(hit)
   end
@@ -377,6 +394,7 @@ end
 -- Show `area` (and `submap`) and stop following.
 function M.pin(area, submap)
   shown.area, shown.submap, shown.pinned = area, submap, true
+  centre_on(area, submap)
   redraw()
 end
 

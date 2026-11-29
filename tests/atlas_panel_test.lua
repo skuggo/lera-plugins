@@ -61,7 +61,11 @@ check("a_terminal_without_vectors_falls_back_to_the_text_map", text_map_drawn ==
 ui = stubs.ui()
 ui.dirty = function() end
 atlas.render(rect, {})
-check("the_panel_draws_the_current_area", #stubs.drawn("polygon") == 2 and text_map_drawn == 1)
+local panel_rooms = {}
+for _, d in ipairs(stubs.drawn("polygon")) do panel_rooms[d.opts.room or 0] = true end
+local panel_n = 0
+for _ in pairs(panel_rooms) do panel_n = panel_n + 1 end
+check("the_panel_draws_the_current_area", panel_n == 2 and text_map_drawn == 1, panel_n)
 local area, sub = atlas.showing()
 check("it_follows_the_area_you_stand_in", area == "Town" and sub == nil)
 
@@ -177,6 +181,22 @@ atlas.on_pointer({ kind = "down", button = "left", x = 0, y = 0, fx = px + 1, fy
 atlas.on_pointer({ kind = "up", button = "left", x = 0, y = 0, fx = px + 1, fy = py + 1 })
 print = real_print
 check("clicking_a_room_walks_there", sent[1] == "e", tostring(sent[1]))
+
+-- Following you, the view centres on the room you stand in.
+atlas.unpin()
+current = 2
+atlas.render(rect, {})
+local lay = require("atlas_layout").build("Town").rooms[2]
+check("following_centres_on_your_room", cam.pan_x == lay.x and cam.pan_y == lay.y,
+  cam.pan_x .. "," .. cam.pan_y .. " vs " .. lay.x .. "," .. lay.y)
+-- Opening an area centres on it.
+atlas.pin("Town", nil)
+local sum_x, n = 0, 0
+for _, r in pairs(require("atlas_layout").build("Town").rooms) do
+  if r.submap == nil then sum_x, n = sum_x + r.x, n + 1 end
+end
+check("opening_an_area_centres_on_it", math.abs(cam.pan_x - sum_x / n) < 1e-9, cam.pan_x)
+current = 1
 
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
