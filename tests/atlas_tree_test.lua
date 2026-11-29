@@ -234,5 +234,28 @@ current, walked = 2, {}
 quiet(function() atlas.on_room_click(10) end)
 check("a_map_click_travels", walked[#walked] == "bank>tower")
 
+-- Standing nowhere the map knows (the Chaos Sea is never mapped): the
+-- window shows the area you were in last, and says so.
+package.loaded["init"] = nil
+current = 999
+local fresh = require("init")
+fresh.on_load()
+texts = {}
+fresh.render(ui.rect(0, 0, 80, 24), {})
+check("off_the_map_the_last_visited_area_shows", (fresh.showing()) ~= nil
+  and not fresh.is_pinned(), tostring(fresh.showing()))
+-- With nothing mapped at all, the window says so instead of staying blank.
+package.loaded["init"] = nil
+local real_areas = fake_mapper.areas
+fake_mapper.areas = function() return {} end
+local empty = require("init")
+empty.on_load()
+texts = {}
+empty.render(ui.rect(0, 0, 80, 24), {})
+local said_so = false
+for _, t in ipairs(texts) do if t.text:find("Nothing mapped", 1, true) then said_so = true end end
+check("with_nothing_mapped_the_window_says_so", said_so)
+fake_mapper.areas = real_areas
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
