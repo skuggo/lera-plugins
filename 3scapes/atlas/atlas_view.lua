@@ -1,12 +1,14 @@
 -- atlas_view: an area's map in 3D, drawn with ui.line / ui.polygon /
 -- ui.label in a pane.
 --
--- Rooms are flat boxes at (x, y, floor); floors stack with up/down links as
--- vertical lines. Normal exits are solid lines, hidden and special links
--- dashed with their command as a label, links from another boot faded.
--- Rooms seen through an exit but never visited are faint outlines. The
--- camera orbits the panel centre. Coordinates are fractional cells local to
--- the pane, the unit the vector API takes.
+-- Rooms are shaded 3D boxes at (x, y, floor), only the faces turned to the
+-- viewer drawn (lid brightest); floors stack with up/down links as vertical
+-- lines. Normal exits are solid lines, hidden and special links dashed with
+-- their command as a label, links from another boot faded. An exit to a
+-- room never visited is a short faint stub. Zoomed out, stair marks, link
+-- commands and waypoint names wait for the pointer. The camera orbits the
+-- panel centre. Coordinates are fractional cells local to the pane, the unit
+-- the vector API takes.
 local layout = require("atlas_layout")
 
 local M = {}
@@ -23,8 +25,11 @@ end
 
 -- How far apart floors sit, in room steps.
 local FLOOR_H = 1.6
--- Half a room box, in room steps.
+-- Half a room box, in room steps; half its height, in floors.
 local BOX = 0.3
+local BOX_H = 0.15
+-- Below this zoom, marks and labels show only on the room under the pointer.
+local LABEL_ZOOM = 4
 -- Cells are about twice as tall as wide: a room step down the screen is
 -- half as many cells as one across.
 local ASPECT = 0.5
@@ -32,13 +37,15 @@ local ASPECT = 0.5
 local PICK_RADIUS = 2.5
 
 local COLOR = {
-  room = { r = 90, g = 110, b = 140, a = 255 },
+  room = { r = 96, g = 120, b = 156, a = 255 },
   current = { r = 230, g = 190, b = 60, a = 255 },
-  edge = { r = 200, g = 200, b = 200, a = 255 },
+  edge = { r = 185, g = 195, b = 210, a = 230 },
+  rim = { r = 210, g = 220, b = 235, a = 200 },
   hidden = { r = 120, g = 200, b = 230, a = 255 },
   special = { r = 220, g = 140, b = 230, a = 255 },
   faded = { r = 150, g = 150, b = 150, a = 80 },
   unvisited = { r = 120, g = 120, b = 120, a = 90 },
+  jump = { r = 150, g = 160, b = 180, a = 55 },
   marker = { r = 240, g = 200, b = 120, a = 255 },
   label = { r = 230, g = 230, b = 230, a = 255 },
 }
@@ -72,20 +79,55 @@ local function label(rect, x, y, text, opts)
   labels[#labels + 1] = { rect, x, y, text, opts }
 end
 
--- The room box at (x, y, z): a full square facing the viewer at the
--- room's projected centre, so a room reads the same from any angle. A cell
--- is twice as tall as wide, so the square is half as many cells tall.
-local function box_points(cam, x, y, z)
-  local cx, cy = M.project(cam, x, y, z)
-  local hw = BOX * cam.zoom
-  local hh = hw * ASPECT
-  return { cx - hw, cy - hh, cx + hw, cy - hh, cx + hw, cy + hh, cx - hw, cy + hh }
+-- A box's faces: the outward normal, the light it catches, and its four
+-- corners as signs of (x, y, z) from the centre.
+local FACES = {
+  { name = "top", n = { 0, 0, 1 }, shade = 1.0,
+    c = { { -1, -1, 1 }, { 1, -1, 1 }, { 1, 1, 1 }, { -1, 1, 1 } } },
+  { name = "bottom", n = { 0, 0, -1 }, shade = 0.45,
+    c = { { -1, -1, -1 }, { -1, 1, -1 }, { 1, 1, -1 }, { 1, -1, -1 } } },
+  { name = "north", n = { 0, -1, 0 }, shade = 0.78,
+    c = { { -1, -1, -1 }, { 1, -1, -1 }, { 1, -1, 1 }, { -1, -1, 1 } } },
+  { name = "south", n = { 0, 1, 0 }, shade = 0.78,
+    c = { { -1, 1, -1 }, { -1, 1, 1 }, { 1, 1, 1 }, { 1, 1, -1 } } },
+  { name = "east", n = { 1, 0, 0 }, shade = 0.62,
+    c = { { 1, -1, -1 }, { 1, 1, -1 }, { 1, 1, 1 }, { 1, -1, 1 } } },
+  { name = "west", n = { -1, 0, 0 }, shade = 0.62,
+    c = { { -1, -1, -1 }, { -1, -1, 1 }, { -1, 1, 1 }, { -1, 1, -1 } } },
+}
+
+-- Whether a face with world normal n is turned towards the viewer: the
+-- same turn and tilt project() applies, read along the depth axis.
+local function facing(cam, n)
+  local c, s = math.cos(cam.yaw), math.sin(cam.yaw)
+  local ry = n[1] * s + n[2] * c
+  return ry * math.sin(cam.pitch) + n[3] * math.cos(cam.pitch) > 1e-6
 end
 
-local function outline(rect, pts, color)
-  for i = 1, 7, 2 do
-    local j = i + 2 > 8 and 1 or i + 2
-    ui.line(rect, pts[i], pts[i + 1], pts[j], pts[j + 1], { color = color })
+local function shaded(color, k)
+  return { r = math.floor(color.r * k + 0.5), g = math.floor(color.g * k + 0.5),
+    b = math.floor(color.b * k + 0.5), a = color.a }
+end
+
+-- Draw room `id`'s box at (x, y, z) in `color`: the faces turned to the
+-- viewer, each shaded by the light it catches, the lid rimmed.
+local function draw_box(rect, cam, id, x, y, z, color)
+  for _, f in ipairs(FACES) do
+    if facing(cam, f.n) then
+      local pts = {}
+      for _, c in ipairs(f.c) do
+        local px, py = M.project(cam, x + c[1] * BOX, y + c[2] * BOX, z + c[3] * BOX_H)
+        pts[#pts + 1] = px
+        pts[#pts + 1] = py
+      end
+      ui.polygon(rect, pts, { color = shaded(color, f.shade), room = id, face = f.name })
+      if f.name == "top" or f.name == "bottom" then
+        for i = 1, 7, 2 do
+          local j = i + 2 > 8 and 1 or i + 2
+          ui.line(rect, pts[i], pts[i + 1], pts[j], pts[j + 1], { color = COLOR.rim })
+        end
+      end
+    end
   end
 end
 
@@ -95,7 +137,7 @@ end
 
 -- Link lines between shown rooms; a link into another submap is drawn as
 -- that submap's marker instead.
-local function draw_links(rect, cam, l, submap)
+local function draw_links(rect, cam, l, submap, hover)
   -- An exit and its way back are one line; learned links each draw.
   local drawn = {}
   for _, c in ipairs(l.connectors) do
@@ -110,8 +152,16 @@ local function draw_links(rect, cam, l, submap)
       local color = not c.usable and COLOR.faded
         or (c.kind == "hidden" and COLOR.hidden) or (c.kind == "special" and COLOR.special)
         or COLOR.edge
-      ui.line(rect, ax, ay, bx, by, { color = color, dash = learned and 0.4 or 0 })
-      if learned and c.command then
+      -- A link between rooms that are not neighbours on the map is a jump:
+      -- dashed, so it reads as "goes far" rather than as a road.
+      local far = math.abs(a.x - b.x) > 1.5 or math.abs(a.y - b.y) > 1.5
+      -- Far jumps are only a hint until the pointer is on either end.
+      if far and c.kind == "exit" and c.usable ~= false and hover ~= c.from and hover ~= c.to then
+        color = COLOR.jump
+      end
+      ui.line(rect, ax, ay, bx, by, { color = color, width = far and 1 or 1.5,
+        dash = (learned or far) and 0.4 or 0 })
+      if learned and c.command and cam.zoom >= LABEL_ZOOM then
         label(rect, (ax + bx) / 2, (ay + by) / 2, c.command, { color = color })
       end
     end
@@ -131,8 +181,10 @@ local function draw_unvisited(rect, cam, l, m, submap)
       for dir, dest in pairs(room.connections or {}) do
         local step = STEP[dir]
         if step and not m.get_room(dest) then
-          local pts = box_points(cam, r.x + step[1], r.y + step[2], r.z)
-          outline(rect, pts, COLOR.unvisited)
+          -- Half a step out of the room: enough to say "an exit goes on".
+          local ax, ay = M.project(cam, r.x, r.y, r.z)
+          local bx, by = M.project(cam, r.x + step[1] * 0.5, r.y + step[2] * 0.5, r.z)
+          ui.line(rect, ax, ay, bx, by, { color = COLOR.unvisited })
         end
       end
     end
@@ -170,7 +222,7 @@ function M.draw(rect, area, submap, cam, opts)
   cam.w, cam.h = rw, rh
 
   draw_unvisited(rect, cam, l, m, submap)
-  draw_links(rect, cam, l, submap)
+  draw_links(rect, cam, l, submap, opts.hover)
 
   -- Rooms far to near, so nearer floors cover the ones behind.
   local order = {}
@@ -205,24 +257,29 @@ function M.draw(rect, area, submap, cam, opts)
       end
     end
   end
+  local close = cam.zoom >= LABEL_ZOOM
+  local margin = BOX * cam.zoom + 2
   for _, o in ipairs(order) do
-    local pts = box_points(cam, o.r.x, o.r.y, o.r.z)
-    ui.polygon(rect, pts, { color = o.id == opts.current and COLOR.current or COLOR.room })
-    outline(rect, pts, COLOR.edge)
     local cx, cy = M.project(cam, o.r.x, o.r.y, o.r.z)
-    hits[#hits + 1] = { x = cx, y = cy, room = o.id }
-    if marks[o.id] then
-      label(rect, cx + 1, cy - 1, marks[o.id], { color = COLOR.marker })
-    end
-    if stairs[o.id] then
-      label(rect, cx + BOX * cam.zoom, cy - 1, stairs[o.id], { color = COLOR.label })
-    end
+    -- Off the pane: nothing to draw, and the scene's room is better spent.
+    if cx > -margin and cx < rw + margin and cy > -margin and cy < rh + margin then
+      draw_box(rect, cam, o.id, o.r.x, o.r.y, o.r.z,
+        o.id == opts.current and COLOR.current or COLOR.room)
+      hits[#hits + 1] = { x = cx, y = cy, room = o.id }
+      local pointed = o.id == opts.hover
+      if marks[o.id] and (close or pointed) then
+        label(rect, cx + 1, cy - 1, marks[o.id], { color = COLOR.marker })
+      end
+      if stairs[o.id] and (close or pointed) then
+        label(rect, cx + BOX * cam.zoom, cy - 1, stairs[o.id], { color = COLOR.label })
+      end
     -- Names only where you stand and where you point: all of them would
     -- bury the map.
-    if o.id == opts.current or o.id == opts.hover then
-      local room = m.get_room(o.id)
-      local name = room and room.name or tostring(o.id)
-      label(rect, cx - #name / 2, cy + 1, name, { color = COLOR.label })
+      if o.id == opts.current or pointed then
+        local room = m.get_room(o.id)
+        local name = room and room.name or tostring(o.id)
+        label(rect, cx - #name / 2, cy + 1, name, { color = COLOR.label })
+      end
     end
   end
   draw_markers(rect, cam, l, submap)

@@ -53,12 +53,20 @@ local _, _, d0 = view.project(cam, 0, 0, 0)
 local _, _, d1 = view.project(cam, 0, 0, 1)
 check("a_higher_floor_is_nearer_the_viewer", d1 > d0)
 
+-- Rooms drawn: each box's faces carry their room in opts.room.
+local function boxes()
+  local seen, n = {}, 0
+  for _, d in ipairs(stubs.drawn("polygon")) do
+    if d.opts.room and not seen[d.opts.room] then seen[d.opts.room] = true; n = n + 1 end
+  end
+  return n
+end
+
 cam = view.camera()
 stubs.clear()
 view.draw(rect, "Town", nil, cam, { current = 1 })
 -- Rooms 1, 2, 3, 4 are on the main map; 5 is inside the Inn.
-check("drawing_an_area_emits_one_box_per_room", #stubs.drawn("polygon") == 4,
-  #stubs.drawn("polygon"))
+check("drawing_an_area_emits_one_box_per_room", boxes() == 4, boxes())
 
 local dashed, push_label, faded = nil, false, nil
 for _, d in ipairs(stubs.drawn("line")) do
@@ -107,27 +115,69 @@ check("pick_far_from_anything_is_nil", view.pick(rx + 15, ry + 8) == nil)
 cam.solo, cam.floor = true, 1
 stubs.clear()
 view.draw(rect, "Town", nil, cam, { current = 1 })
-check("solo_floor_draws_only_that_floor", #stubs.drawn("polygon") == 1)
+check("solo_floor_draws_only_that_floor", boxes() == 1)
 
 -- Inside the inn: only the inn's room.
 stubs.clear()
 local inn = layout.build("Town").rooms[5].submap
 view.draw(rect, "Town", inn, view.camera(), { current = 5 })
-check("a_submap_draws_its_own_rooms", #stubs.drawn("polygon") == 1)
+check("a_submap_draws_its_own_rooms", boxes() == 1)
 
--- Rooms are full squares facing you, whatever the angle: as wide in
--- pixels as they are tall (a cell is twice as tall as wide).
+-- Rooms are 3D boxes: from above only the lid shows; tilted and turned,
+-- the lid and two sides, the lid brightest.
+local function faces_of(room)
+  local out = {}
+  for _, d in ipairs(stubs.drawn("polygon")) do
+    if d.opts.room == room then out[#out + 1] = d end
+  end
+  return out
+end
+local function light(d) return d.opts.color.r + d.opts.color.g + d.opts.color.b end
+stubs.clear()
+local above = view.camera()
+above.pitch = 0
+view.draw(rect, "Town", nil, above, { current = 1 })
+check("from_above_a_box_shows_its_lid", #faces_of(2) == 1)
 stubs.clear()
 local turned = view.camera()
-turned.yaw, turned.pitch = 1.0, 0.9
+turned.yaw, turned.pitch = 0.6, 0.9
 view.draw(rect, "Town", nil, turned, { current = 1 })
-local sq = stubs.drawn("polygon")[1]
-local xs, ys = {}, {}
-for i = 1, #sq.pts, 2 do xs[#xs + 1] = sq.pts[i]; ys[#ys + 1] = sq.pts[i + 1] end
-local w = math.max(unpack(xs)) - math.min(unpack(xs))
-local h = math.max(unpack(ys)) - math.min(unpack(ys))
-check("a_room_is_a_square_facing_you", #sq.pts == 8 and w > 0 and math.abs(h - w * 0.5) < 1e-9
-  and sq.pts[1] == sq.pts[7] and sq.pts[2] == sq.pts[4], w .. "x" .. h)
+local f2 = faces_of(2)
+local brightest = f2[1]
+for _, d in ipairs(f2) do if light(d) > light(brightest) then brightest = d end end
+check("turned_a_box_shows_its_lid_and_two_sides", #f2 == 3, #f2)
+check("the_lid_is_the_brightest_face", brightest.opts.face == "top",
+  brightest.opts.face)
+-- Seen from below (tumbled over), the floor of the box shows, not the lid.
+stubs.clear()
+local below = view.camera()
+below.pitch = math.pi
+view.draw(rect, "Town", nil, below, { current = 1 })
+local fb = faces_of(2)
+check("from_below_the_box_shows_its_floor", #fb == 1 and fb[1].opts.face == "bottom",
+  #fb .. " " .. tostring(fb[1] and fb[1].opts.face))
+
+-- Less clutter: an exit to a room never visited is a short faint stub, not
+-- an empty box; zoomed out, stair marks and waypoint names wait for the
+-- pointer.
+stubs.clear()
+view.draw(rect, "Town", nil, view.camera(), { current = 1 })
+local stub_lines = 0
+for _, d in ipairs(stubs.drawn("line")) do
+  if d.opts.color and d.opts.color.a and d.opts.color.a < 128 and not (d.opts.dash and d.opts.dash > 0) then
+    stub_lines = stub_lines + 1
+  end
+end
+check("unvisited_exits_are_stubs", stub_lines >= 1 and boxes() == 4, stub_lines)
+stubs.clear()
+local far = view.camera()
+far.zoom = 2
+view.draw(rect, "Town", nil, far, { current = 1 })
+local marks = 0
+for _, d in ipairs(stubs.drawn("label")) do
+  if d.text == "^" or d.text:find("home", 1, true) then marks = marks + 1 end
+end
+check("zoomed_out_marks_wait_for_the_pointer", marks == 0, marks)
 
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
