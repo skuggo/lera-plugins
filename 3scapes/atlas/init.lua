@@ -2,8 +2,9 @@
 -- Per-area maps in 3D, built from mapper's rooms and learned links.
 --
 -- As a pane (wm.assign("map", atlas)) or a popup (/atlas), the map follows
--- the area and submap you stand in unless one is pinned. Drag to turn,
--- wheel to zoom, right-drag or Alt-arrows to pan, Alt-PgUp/PgDn for the
+-- the area and submap you stand in unless one is pinned. Drag to turn and
+-- tumble, wheel to zoom, Shift-drag, right-drag or Alt-arrows to move the
+-- map (the view glides after each), Alt-PgUp/PgDn for the
 -- floor, Alt-F for one floor alone, Alt-T for the flat top view. Click a
 -- submap's [marker] to open it and the top row to go back. A terminal
 -- without the GUI's vector drawing gets mapview's text map instead.
@@ -35,8 +36,12 @@ local popup_open = false
 -- Turning and panning speeds, per cell of pointer travel.
 local YAW_PER_CELL = 0.08
 local PITCH_PER_CELL = 0.15
-local MAX_PITCH = 1.45
 local MIN_ZOOM, MAX_ZOOM = 1.5, 20
+-- The drawn view closes this share of its distance to the camera each
+-- frame, so turning, zooming and panning glide instead of jumping.
+local GLIDE = 0.4
+local GLIDE_KEYS = { "yaw", "pitch", "zoom", "pan_x", "pan_y" }
+local GLIDE_FRAME_MS = 16
 
 local function mapper()
   return plugin.get("mapper")
@@ -44,6 +49,41 @@ end
 
 local function redraw()
   if ui.dirty then ui.dirty() end
+end
+
+-- The camera the map is drawn with. Input moves `cam`; each frame this
+-- one closes in on it.
+local seen = nil
+local glide_timer = nil
+
+-- Move `seen` a step towards `cam`; true while it is still on its way.
+local function glide()
+  if not seen then
+    seen = {}
+    for k, v in pairs(cam) do seen[k] = v end
+    return false
+  end
+  local moving = false
+  for _, k in ipairs(GLIDE_KEYS) do
+    local d = cam[k] - seen[k]
+    if math.abs(d) < 1e-4 then
+      seen[k] = cam[k]
+    else
+      seen[k] = seen[k] + d * GLIDE
+      moving = true
+    end
+  end
+  seen.floor, seen.solo = cam.floor, cam.solo
+  return moving
+end
+
+-- Ask for the next frame while the view is still gliding.
+local function keep_gliding()
+  if glide_timer or not (timer and timer.after) then return end
+  glide_timer = timer.after(GLIDE_FRAME_MS, function()
+    glide_timer = nil
+    redraw()
+  end)
 end
 
 local function rect_xywh(rect)
@@ -99,7 +139,8 @@ function M.render(rect, opts)
   for name, id in pairs(sw and sw.place_rooms and sw.place_rooms() or {}) do
     marks[id] = (marks[id] and marks[id] .. " " or "") .. "." .. name
   end
-  view.draw(ui.rect(x + 1, y + 1, w - 2, h - 2), shown.area, shown.submap, cam,
+  if glide() then keep_gliding() end
+  view.draw(ui.rect(x + 1, y + 1, w - 2, h - 2), shown.area, shown.submap, seen,
     { current = cur and cur.id, hover = hovered, marks = marks })
 end
 
@@ -137,7 +178,10 @@ function M.on_pointer(event)
   local fx = event.fx or (event.x + 0.5)
   local fy = event.fy or (event.y + 0.5)
   if event.kind == "down" then
-    drag = { button = event.button, x = fx, y = fy, moved = false }
+    -- Right drag, or left drag with shift held, moves the map.
+    local shift = ui.pointer_mods and ui.pointer_mods()
+    drag = { button = event.button, x = fx, y = fy, moved = false,
+      pan = event.button == "right" or event.button == "middle" or shift == true }
     return true
   end
   if not drag then
@@ -156,11 +200,12 @@ function M.on_pointer(event)
   if event.kind == "move" then
     local dx, dy = fx - drag.x, fy - drag.y
     if math.abs(dx) + math.abs(dy) > 0.5 then drag.moved = true end
-    if drag.button == "right" then
+    if drag.pan then
       pan_by(dx / cam.zoom, dy * 2 / cam.zoom)
     else
+      -- No stops: the map turns and tumbles all the way round.
       cam.yaw = cam.yaw + dx * YAW_PER_CELL
-      cam.pitch = math.max(0, math.min(MAX_PITCH, cam.pitch + dy * PITCH_PER_CELL))
+      cam.pitch = cam.pitch + dy * PITCH_PER_CELL
     end
     drag.x, drag.y = fx, fy
     redraw()
@@ -233,6 +278,11 @@ end
 
 function M.camera()
   return cam
+end
+
+-- The camera the map was last drawn with (it glides towards M.camera()).
+function M.shown_camera()
+  return seen or cam
 end
 
 function M.hovered()

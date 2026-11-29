@@ -92,6 +92,36 @@ binds["alt-f"]()
 check("alt_f_shows_one_floor", cam.solo == true)
 binds["alt-f"]()
 
+-- Shift + drag moves the map instead of turning it.
+local pan_x, pan_y, yaw2 = cam.pan_x, cam.pan_y, cam.yaw
+ui.pointer_mods = function() return true, false, false end
+atlas.on_pointer({ kind = "down", button = "left", x = 10, y = 5, fx = 10.5, fy = 5.5 })
+atlas.on_pointer({ kind = "move", button = "left", x = 14, y = 7, fx = 14.5, fy = 7.5 })
+atlas.on_pointer({ kind = "up", button = "left", x = 14, y = 7, fx = 14.5, fy = 7.5 })
+ui.pointer_mods = nil
+check("shift_drag_moves_the_map", (cam.pan_x ~= pan_x or cam.pan_y ~= pan_y) and cam.yaw == yaw2)
+
+-- The map tumbles all the way round: no stop at the side view.
+atlas.on_pointer({ kind = "down", button = "left", x = 10, y = 2, fx = 10.5, fy = 2.5 })
+atlas.on_pointer({ kind = "move", button = "left", x = 10, y = 40, fx = 10.5, fy = 40.5 })
+atlas.on_pointer({ kind = "up", button = "left", x = 10, y = 40, fx = 10.5, fy = 40.5 })
+check("dragging_tumbles_past_the_side_view", cam.pitch > 1.6, cam.pitch)
+
+-- The drawn view glides to the camera rather than jumping.
+binds["alt-t"]()
+atlas.render(rect, {})
+local before = atlas.shown_camera().yaw
+atlas.on_pointer({ kind = "down", button = "left", x = 10, y = 5, fx = 10.5, fy = 5.5 })
+atlas.on_pointer({ kind = "move", button = "left", x = 20, y = 5, fx = 20.5, fy = 5.5 })
+atlas.on_pointer({ kind = "up", button = "left", x = 20, y = 5, fx = 20.5, fy = 5.5 })
+atlas.render(rect, {})
+local mid = atlas.shown_camera().yaw
+for _ = 1, 60 do atlas.render(rect, {}) end
+check("the_view_glides_to_the_camera", mid ~= before and mid ~= cam.yaw
+  and math.abs(atlas.shown_camera().yaw - cam.yaw) < 1e-3, before .. " " .. mid .. " " .. cam.yaw)
+binds["alt-t"]()
+for _ = 1, 60 do atlas.render(rect, {}) end
+
 -- Clicking the inn's marker opens it; the top row leads back.
 stubs.clear()
 atlas.render(rect, {})
@@ -139,7 +169,7 @@ for _, d in ipairs(stubs.drawn("label")) do
 end
 check("pinned_places_show_on_the_map", place_label)
 local view = require("atlas_view")
-local cam2 = atlas.camera()
+local cam2 = atlas.shown_camera()   -- screen positions come from the drawn view
 local px, py = view.project(cam2, 1, 0, 0)
 local real_print = print
 print = function() end

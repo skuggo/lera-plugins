@@ -72,15 +72,14 @@ local function label(rect, x, y, text, opts)
   labels[#labels + 1] = { rect, x, y, text, opts }
 end
 
--- The room box at (x, y, z): its four corners projected.
+-- The room box at (x, y, z): a full square facing the viewer at the
+-- room's projected centre, so a room reads the same from any angle. A cell
+-- is twice as tall as wide, so the square is half as many cells tall.
 local function box_points(cam, x, y, z)
-  local pts = {}
-  for _, c in ipairs({ { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } }) do
-    local px, py = M.project(cam, x + c[1] * BOX, y + c[2] * BOX, z)
-    pts[#pts + 1] = px
-    pts[#pts + 1] = py
-  end
-  return pts
+  local cx, cy = M.project(cam, x, y, z)
+  local hw = BOX * cam.zoom
+  local hh = hw * ASPECT
+  return { cx - hw, cy - hh, cx + hw, cy - hh, cx + hw, cy + hh, cx - hw, cy + hh }
 end
 
 local function outline(rect, pts, color)
