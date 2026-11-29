@@ -297,9 +297,14 @@ local function load_map()
 
   -- Group rooms into areas. An area a v1 save never stored spans the visits
   -- of its rooms.
+  -- A blank area name (older saves kept it) is no area.
+  for name in pairs(map.areas) do
+    if not name:find("%S") then map.areas[name] = nil end
+  end
   local fresh = {}
   for name in pairs(map.areas) do fresh[name] = false end
   for id, room in pairs(map.rooms) do
+    if type(room.area) == "string" and not room.area:find("%S") then room.area = nil end
     local name = room.area or UNGROUPED
     if fresh[name] == nil then
       fresh[name] = true
@@ -427,6 +432,8 @@ end
 -- Core room processing logic - called when we detect a room change
 local function process_room(rid, name, exits, destinations, area)
   if not rid or rid == 0 then return end
+  -- Room.Info with a blank area names no area.
+  if type(area) == "string" and not area:find("%S") then area = nil end
 
   -- An area that reports no per-room identity cannot be mapped, and mapping it
   -- corrupts the map of everywhere else. Refuse the room, and also drop the
