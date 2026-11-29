@@ -263,17 +263,27 @@ function M.toggle_place(name)
   place_open[name] = not M.place_is_open(name)
 end
 
--- The speedwalk place you stand at: the one pinned to this room, else
--- speedwalk's own current place when that one has no room to disagree.
+-- The speedwalk place you stand at, as the map confirms it: the one pinned
+-- to the room you are in.
 local function place_here(sw, cur)
-  local pinned = sw.place_rooms and sw.place_rooms() or {}
-  for name, id in pairs(pinned) do
+  for name, id in pairs(sw.place_rooms and sw.place_rooms() or {}) do
     if cur and id == cur.id then return name end
   end
-  local here = sw.get_current_place and sw.get_current_place()
-  if here and not pinned[here] then return here end
   return nil
 end
+
+-- Speedwalk's own idea of where you are, when the map can neither confirm
+-- nor deny it (that place has no room yet).
+local function place_guess(sw)
+  local guess = sw.get_current_place and sw.get_current_place()
+  local pinned = sw.place_rooms and sw.place_rooms() or {}
+  if guess and not pinned[guess] then return guess end
+  return nil
+end
+
+-- How long a "click again to confirm" stays armed, seconds.
+local CONFIRM_SECONDS = 10
+local armed = nil   -- {name, from, at}
 
 -- Go to `entry` (a tree row). Returns how: "speedwalk", "map", "here", or
 -- nil when there is no known way.
@@ -294,6 +304,23 @@ function M.go(entry)
       sw.walk_between(here, entry.name)
       return "speedwalk"
     end
+    -- Speedwalk believes you are somewhere the map cannot check: a walk
+    -- sent from the wrong place goes astray, so ask first.
+    local guess = not here and place_guess(sw)
+    if guess and guess ~= entry.name and graph and graph:find_path(guess, entry.name) then
+      local now = lera.time()
+      if armed and armed.name == entry.name and armed.from == guess
+          and now - armed.at <= CONFIRM_SECONDS then
+        armed = nil
+        sw.walk_between(guess, entry.name)
+        return "speedwalk"
+      end
+      armed = { name = entry.name, from = guess, at = now }
+      print("[atlas] speedwalk thinks you are at ." .. guess .. ", but the map cannot "
+        .. "confirm it. Click ." .. entry.name .. " again within " .. CONFIRM_SECONDS
+        .. " s to speedwalk from ." .. guess .. ".")
+      return "confirm"
+    end
   end
   if entry.room then
     if cur and cur.id == entry.room then
@@ -302,8 +329,8 @@ function M.go(entry)
     end
     return M.travel(entry.room)
   end
-  print("[atlas] no known way to ." .. tostring(entry.name)
-    .. ": walk there once, or set your speedwalk place")
+  print("[atlas] no known way to ." .. tostring(entry.name) .. " from here: you are not at "
+    .. "a speedwalk place the map knows (walk to one, or /speedwalk set <place>)")
   return nil
 end
 
@@ -507,6 +534,32 @@ function M.click(cx, cy)
   elseif r.kind == "waypoint" or r.kind == "place" then
     M.go(r)
   end
+end
+
+-- "I am here" for speedwalk place `entry`: speedwalk's place is set, and
+-- where the map knows the room you stand in, the place is tied to it.
+function M.set_here(entry)
+  local sw = speedwalk()
+  if not (sw and entry and entry.kind == "place") then return false end
+  armed = nil
+  if sw.set_current_place then sw.set_current_place(entry.name) end
+  local m = mapper()
+  local cur = m and m.current_room and m.current_room()
+  if cur and sw.pin_place then
+    sw.pin_place(entry.name, cur.id)
+    print("[atlas] you are at ." .. entry.name .. " (tied to " .. tostring(cur.name) .. ")")
+  else
+    print("[atlas] speedwalk now has you at ." .. entry.name
+      .. " (this room is not on the map, so it is not tied to a room)")
+  end
+  return true
+end
+
+-- A right click at column cell (cx, cy): on a place, "I am here".
+function M.right_click(cx, cy)
+  local line = shown[cy + 1]
+  local r = line and line.row
+  if r and r.kind == "place" then M.set_here(r) end
 end
 
 function M.scroll(lines)
