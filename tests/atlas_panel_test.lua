@@ -212,5 +212,31 @@ atlas.on_pointer({ kind = "up", button = "left", x = dx, y = 0, fx = dx + 0.5, f
 check("the_3d_button_gives_the_standard_view", cam.yaw == 0
   and math.abs(cam.pitch - require("atlas_view").camera().pitch) < 1e-9, cam.pitch)
 
+-- [Settings]: opens the column, a row click changes its setting.
+local function tap(fx, fy)
+  atlas.on_pointer({ kind = "down", button = "left", x = math.floor(fx), y = math.floor(fy),
+    fx = fx, fy = fy })
+  atlas.on_pointer({ kind = "up", button = "left", x = math.floor(fx), y = math.floor(fy),
+    fx = fx, fy = fy })
+end
+local wide = ui.rect(0, 0, 90, 30)
+atlas.render(wide, {})
+local sx = atlas.settings_button_x()
+check("there_is_a_settings_button", sx ~= nil)
+tap(sx + 0.5, 0.5)
+check("the_settings_button_opens_the_column", atlas.settings_open())
+local texts = {}
+ui.text = function(_, t) texts[#texts + 1] = t end
+ui.text_ansi = function(_, t) texts[#texts + 1] = t end
+atlas.render(wide, {})
+local all = table.concat(texts, "|")
+check("the_column_lists_the_settings", all:find("Room names", 1, true) ~= nil)
+local settings = require("atlas_settings")
+local before = settings.get("names")
+tap(90 - 1 - 30 + 2.5, 2.5)   -- row 2: Room names
+check("a_row_click_changes_the_setting", settings.get("names") ~= before, settings.get("names"))
+tap(sx + 0.5, 0.5)
+check("the_settings_button_closes_it", not atlas.settings_open())
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

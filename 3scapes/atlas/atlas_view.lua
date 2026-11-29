@@ -14,9 +14,32 @@ local layout = require("atlas_layout")
 local M = {}
 
 local source = nil
+-- What to draw (atlas_settings, or a stand-in); nil draws as before.
+local settings = nil
 
 function M.set_source(src)
   source = src
+end
+
+function M.set_settings(s)
+  settings = s
+end
+
+-- A display setting, or its default when there are no settings.
+local DEFAULT = { names = "hover", borders = true, neighbours = true, waypoints = true,
+  stairs = true, stubs = true, link_labels = true }
+local function want(key)
+  if settings and settings.get then
+    local v = settings.get(key)
+    if v ~= nil then return v end
+  end
+  return DEFAULT[key]
+end
+
+-- Area `name`'s colour; a plain grey without settings.
+local function area_colour(name)
+  if settings and settings.colour_for then return settings.colour_for(name) end
+  return { r = 150, g = 150, b = 150, a = 255 }
 end
 
 local function src()
@@ -113,8 +136,9 @@ local function shaded(color, k)
 end
 
 -- Draw room `id`'s box at (x, y, z) in `color`: the faces turned to the
--- viewer, each shaded by the light it catches, the lid rimmed.
-local function draw_box(rect, cam, id, x, y, z, color)
+-- viewer, each shaded by the light it catches, the lid rimmed (in `rim`
+-- when given: a border room's area colour).
+local function draw_box(rect, cam, id, x, y, z, color, rim)
   for _, f in ipairs(FACES) do
     if facing(cam, f.n) then
       local pts = {}
@@ -127,7 +151,8 @@ local function draw_box(rect, cam, id, x, y, z, color)
       if f.name == "top" or f.name == "bottom" then
         for i = 1, 7, 2 do
           local j = i + 2 > 8 and 1 or i + 2
-          ui.line(rect, pts[i], pts[i + 1], pts[j], pts[j + 1], { color = COLOR.rim })
+          ui.line(rect, pts[i], pts[i + 1], pts[j], pts[j + 1], { color = rim or COLOR.rim,
+            width = rim and 1.5 or nil })
         end
       end
     end
@@ -164,7 +189,7 @@ local function draw_links(rect, cam, l, submap, hover)
       end
       ui.line(rect, ax, ay, bx, by, { color = color, width = far and 1 or 1.5,
         dash = (learned or far) and 0.4 or 0 })
-      if learned and c.command and cam.zoom >= LABEL_ZOOM then
+      if learned and c.command and cam.zoom >= LABEL_ZOOM and want("link_labels") then
         label(rect, (ax + bx) / 2, (ay + by) / 2, c.command, { color = color })
       end
     end
@@ -192,6 +217,56 @@ local function draw_unvisited(rect, cam, l, m, submap)
       end
     end
   end
+end
+
+-- Exits from shown rooms into another area: a stub in that area's colour,
+-- its rooms across the border as faded boxes (where the spot is free), and
+-- the area's name once per neighbouring area, clickable. Returns the set
+-- of border room ids, which the caller rims in this area's colour.
+local function draw_borders(rect, cam, l, m, area, submap, hover)
+  local border, named, taken = {}, {}, {}
+  for _, r in pairs(l.rooms) do taken[(r.submap or "") .. ":" .. r.x .. "," .. r.y .. "," .. r.z] = true end
+  local ids = {}
+  for id, r in pairs(l.rooms) do
+    if shown(cam, r, submap) then ids[#ids + 1] = id end
+  end
+  table.sort(ids)
+  for _, id in ipairs(ids) do
+    local r, room = l.rooms[id], m.get_room(id)
+    local dirs = {}
+    for dir in pairs(room and room.connections or {}) do dirs[#dirs + 1] = dir end
+    table.sort(dirs)
+    for _, dir in ipairs(dirs) do
+      local dest = m.get_room(room.connections[dir])
+      local other = dest and dest.area
+      if other and other ~= area then
+        border[id] = true
+        local colour = area_colour(other)
+        local step = STEP[dir]
+        local ax, ay = M.project(cam, r.x, r.y, r.z)
+        local ex, ey = ax + 1, ay - 1
+        if step then
+          local nx, ny = r.x + step[1], r.y + step[2]
+          ex, ey = M.project(cam, r.x + step[1] * 0.5, r.y + step[2] * 0.5, r.z)
+          ui.line(rect, ax, ay, ex, ey, { color = colour, width = 1.5 })
+          local spot = (r.submap or "") .. ":" .. nx .. "," .. ny .. "," .. r.z
+          if want("neighbours") and not taken[spot] then
+            taken[spot] = true
+            local faded = { r = colour.r, g = colour.g, b = colour.b, a = 140 }
+            draw_box(rect, cam, dest.id, nx, ny, r.z, faded)
+          end
+        end
+        -- The name once per area, and on every border the pointer is on.
+        if not named[other] or hover == id then
+          named[other] = true
+          local text = "> " .. other
+          label(rect, ex, ey, text, { color = colour })
+          hits[#hits + 1] = { x = ex + 1.5, y = ey, area = other }
+        end
+      end
+    end
+  end
+  return border
 end
 
 -- Markers for the submaps entered from this map, beside the room you
@@ -251,8 +326,11 @@ function M.draw(rect, area, submap, cam, opts)
   local rh = type(rect.h) == "function" and rect:h() or rect.h
   cam.w, cam.h = rw, rh
 
-  draw_unvisited(rect, cam, l, m, submap)
+  if want("stubs") then draw_unvisited(rect, cam, l, m, submap) end
   draw_links(rect, cam, l, submap, opts.hover)
+  local border = want("borders") and draw_borders(rect, cam, l, m, area, submap, opts.hover)
+    or {}
+  local rim = area_colour(area)
 
   -- Rooms far to near, so nearer floors cover the ones behind.
   local order = {}
@@ -267,13 +345,14 @@ function M.draw(rect, area, submap, cam, opts)
     return a.id < b.id
   end)
   local marks = {}
-  for _, wp in ipairs(m.list_waypoints and m.list_waypoints() or {}) do
+  local wps = want("waypoints") and m.list_waypoints and m.list_waypoints() or {}
+  for _, wp in ipairs(wps) do
     -- Places come in opts.marks from the panel; label waypoints only.
     if not wp.place then
       marks[wp.room_id] = (marks[wp.room_id] and marks[wp.room_id] .. " " or "") .. "*" .. wp.name
     end
   end
-  for id, label in pairs(opts.marks or {}) do
+  for id, label in pairs(want("waypoints") and opts.marks or {}) do
     marks[id] = (marks[id] and marks[id] .. " " or "") .. label
   end
   -- Stairs: "^" up, "v" down, so floors stacked in the top view show.
@@ -294,18 +373,19 @@ function M.draw(rect, area, submap, cam, opts)
     -- Off the pane: nothing to draw, and the scene's room is better spent.
     if cx > -margin and cx < rw + margin and cy > -margin and cy < rh + margin then
       draw_box(rect, cam, o.id, o.r.x, o.r.y, o.r.z,
-        o.id == opts.current and COLOR.current or COLOR.room)
+        o.id == opts.current and COLOR.current or COLOR.room, border[o.id] and rim or nil)
       hits[#hits + 1] = { x = cx, y = cy, room = o.id }
       local pointed = o.id == opts.hover
       if marks[o.id] and (close or pointed) then
         label(rect, cx + 1, cy - 1, marks[o.id], { color = COLOR.marker })
       end
-      if stairs[o.id] and (close or pointed) then
+      if want("stairs") and stairs[o.id] and (close or pointed) then
         label(rect, cx + BOX * cam.zoom, cy - 1, stairs[o.id], { color = COLOR.label })
       end
-    -- Names only where you stand and where you point: all of them would
-    -- bury the map.
-      if o.id == opts.current or pointed then
+      -- Names: "hover" where you stand and point; "all" every room once
+      -- zoomed in (the pointer's only, zoomed out); "off" none.
+      local names = want("names")
+      if names ~= "off" and (o.id == opts.current or pointed or (names == "all" and close)) then
         local room = m.get_room(o.id)
         local name = room and room.name or tostring(o.id)
         label(rect, cx - #name / 2, cy + 1, name, { color = COLOR.label })
@@ -320,7 +400,7 @@ function M.draw(rect, area, submap, cam, opts)
 end
 
 -- What the last draw put under pane cell (px, py): a room id, a submap
--- name, or nil.
+-- name, {area = name} for a border's area name, or nil.
 function M.pick(px, py)
   local best, best_d = nil, PICK_RADIUS
   for _, h in ipairs(hits) do
@@ -328,7 +408,7 @@ function M.pick(px, py)
     local dx, dy = h.x - px, (h.y - py) * 2
     local d = math.sqrt(dx * dx + dy * dy)
     if d <= best_d then
-      best, best_d = h.room or h.submap, d
+      best, best_d = h.room or h.submap or (h.area and { area = h.area }), d
     end
   end
   return best

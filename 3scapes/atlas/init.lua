@@ -7,13 +7,17 @@
 -- map (the view glides after each), Alt-PgUp/PgDn for the
 -- floor, Alt-F for one floor alone, Alt-T for the flat top view, Alt-W or the
 -- [Tree] button for the waypoint tree. Click a
--- submap's [marker] to open it and the top row to go back. A terminal
+-- submap's [marker] to open it and the top row to go back. [Settings]
+-- opens a column of display settings and area colours; an area's name on a
+-- border opens that area's map. A terminal
 -- without the GUI's vector drawing gets mapview's text map instead.
 local layout = require("atlas_layout")
 local view = require("atlas_view")
 local library = require("atlas_library")
 local tree = require("atlas_tree")
 local route = require("atlas_route")
+local settings = require("atlas_settings")
+local settings_panel = require("atlas_settings_panel")
 
 local M = {}
 M.name = "atlas"
@@ -72,6 +76,13 @@ local VIEW_BUTTONS = {
   { key = "3d", text = "[3D]", yaw = 0, pitch = view.camera().pitch },
 }
 local view_x = {}   -- button key -> its column on the top border
+-- The settings column (right of the map): open or not, where its button
+-- sits, where the column starts, and the rows it drew.
+local settings_on = false
+local settings_x = nil
+local settings_dx = nil
+local settings_rows = {}
+local SETTINGS_BUTTON = "[Settings]"
 
 -- Move `seen` a step towards `cam`; true while it is still on its way.
 local function glide()
@@ -185,10 +196,21 @@ function M.render(rect, opts)
     view_x[b.key] = bx
     ui.text(ui.rect(x + bx, y, #b.text, 1), b.text)
   end
+  settings_x = bx - #SETTINGS_BUTTON - 1
+  ui.text(ui.rect(x + settings_x, y, #SETTINGS_BUTTON, 1), SETTINGS_BUTTON)
   map_dx = 0
   if tree_on then
     map_dx = math.min(tree.WIDTH, math.max(0, w - 12))
     tree.render(x + 1, y + 1, map_dx, h - 2)
+  end
+  -- The settings column on the right, when it fits beside the map.
+  local set_w = 0
+  settings_dx = nil
+  if settings_on and w - 2 - map_dx > settings_panel.WIDTH + 12 then
+    set_w = settings_panel.WIDTH
+    settings_dx = w - 1 - set_w
+    settings_rows = settings_panel.rows(M.areas_shown())
+    settings_panel.render(settings_rows, x + settings_dx, y + 1, set_w, h - 2)
   end
   if not shown.area then
     ui.text(ui.rect(x + 1 + map_dx + 2, y + 2, math.max(1, w - 4 - map_dx), 1),
@@ -207,7 +229,8 @@ function M.render(rect, opts)
   -- (cheap when nothing changed).
   tree.maybe_tie()
   if glide() then keep_gliding() end
-  view.draw(ui.rect(x + 1 + map_dx, y + 1, w - 2 - map_dx, h - 2), shown.area, shown.submap, seen,
+  view.draw(ui.rect(x + 1 + map_dx, y + 1, w - 2 - map_dx - set_w, h - 2), shown.area,
+    shown.submap, seen,
     { current = cur and cur.id, hover = hovered, marks = marks })
 end
 
@@ -228,6 +251,10 @@ local function click(fx, fy)
       tree_on = not tree_on
       return
     end
+    if settings_x and fx >= settings_x and fx < settings_x + #SETTINGS_BUTTON then
+      settings_on = not settings_on
+      return
+    end
     for _, b in ipairs(VIEW_BUTTONS) do
       local bx = view_x[b.key]
       if bx and fx >= bx and fx < bx + #b.text then
@@ -242,8 +269,15 @@ local function click(fx, fy)
     tree.click(math.floor(fx - 1), math.floor(fy - 1))
     return
   end
+  if settings_dx and fx >= settings_dx then
+    settings_panel.click(settings_rows, math.floor(fy))
+    return
+  end
   local hit = view.pick(fx - 1 - map_dx, fy - 1)
-  if type(hit) == "string" then
+  if type(hit) == "table" and hit.area then
+    -- A border's area name: open that area's map.
+    M.pin(hit.area, nil)
+  elseif type(hit) == "string" then
     shown.submap = hit
     centre_on(shown.area, hit)
   elseif type(hit) == "number" and M.on_room_click then
@@ -417,6 +451,36 @@ end
 -- The area and submap on show.
 function M.showing()
   return shown.area, shown.submap
+end
+
+-- The areas on the map shown: its own, then every area an exit from it
+-- leads into, sorted.
+function M.areas_shown()
+  if not shown.area then return {} end
+  local m = mapper()
+  local a = m and m.get_area(shown.area)
+  local seen_areas, others = {}, {}
+  for id in pairs(a and a.rooms or {}) do
+    local room = m.get_room(id)
+    for _, dest in pairs(room and room.connections or {}) do
+      local d = m.get_room(dest)
+      if d and d.area and d.area ~= shown.area and not seen_areas[d.area] then
+        seen_areas[d.area] = true
+        others[#others + 1] = d.area
+      end
+    end
+  end
+  table.sort(others)
+  table.insert(others, 1, shown.area)
+  return others
+end
+
+function M.settings_open()
+  return settings_on
+end
+
+function M.settings_button_x()
+  return settings_x
 end
 
 -- Show `area` (and `submap`) and stop following.
@@ -654,6 +718,18 @@ local function handle_command(args)
         or "[atlas] no learned link to " .. to
     end
     redraw()
+  elseif (cmd == "colour" or cmd == "color") and words[3] then
+    -- /atlas colour <area> <colour|#rrggbb|clear>: the last word is the colour.
+    local spec = words[#words]
+    local area = table.concat(words, " ", 2, #words - 1)
+    if spec == "clear" then spec = nil end
+    if settings.set_colour(area, spec) then
+      said = "[atlas] " .. area .. (spec and (" is now " .. spec) or " has its own colour again")
+    else
+      said = "[atlas] colours: " .. table.concat(settings.colour_names(), ", ")
+        .. ", or #rrggbb"
+    end
+    redraw()
   elseif cmd == "go" and rest then
     local rid = room_named(rest)
     if rid then tree.travel(rid) else said = "[atlas] no waypoint or place " .. rest end
@@ -719,6 +795,8 @@ function M.on_setup()
 end
 
 function M.on_load()
+  settings.load()
+  view.set_settings(settings)
   bind_keys()
   register_command()
   watch_rooms()
