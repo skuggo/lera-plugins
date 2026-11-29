@@ -198,5 +198,19 @@ end
 check("opening_an_area_centres_on_it", math.abs(cam.pan_x - sum_x / n) < 1e-9, cam.pan_x)
 current = 1
 
+-- [Top] and [3D] on the top border give the standard views.
+cam.yaw, cam.pitch = 2.3, 2.9
+atlas.render(rect, {})
+local tx = atlas.view_button_x("top")
+atlas.on_pointer({ kind = "down", button = "left", x = tx, y = 0, fx = tx + 0.5, fy = 0.5 })
+atlas.on_pointer({ kind = "up", button = "left", x = tx, y = 0, fx = tx + 0.5, fy = 0.5 })
+check("the_top_button_gives_the_top_view", cam.yaw == 0 and cam.pitch == 0)
+cam.yaw, cam.pitch = 2.3, 2.9
+local dx = atlas.view_button_x("3d")
+atlas.on_pointer({ kind = "down", button = "left", x = dx, y = 0, fx = dx + 0.5, fy = 0.5 })
+atlas.on_pointer({ kind = "up", button = "left", x = dx, y = 0, fx = dx + 0.5, fy = 0.5 })
+check("the_3d_button_gives_the_standard_view", cam.yaw == 0
+  and math.abs(cam.pitch - require("atlas_view").camera().pitch) < 1e-9, cam.pitch)
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

@@ -48,6 +48,9 @@ local COLOR = {
   jump = { r = 150, g = 160, b = 180, a = 55 },
   marker = { r = 240, g = 200, b = 120, a = 255 },
   label = { r = 230, g = 230, b = 230, a = 255 },
+  north = { r = 235, g = 110, b = 100, a = 255 },
+  east = { r = 120, g = 210, b = 120, a = 255 },
+  up = { r = 120, g = 170, b = 240, a = 255 },
 }
 
 -- A fresh camera: centred, tilted a little, all floors.
@@ -208,6 +211,33 @@ local function draw_markers(rect, cam, l, submap)
   end
 end
 
+-- The compass in the pane's top-left corner: where its arms meet, in pane
+-- cells, and how long they are.
+local COMPASS_X, COMPASS_Y, COMPASS_LEN = 5, 3, 3
+
+function M.compass_centre()
+  return COMPASS_X, COMPASS_Y
+end
+
+-- North, east and up as the camera sees them, so the map never loses
+-- which way is which however it is turned or tumbled.
+local function draw_compass(rect, cam)
+  local c = { yaw = cam.yaw, pitch = cam.pitch, zoom = COMPASS_LEN, pan_x = 0, pan_y = 0,
+    floor = 0, w = COMPASS_X * 2, h = COMPASS_Y * 2 }
+  local arms = {
+    { "N", 0, -1, 0, COLOR.north },
+    { "E", 1, 0, 0, COLOR.east },
+    { "U", 0, 0, 1 / FLOOR_H, COLOR.up },
+  }
+  for _, a in ipairs(arms) do
+    local x, y = M.project(c, a[2], a[3], a[4])
+    ui.line(rect, COMPASS_X, COMPASS_Y, x, y, { color = a[5], width = 2 })
+    -- The letter sits just past the arm's tip.
+    label(rect, x + (x - COMPASS_X) * 0.3 - 0.5, y + (y - COMPASS_Y) * 0.3 - 0.5, a[1],
+      { color = a[5] })
+  end
+end
+
 -- Draw area `area` (submap `submap`, nil for its main map) in `rect` with
 -- camera `cam`. opts.current is the room you stand in.
 function M.draw(rect, area, submap, cam, opts)
@@ -283,6 +313,7 @@ function M.draw(rect, area, submap, cam, opts)
     end
   end
   draw_markers(rect, cam, l, submap)
+  draw_compass(rect, cam)
   for _, a in ipairs(labels) do ui.label(a[1], a[2], a[3], a[4], a[5]) end
   labels = {}
   return true

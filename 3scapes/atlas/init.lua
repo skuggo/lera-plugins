@@ -66,6 +66,12 @@ local map_dx = 0
 local button_x = nil
 local last_fx = nil
 local TREE_BUTTON = "[Tree]"
+-- The standard views, as buttons beside [Tree]: label, camera yaw/pitch.
+local VIEW_BUTTONS = {
+  { key = "top", text = "[Top]", yaw = 0, pitch = 0 },
+  { key = "3d", text = "[3D]", yaw = 0, pitch = view.camera().pitch },
+}
+local view_x = {}   -- button key -> its column on the top border
 
 -- Move `seen` a step towards `cam`; true while it is still on its way.
 local function glide()
@@ -172,6 +178,13 @@ function M.render(rect, opts)
   if w <= 2 or h <= 2 then return end
   button_x = w - #TREE_BUTTON - 2
   ui.text(ui.rect(x + button_x, y, #TREE_BUTTON, 1), TREE_BUTTON)
+  local bx = button_x
+  for i = #VIEW_BUTTONS, 1, -1 do
+    local b = VIEW_BUTTONS[i]
+    bx = bx - #b.text - 1
+    view_x[b.key] = bx
+    ui.text(ui.rect(x + bx, y, #b.text, 1), b.text)
+  end
   map_dx = 0
   if tree_on then
     map_dx = math.min(tree.WIDTH, math.max(0, w - 12))
@@ -213,9 +226,16 @@ local function click(fx, fy)
   if fy < 1 then
     if button_x and fx >= button_x and fx < button_x + #TREE_BUTTON then
       tree_on = not tree_on
-    else
-      go_back()
+      return
     end
+    for _, b in ipairs(VIEW_BUTTONS) do
+      local bx = view_x[b.key]
+      if bx and fx >= bx and fx < bx + #b.text then
+        cam.yaw, cam.pitch = b.yaw, b.pitch
+        return
+      end
+    end
+    go_back()
     return
   end
   if tree_on and fx - 1 < map_dx then
@@ -327,6 +347,11 @@ end
 function M.toggle_tree()
   tree_on = not tree_on
   redraw()
+end
+
+-- Where the [Top] or [3D] button ("top", "3d") starts on the top border.
+function M.view_button_x(key)
+  return view_x[key]
 end
 
 -- Where the [Tree] button starts on the top border, in pane columns.
