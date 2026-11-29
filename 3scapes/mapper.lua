@@ -137,9 +137,11 @@ local function is_cardinal(dir)
   return cardinal_offsets[d] ~= nil
 end
 
--- Positioning only. This names the opposite of a direction so the room we just
--- walked into can tell us which way we came, and it is never used to write a
--- connection: inventing a reverse edge is the bug this design removed.
+-- The opposite of a direction: the room we just walked into tells us which
+-- way we came. It writes a connection only in learn_from_move, and only for
+-- an exit the room itself lists with no destination (a virtual grid's 0):
+-- inventing a reverse edge for an exit that is not there is the bug this
+-- design removed.
 local dir_reverse = {
   n = "s", s = "n", e = "w", w = "e",
   ne = "sw", sw = "ne", nw = "se", se = "nw",
@@ -329,6 +331,7 @@ end
 --------------------------------------------------------------------------------
 
 local learn_from_move
+local walked_exit
 
 -- The current boot number. mudstatus counts down to the next reboot; the
 -- moment it predicts stays put within one boot, so a moment much later than
@@ -361,6 +364,33 @@ local function is_listed(room, command)
     if dir == short or dir == command then return true end
   end
   return false
+end
+
+-- Exits the game named a destination for on the room's last visit: a walk
+-- never overrides those. Not saved; a visit refills it.
+local named_exits = {}
+
+-- You walked listed exit `command` from `room` (id `from`) into `to`. A
+-- virtual grid sends such exits with destination 0, so the walk is the
+-- only way to learn where they lead: record it, unless the game named a
+-- destination. The room reached gets the way back when it lists the
+-- opposite exit with no destination of its own.
+walked_exit = function(room, from, to, command)
+  local dir = normalize_dir(command)
+  if dir == "up" then dir = "u" elseif dir == "down" then dir = "d" end
+  local named = named_exits[from] or {}
+  if not named[dir] and room.connections[dir] ~= to then
+    room.connections[dir] = to
+    changed()
+  end
+  local back = dir_reverse[dir]
+  local there = map.rooms[to]
+  local there_named = named_exits[to] or {}
+  if back and there and is_listed(there, back) and not there_named[back]
+      and not there.connections[back] then
+    there.connections[back] = from
+    changed()
+  end
 end
 
 -- Record (or refresh) the link from -> to by `command`. Walking a link
@@ -403,7 +433,11 @@ learn_from_move = function(from, to)
   if not p or p.several or not from or from == to or p.from ~= from then return end
   if lera.time() - p.at > LEARN_WINDOW then return end
   local room = map.rooms[from]
-  if not room or is_listed(room, p.command) then return end
+  if not room then return end
+  if is_listed(room, p.command) then
+    walked_exit(room, from, to, p.command)
+    return
+  end
   -- A listed exit that leads there explains the move (a map walk, a
   -- speedwalk step) better than whatever was typed just before.
   for _, dest in pairs(room.connections or {}) do
@@ -517,6 +551,8 @@ local function process_room(rid, name, exits, destinations, area)
   end
   room.connections = kept
 
+  local named = {}
+  named_exits[rid] = named
   for dir, dest in pairs(destinations or {}) do
     -- A destination of 0 means the server reported the exit but no usable id.
     -- Recording it would point pathfinding at a room that does not exist. A
@@ -525,6 +561,7 @@ local function process_room(rid, name, exits, destinations, area)
     -- of an area whose rooms all share one id.
     if dest and dest > 0 and dest ~= rid then
       room.connections[normalize_dir(dir)] = dest
+      named[normalize_dir(dir)] = true
     end
   end
 

@@ -212,6 +212,28 @@ at(3020.5)
 enter(35, "Shaft", "Wood", {}, {})
 check("an_automated_send_spoils_a_typed_command", #mp.links(34) == 0)
 
+-- A virtual grid sends exits with destination 0. Walking one records where
+-- it led (and the way back, when that exit is listed with no destination):
+-- the map can route back the way you came.
+at(4000)
+enter(80, "Forest 4,5", "Forest", { "east" }, { east = 0 })
+mp.on_input("e")
+at(4000.5)
+enter(81, "Forest 5,5", "Forest", { "west", "north" }, { west = 0, north = 0 })
+check("walking_an_unresolved_exit_records_where_it_leads", mp.get_room(80).connections.e == 81,
+  tostring(mp.get_room(80).connections.e))
+check("and_the_way_back", mp.get_room(81).connections.w == 80)
+check("a_listed_exit_is_not_a_learned_link", #mp.links(80) == 0)
+-- Seeing the rooms again with 0 destinations keeps what was walked.
+enter(81, "Forest 5,5", "Forest", { "west", "north" }, { west = 0, north = 0 })
+check("a_walked_exit_survives_a_zero_destination", mp.get_room(81).connections.w == 80)
+-- A destination the game names is never overwritten by a walk.
+enter(82, "Gate", "Forest", { "east" }, { east = 84 })
+mp.on_input("e")
+at(4001)
+enter(83, "Elsewhere", "Forest", {}, {})
+check("a_named_destination_wins", mp.get_room(82).connections.e == 84)
+
 mp.save()
 local mp2 = fresh(stored)
 check("links_survive_a_reload", #mp2.links(20) == 1 and mp2.links(20)[1].fails == 2)
