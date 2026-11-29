@@ -151,5 +151,21 @@ g_burg = mp4.generation("Burg")
 mp4.set_area_info("Burg", "notes", "old castle")
 check("area_edits_move_it_on", mp4.generation("Burg") ~= g_burg)
 
+-- Room.Info with a blank area names no area: such rooms go to Ungrouped,
+-- also when an older save stored the blank name.
+local mp5 = fresh(nil)
+enter(601, "Void", "", {}, {})
+enter(602, "Rift", "   ", {}, {})
+check("a_blank_area_name_is_ungrouped", mp5.get_area("") == nil and mp5.get_area("   ") == nil
+  and mp5.get_area("Ungrouped") and mp5.get_area("Ungrouped").rooms[601]
+  and mp5.get_area("Ungrouped").rooms[602])
+local blank = { version = 2, current_layer = "default", waypoints = {}, links = {},
+  rooms = { [701] = { id = 701, name = "Gap", area = "", exits = {}, connections = {}, x = 0, y = 0,
+    layer = "default", last_seen = 5 } },
+  areas = { [""] = { name = "", mode = "fixed", first_seen = 5, last_seen = 5 } } }
+local mp6 = fresh(blank)
+check("a_saved_blank_area_loads_ungrouped", mp6.get_area("") == nil
+  and mp6.get_area("Ungrouped") and mp6.get_area("Ungrouped").rooms[701])
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
