@@ -679,6 +679,7 @@ local function watch_rooms()
       if rid and rid > 0 then
         route.on_room(rid)
         tree.on_room(rid)
+        tree.maybe_tie()
       end
       redraw()
     end)
