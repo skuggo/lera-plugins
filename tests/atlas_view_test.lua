@@ -115,5 +115,19 @@ local inn = layout.build("Town").rooms[5].submap
 view.draw(rect, "Town", inn, view.camera(), { current = 5 })
 check("a_submap_draws_its_own_rooms", #stubs.drawn("polygon") == 1)
 
+-- Rooms are full squares facing you, whatever the angle: as wide in
+-- pixels as they are tall (a cell is twice as tall as wide).
+stubs.clear()
+local turned = view.camera()
+turned.yaw, turned.pitch = 1.0, 0.9
+view.draw(rect, "Town", nil, turned, { current = 1 })
+local sq = stubs.drawn("polygon")[1]
+local xs, ys = {}, {}
+for i = 1, #sq.pts, 2 do xs[#xs + 1] = sq.pts[i]; ys[#ys + 1] = sq.pts[i + 1] end
+local w = math.max(unpack(xs)) - math.min(unpack(xs))
+local h = math.max(unpack(ys)) - math.min(unpack(ys))
+check("a_room_is_a_square_facing_you", #sq.pts == 8 and w > 0 and math.abs(h - w * 0.5) < 1e-9
+  and sq.pts[1] == sq.pts[7] and sq.pts[2] == sq.pts[4], w .. "x" .. h)
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
