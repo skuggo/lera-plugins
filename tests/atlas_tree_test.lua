@@ -72,8 +72,22 @@ local current_place = nil
 local pins = { bank = 2 }
 local walked = {}
 local routes = { ["bank>tower"] = true, ["tower>bank"] = true }
+-- Routes: home -> bank -> tower, home -> guild; every route goes both ways.
 local fake_graph = {
-  places = function() return { { id = 1, name = "bank" }, { id = 2, name = "tower" } } end,
+  places = function()
+    return { { id = 1, name = "bank" }, { id = 2, name = "tower" }, { id = 3, name = "home" },
+      { id = 4, name = "guild" } }
+  end,
+  edges = function()
+    local e = {}
+    for _, p in ipairs({ { 3, 1 }, { 1, 2 }, { 3, 4 } }) do
+      e[#e + 1] = { from_id = p[1], to_id = p[2] }
+      e[#e + 1] = { from_id = p[2], to_id = p[1] }
+    end
+    return e
+  end,
+  place_count = function() return 4 end,
+  edge_count = function() return 6 end,
   find_path = function(_, a, b) return routes[a .. ">" .. b] and { 1, 2 } or nil end,
 }
 local fake_speedwalk = {
@@ -141,8 +155,23 @@ local _, bar = find(function(r) return r.kind == "waypoint" and r.name == "bar" 
 check("a_submap_groups_its_waypoints", sub ~= nil and bar and bar.depth > sq.depth)
 check("a_closed_area_hides_its_waypoints",
   find(function(r) return r.kind == "waypoint" and r.name == "glade" end) == nil)
-local _, unplaced = find(function(r) return r.kind == "group" end)
-check("places_never_walked_are_listed_apart", unplaced ~= nil)
+-- Speedwalk places as a tree of their routes, from home.
+local _, home = find(function(r) return r.kind == "place" and r.name == "home" end)
+local _, guild = find(function(r) return r.kind == "place" and r.name == "guild" end)
+local _, bank_sw = find(function(r) return r.kind == "place" and r.name == "bank" and r.speedwalk end)
+check("places_hang_under_the_place_routed_from", home and guild and bank_sw
+  and guild.depth == home.depth + 1 and bank_sw.depth == home.depth + 1, home and home.depth)
+check("a_place_with_places_under_it_says_so", bank_sw and bank_sw.children == 1
+  and bank_sw.text:find("(1)", 1, true) ~= nil and bank_sw.text:find("^%s*> ") ~= nil,
+  bank_sw and bank_sw.text)
+check("its_places_stay_hidden_until_opened",
+  find(function(r) return r.name == "tower" and r.speedwalk end) == nil)
+tree.toggle_place("bank")
+rows = tree.rows()
+local _, tower_sw = find(function(r) return r.name == "tower" and r.speedwalk end)
+check("opening_a_place_shows_its_places", tower_sw and tower_sw.depth == bank_sw.depth + 1)
+tree.toggle_place("bank")
+rows = tree.rows()
 
 -- Opening and closing an area.
 tree.toggle("Wood")
@@ -186,7 +215,8 @@ texts = {}
 atlas.render(rect, {})
 local market_y
 for _, t in ipairs(texts) do
-  if t.text:find(".bank", 1, true) then market_y = t.y end
+  -- The first .bank row is the one under Town; the speedwalk tree has another.
+  if t.text:find(".bank", 1, true) and not market_y then market_y = t.y end
 end
 check("the_tree_draws_in_the_window", market_y ~= nil)
 sent = {}

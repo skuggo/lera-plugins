@@ -2,8 +2,9 @@
 -- mapper waypoints (*name) and speedwalk places (.name) you can go to.
 --
 -- Clicking an entry goes there: from a speedwalk place with a route to the
--- target, speedwalk walks it; otherwise atlas walks along the map. Places
--- never walked with the map running have no room yet and are listed apart.
+-- target, speedwalk walks it; otherwise atlas walks along the map. Below
+-- the areas, every speedwalk place hangs in a tree of its routes from home;
+-- a place with places under it opens with its arrow.
 -- Each area row has an [i] button that swaps the tree for the area's info:
 -- rooms, explored share, mode, notes, and each place's stepper route and
 -- targets.
@@ -20,7 +21,9 @@ local offset = 0        -- rows scrolled off the top
 local shown = {}        -- the rows on screen, by row number
 local visible = 1
 
-local UNPLACED = "Not on the map yet"
+local SPEEDWALK = "Speedwalk"
+local place_open = {}    -- speedwalk place name -> true when opened
+local speed_cache = nil  -- {key, roots, total}
 -- A speedwalk leg is taken when it saves more than this many map steps.
 local SPEEDWALK_GAIN = 3
 -- How long a speedwalk leg may take before its map leg is dropped, seconds.
@@ -61,12 +64,11 @@ local function submap_label(l, id)
   return #parts > 0 and table.concat(parts, " > ") or nil
 end
 
--- Every waypoint and pinned place, by area: {area = {{kind, name, room}}},
--- and the places with no room yet.
+-- Every waypoint and pinned place, by area: {area = {{kind, name, room}}}.
 local function collect()
   local m = mapper()
-  local by_area, unplaced = {}, {}
-  if not m then return by_area, unplaced end
+  local by_area = {}
+  if not m then return by_area end
   local function add(entry)
     local name = area_of(m, entry.room)
     if not name then return end
@@ -81,21 +83,12 @@ local function collect()
   local sw = speedwalk()
   local pinned = sw and sw.place_rooms and sw.place_rooms() or {}
   for name, id in pairs(pinned) do add({ kind = "place", name = name, room = id }) end
-  local graph = sw and sw.get_graph and sw.get_graph()
-  if graph and graph.places then
-    for _, p in ipairs(graph:places() or {}) do
-      if p.name and not pinned[p.name] then
-        unplaced[#unplaced + 1] = { kind = "place", name = p.name }
-      end
-    end
-  end
   local function by_name(a, b)
     if a.kind ~= b.kind then return a.kind == "waypoint" end
     return a.name < b.name
   end
   for _, list in pairs(by_area) do table.sort(list, by_name) end
-  table.sort(unplaced, by_name)
-  return by_area, unplaced
+  return by_area
 end
 
 local function is_open(area)
@@ -105,10 +98,80 @@ local function is_open(area)
   return cur ~= nil and (cur.area or "Ungrouped") == area
 end
 
+-- Speedwalk places as a tree of their routes: each place hangs under the
+-- place it is reached from on the fewest hops from "home" (or, for places
+-- home cannot reach, from the best-connected place of their group). Nodes
+-- are {name, children, size} with size counting the node itself. Rebuilt
+-- only when the route graph changes.
+function M.speed_tree()
+  local sw = speedwalk()
+  local graph = sw and sw.get_graph and sw.get_graph()
+  if not (graph and graph.places and graph.edges) then return {}, 0 end
+  local key = (graph.place_count and graph:place_count() or 0) .. "/"
+    .. (graph.edge_count and graph:edge_count() or 0)
+  if speed_cache and speed_cache.key == key then return speed_cache.roots, speed_cache.total end
+  local names, links, degree = {}, {}, {}
+  for _, p in ipairs(graph:places() or {}) do
+    names[p.id] = p.name
+    links[p.id] = {}
+    degree[p.id] = 0
+  end
+  for _, e in ipairs(graph:edges() or {}) do
+    if links[e.from_id] and links[e.to_id] and e.from_id ~= e.to_id then
+      links[e.from_id][#links[e.from_id] + 1] = e.to_id
+      degree[e.from_id] = degree[e.from_id] + 1
+    end
+  end
+  local by_name = function(a, b) return names[a] < names[b] end
+  for _, list in pairs(links) do table.sort(list, by_name) end
+  local seen, roots, total = {}, {}, 0
+  local function grow(root_id)
+    local root = { name = names[root_id], children = {}, size = 1 }
+    seen[root_id] = root
+    local queue, head = { root_id }, 1
+    while queue[head] do
+      local id = queue[head]
+      head = head + 1
+      for _, next_id in ipairs(links[id]) do
+        if not seen[next_id] then
+          local node = { name = names[next_id], children = {}, size = 1, parent = seen[id] }
+          seen[next_id] = node
+          table.insert(seen[id].children, node)
+          queue[#queue + 1] = next_id
+        end
+      end
+    end
+    roots[#roots + 1] = root
+  end
+  local ids = {}
+  for id in pairs(names) do ids[#ids + 1] = id end
+  -- home first, then the best-connected place of each group left over.
+  table.sort(ids, function(a, b)
+    local ha, hb = names[a] == "home", names[b] == "home"
+    if ha ~= hb then return ha end
+    if degree[a] ~= degree[b] then return degree[a] > degree[b] end
+    return names[a] < names[b]
+  end)
+  for _, id in ipairs(ids) do
+    if not seen[id] then grow(id) end
+  end
+  -- Sizes, from the leaves up.
+  local function size(node)
+    local n = 1
+    for _, c in ipairs(node.children) do n = n + size(c) end
+    node.size = n
+    node.parent = nil
+    return n
+  end
+  for _, r in ipairs(roots) do total = total + size(r) end
+  speed_cache = { key = key, roots = roots, total = total }
+  return roots, total
+end
+
 -- The tree as rows: {kind = "area"|"submap"|"waypoint"|"place"|"group",
 -- depth, text, area, name, room, open}.
 function M.rows()
-  local by_area, unplaced = collect()
+  local by_area = collect()
   local names = {}
   for name in pairs(by_area) do names[#names + 1] = name end
   table.sort(names)
@@ -146,21 +209,58 @@ function M.rows()
       end
     end
   end
-  if #unplaced > 0 then
-    local open = expanded[UNPLACED] == true
-    rows[#rows + 1] = { kind = "group", depth = 0, area = UNPLACED, open = open,
-      text = (open and "v " or "> ") .. UNPLACED .. " (" .. #unplaced .. ")" }
+  local roots, total = M.speed_tree()
+  if #roots > 0 then
+    local open = expanded[SPEEDWALK] ~= false
+    rows[#rows + 1] = { kind = "group", depth = 0, area = SPEEDWALK, open = open,
+      text = (open and "v " or "> ") .. SPEEDWALK .. " (" .. total .. ")" }
     if open then
-      for _, e in ipairs(unplaced) do
-        rows[#rows + 1] = { kind = "place", depth = 1, name = e.name, text = "." .. e.name }
+      local sw = speedwalk()
+      local pinned = sw and sw.place_rooms and sw.place_rooms() or {}
+      local m = mapper()
+      local function add(node, depth)
+        local kids = #node.children
+        local opened = kids > 0 and M.place_is_open(node.name, depth == 1)
+        local arrow = kids == 0 and "  " or (opened and "v " or "> ")
+        local where = pinned[node.name] and m and area_of(m, pinned[node.name])
+        rows[#rows + 1] = { kind = "place", speedwalk = true, depth = depth, name = node.name,
+          room = pinned[node.name], children = node.size - 1, open = opened,
+          text = arrow .. "." .. node.name .. (kids > 0 and (" (" .. (node.size - 1) .. ")") or "")
+            .. (where and ("  " .. where) or "") }
+        if opened then
+          for _, child in ipairs(node.children) do add(child, depth + 1) end
+        end
       end
+      for _, root in ipairs(roots) do add(root, 1) end
     end
   end
   return rows
 end
 
 function M.toggle(area)
+  if area == SPEEDWALK then
+    expanded[SPEEDWALK] = expanded[SPEEDWALK] == false
+    return
+  end
   expanded[area] = not is_open(area)
+end
+
+-- Whether speedwalk place `name` shows its places; a top place starts open.
+function M.place_is_open(name, top)
+  if place_open[name] == nil then
+    if top == nil then
+      for _, r in ipairs(speed_cache and speed_cache.roots or {}) do
+        if r.name == name then top = true end
+      end
+    end
+    return top == true
+  end
+  return place_open[name]
+end
+
+-- Open or close speedwalk place `name` in the tree.
+function M.toggle_place(name)
+  place_open[name] = not M.place_is_open(name)
 end
 
 -- The speedwalk place you stand at: the one pinned to this room, else
@@ -402,6 +502,8 @@ function M.click(cx, cy)
     end
   elseif r.kind == "group" then
     M.toggle(r.area)
+  elseif r.speedwalk and r.children > 0 and cx < r.depth * 2 + 2 then
+    M.toggle_place(r.name)
   elseif r.kind == "waypoint" or r.kind == "place" then
     M.go(r)
   end
