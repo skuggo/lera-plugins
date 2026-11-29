@@ -108,8 +108,20 @@ local function follow()
   if shown.pinned then return end
   local m = mapper()
   local cur = m and m.current_room and m.current_room()
-  if not cur or cur.id == shown.last_room then return end
+  if not cur then
+    -- Somewhere the map does not know (an unmapped area, the Chaos Sea):
+    -- with nothing shown yet, show the area you were in last.
+    if not shown.area then
+      local last = library.entries()[1]
+      if last then
+        shown.area, shown.submap, shown.last_visited = last.name, nil, true
+      end
+    end
+    return
+  end
+  if cur.id == shown.last_room then return end
   shown.last_room = cur.id
+  shown.last_visited = false
   shown.area = cur.area or "Ungrouped"
   local l = layout.build(shown.area)
   local r = l and l.rooms[cur.id]
@@ -140,7 +152,8 @@ function M.render(rect, opts)
   end
   follow()
   local x, y, w, h = rect_xywh(rect)
-  ui.box(rect, "single", shown.area and M.breadcrumb() or (opts.title or "Atlas"))
+  local title = shown.area and (M.breadcrumb() .. (shown.last_visited and " (last visited)" or ""))
+  ui.box(rect, "single", title or opts.title or "Atlas")
   if w <= 2 or h <= 2 then return end
   button_x = w - #TREE_BUTTON - 2
   ui.text(ui.rect(x + button_x, y, #TREE_BUTTON, 1), TREE_BUTTON)
@@ -149,7 +162,11 @@ function M.render(rect, opts)
     map_dx = math.min(tree.WIDTH, math.max(0, w - 12))
     tree.render(x + 1, y + 1, map_dx, h - 2)
   end
-  if not shown.area then return end
+  if not shown.area then
+    ui.text(ui.rect(x + 1 + map_dx + 2, y + 2, math.max(1, w - 4 - map_dx), 1),
+      "Nothing mapped yet: walk somewhere with room ids to start a map.")
+    return
+  end
   local m = mapper()
   local cur = m and m.current_room and m.current_room()
   -- Speedwalk places pinned to their rooms show beside the waypoints.
