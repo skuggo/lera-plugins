@@ -5,12 +5,14 @@
 -- the area and submap you stand in unless one is pinned. Drag to turn and
 -- tumble, wheel to zoom, Shift-drag, right-drag or Alt-arrows to move the
 -- map (the view glides after each), Alt-PgUp/PgDn for the
--- floor, Alt-F for one floor alone, Alt-T for the flat top view. Click a
+-- floor, Alt-F for one floor alone, Alt-T for the flat top view, Alt-W or the
+-- [Tree] button for the waypoint tree. Click a
 -- submap's [marker] to open it and the top row to go back. A terminal
 -- without the GUI's vector drawing gets mapview's text map instead.
 local layout = require("atlas_layout")
 local view = require("atlas_view")
 local library = require("atlas_library")
+local tree = require("atlas_tree")
 local route = require("atlas_route")
 
 local M = {}
@@ -55,6 +57,15 @@ end
 -- one closes in on it.
 local seen = nil
 local glide_timer = nil
+
+-- The tree column: whether it shows, how wide it was drawn, where the
+-- [Tree] button sits on the top border (pane columns), and where the
+-- pointer last was (a popup's wheel carries no position).
+local tree_on = false
+local map_dx = 0
+local button_x = nil
+local last_fx = nil
+local TREE_BUTTON = "[Tree]"
 
 -- Move `seen` a step towards `cam`; true while it is still on its way.
 local function glide()
@@ -130,7 +141,15 @@ function M.render(rect, opts)
   follow()
   local x, y, w, h = rect_xywh(rect)
   ui.box(rect, "single", shown.area and M.breadcrumb() or (opts.title or "Atlas"))
-  if w <= 2 or h <= 2 or not shown.area then return end
+  if w <= 2 or h <= 2 then return end
+  button_x = w - #TREE_BUTTON - 2
+  ui.text(ui.rect(x + button_x, y, #TREE_BUTTON, 1), TREE_BUTTON)
+  map_dx = 0
+  if tree_on then
+    map_dx = math.min(tree.WIDTH, math.max(0, w - 12))
+    tree.render(x + 1, y + 1, map_dx, h - 2)
+  end
+  if not shown.area then return end
   local m = mapper()
   local cur = m and m.current_room and m.current_room()
   -- Speedwalk places pinned to their rooms show beside the waypoints.
@@ -140,7 +159,7 @@ function M.render(rect, opts)
     marks[id] = (marks[id] and marks[id] .. " " or "") .. "." .. name
   end
   if glide() then keep_gliding() end
-  view.draw(ui.rect(x + 1, y + 1, w - 2, h - 2), shown.area, shown.submap, seen,
+  view.draw(ui.rect(x + 1 + map_dx, y + 1, w - 2 - map_dx, h - 2), shown.area, shown.submap, seen,
     { current = cur and cur.id, hover = hovered, marks = marks })
 end
 
@@ -156,10 +175,18 @@ end
 -- submap, a room is handed to M.on_room_click.
 local function click(fx, fy)
   if fy < 1 then
-    go_back()
+    if button_x and fx >= button_x and fx < button_x + #TREE_BUTTON then
+      tree_on = not tree_on
+    else
+      go_back()
+    end
     return
   end
-  local hit = view.pick(fx - 1, fy - 1)
+  if tree_on and fx - 1 < map_dx then
+    tree.click(math.floor(fx - 1), math.floor(fy - 1))
+    return
+  end
+  local hit = view.pick(fx - 1 - map_dx, fy - 1)
   if type(hit) == "string" then
     shown.submap = hit
   elseif type(hit) == "number" and M.on_room_click then
@@ -177,17 +204,20 @@ end
 function M.on_pointer(event)
   local fx = event.fx or (event.x + 0.5)
   local fy = event.fy or (event.y + 0.5)
+  last_fx = fx
   if event.kind == "down" then
-    -- Right drag, or left drag with shift held, moves the map.
+    -- Right drag, or left drag with shift held, moves the map. In the tree
+    -- column or on the top border a press is only ever a click.
     local shift = ui.pointer_mods and ui.pointer_mods()
     drag = { button = event.button, x = fx, y = fy, moved = false,
+      still = fy < 1 or (tree_on and fx - 1 < map_dx),
       pan = event.button == "right" or event.button == "middle" or shift == true }
     return true
   end
   if not drag then
     -- Moving with no button held: name the room under the pointer.
     if event.kind == "move" then
-      local hit = view.pick(fx - 1, fy - 1)
+      local hit = view.pick(fx - 1 - map_dx, fy - 1)
       local room = type(hit) == "number" and hit or nil
       if room ~= hovered then
         hovered = room
@@ -197,6 +227,7 @@ function M.on_pointer(event)
     end
     return false
   end
+  if event.kind == "move" and drag.still then return true end
   if event.kind == "move" then
     local dx, dy = fx - drag.x, fy - drag.y
     if math.abs(dx) + math.abs(dy) > 0.5 then drag.moved = true end
@@ -229,12 +260,37 @@ local function zoom_by(lines)
   return true
 end
 
+-- The wheel over the tree scrolls it; over the map it zooms.
+local function wheel(lines, fx)
+  if tree_on and fx and fx - 1 < map_dx then
+    tree.scroll(lines)
+    redraw()
+    return true
+  end
+  return zoom_by(lines)
+end
+
 function M.on_wheel(event)
-  return zoom_by(event.lines)
+  return wheel(event.lines, event.fx or (event.x and event.x + 0.5) or last_fx)
 end
 
 function M.scroll(lines)
-  return zoom_by(lines)
+  return wheel(lines, last_fx)
+end
+
+-- The tree column beside the map.
+function M.tree_open()
+  return tree_on
+end
+
+function M.toggle_tree()
+  tree_on = not tree_on
+  redraw()
+end
+
+-- Where the [Tree] button starts on the top border, in pane columns.
+function M.tree_button_x()
+  return button_x
 end
 
 -- Walk the map's route from where you stand to room `room_id`.
@@ -248,12 +304,15 @@ function M.walk_to(room_id)
   return route.walk(cur.id, room_id)
 end
 
-M.on_room_click = M.walk_to
+-- A click on a room travels there: speedwalk to a near place first when
+-- that is quicker, then the map.
+M.on_room_click = function(room_id) return tree.travel(room_id) end
 
 -- Keys --------------------------------------------------------------------
 
 local KEYS = {
   ["alt-t"] = function() cam.yaw, cam.pitch = 0, 0 end,
+  ["alt-w"] = function() tree_on = not tree_on end,
   ["alt-f"] = function() cam.solo = not cam.solo end,
   ["alt-pageup"] = function() cam.floor = cam.floor + 1 end,
   ["alt-pagedown"] = function() cam.floor = cam.floor - 1 end,
@@ -530,7 +589,7 @@ local function handle_command(args)
     redraw()
   elseif cmd == "go" and rest then
     local rid = room_named(rest)
-    if rid then M.walk_to(rid) else said = "[atlas] no waypoint or place " .. rest end
+    if rid then tree.travel(rid) else said = "[atlas] no waypoint or place " .. rest end
   else
     toggle_popup()
   end
@@ -578,7 +637,10 @@ local function watch_rooms()
   if roominfo and roominfo.on_room_change then
     roominfo_cb = roominfo.on_room_change(function()
       local rid = roominfo.room_id and roominfo.room_id()
-      if rid and rid > 0 then route.on_room(rid) end
+      if rid and rid > 0 then
+        route.on_room(rid)
+        tree.on_room(rid)
+      end
       redraw()
     end)
   end

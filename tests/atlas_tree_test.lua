@@ -1,0 +1,238 @@
+-- atlas tree: waypoints and places by area and submap, click to go there,
+-- and an info view per area.
+package.path = "3scapes/atlas/?.lua;3scapes/?.lua;generic/?.lua;" .. package.path
+
+local failures = 0
+local function check(name, ok, detail)
+  print("CASE " .. name .. ": " .. (ok and "PASS" or ("FAIL" .. (detail and (" - " .. tostring(detail)) or ""))))
+  if not ok then failures = failures + 1 end
+end
+
+local stubs = dofile("tests/atlas_stubs.lua")
+lera = { time = function() return 1000 end }
+
+local rooms, areas = {}, {}
+local current = 1
+local waypoints = {}
+local fake_mapper = {
+  get_room = function(id) return rooms[id] end,
+  get_area = function(name) return areas[name] end,
+  areas = function()
+    local out = {}
+    for name in pairs(areas) do out[#out + 1] = name end
+    table.sort(out)
+    return out
+  end,
+  links = function() return {} end,
+  current_room = function() return rooms[current] end,
+  list_waypoints = function() return waypoints end,
+}
+local function area(name)
+  areas[name] = { name = name, rooms = {}, mode = "fixed", submaps = {}, last_seen = 1000 }
+end
+local function room(id, name, in_area, conn)
+  rooms[id] = { id = id, name = name, area = in_area, connections = conn or {}, exits = {} }
+  areas[in_area].rooms[id] = true
+end
+area("Town")
+area("Wood")
+room(1, "Square", "Town", { e = 2, enter = 3 })
+room(2, "Market", "Town", { w = 1 })
+room(3, "Inn", "Town", { out = 1 })
+room(10, "Glade", "Wood", { n = 11 })
+room(11, "Tower Gate", "Wood", { s = 10 })
+waypoints = {
+  { name = "square", room_id = 1 },
+  { name = "bar", room_id = 3 },
+  { name = "glade", room_id = 10 },
+}
+
+local sent = {}
+mud = { send = function(c) sent[#sent + 1] = c end }
+local timers = {}
+timer = { after = function(ms, fn) timers[#timers + 1] = fn; return #timers end,
+  cancel = function(id) timers[id] = nil end }
+local function fire_timers()
+  local pending = timers
+  timers = {}
+  for _, fn in pairs(pending) do fn() end
+end
+local ri_callbacks = {}
+local fake_roominfo = {
+  room_id = function() return current end,
+  on_room_change = function(fn) ri_callbacks[#ri_callbacks + 1] = fn; return #ri_callbacks end,
+  off_room_change = function() return true end,
+}
+local function arrive(id)
+  current = id
+  for _, fn in ipairs(ri_callbacks) do fn("room " .. id, nil) end
+end
+-- Speedwalk: places bank (pinned to Market), tower (never walked yet).
+local current_place = nil
+local pins = { bank = 2 }
+local walked = {}
+local routes = { ["bank>tower"] = true, ["tower>bank"] = true }
+local fake_graph = {
+  places = function() return { { id = 1, name = "bank" }, { id = 2, name = "tower" } } end,
+  find_path = function(_, a, b) return routes[a .. ">" .. b] and { 1, 2 } or nil end,
+}
+local fake_speedwalk = {
+  place_rooms = function()
+    local c = {}
+    for k, v in pairs(pins) do c[k] = v end
+    return c
+  end,
+  is_walking = function() return false end,
+  get_current_place = function() return current_place end,
+  set_current_place = function(p) current_place = p end,
+  get_graph = function() return fake_graph end,
+  get_place_config = function(name)
+    if name == "bank" then return { steps = "n|2e|s", targets = "orc,goblin" } end
+  end,
+  walk_between = function(a, b) walked[#walked + 1] = a .. ">" .. b; current_place = b; return true end,
+}
+local binds = {}
+bind = { add = function(spec, fn) binds[spec] = fn; return #binds + 1 end, remove = function() end }
+plugin = { get = function(name)
+  if name == "mapper" then return fake_mapper end
+  if name == "speedwalk" then return fake_speedwalk end
+  if name == "roominfo" then return fake_roominfo end
+end }
+local real_require = require
+require = function(name)
+  if name == "command" then
+    return { register = function() return 1 end, unregister = function() return true end }
+  end
+  return real_require(name)
+end
+
+ui = stubs.ui()
+ui.dirty = function() end
+local texts = {}
+ui.text = function(r, s) texts[#texts + 1] = { y = r.y, x = r.x, text = s } end
+
+local atlas = require("init")
+atlas.on_load()
+local tree = require("atlas_tree")
+local real_print = print
+local function quiet(fn)
+  print = function() end
+  local r = fn()
+  print = real_print
+  return r
+end
+
+-- The tree: areas with something to go to, the one you stand in open.
+local rows = tree.rows()
+local function find(pred)
+  for i, r in ipairs(rows) do if pred(r) then return i, r end end
+end
+local _, town_row = find(function(r) return r.kind == "area" and r.area == "Town" end)
+local _, wood_row = find(function(r) return r.kind == "area" and r.area == "Wood" end)
+check("areas_with_waypoints_are_listed", town_row ~= nil and wood_row ~= nil)
+check("the_area_you_stand_in_starts_open", town_row and town_row.open == true
+  and wood_row and wood_row.open == false)
+local _, sq = find(function(r) return r.kind == "waypoint" and r.name == "square" end)
+local _, bank = find(function(r) return r.kind == "place" and r.name == "bank" end)
+check("waypoints_and_places_sit_under_their_area", sq and sq.area == "Town" and bank
+  and bank.room == 2)
+local _, sub = find(function(r) return r.kind == "submap" and r.area == "Town" end)
+local _, bar = find(function(r) return r.kind == "waypoint" and r.name == "bar" end)
+check("a_submap_groups_its_waypoints", sub ~= nil and bar and bar.depth > sq.depth)
+check("a_closed_area_hides_its_waypoints",
+  find(function(r) return r.kind == "waypoint" and r.name == "glade" end) == nil)
+local _, unplaced = find(function(r) return r.kind == "group" end)
+check("places_never_walked_are_listed_apart", unplaced ~= nil)
+
+-- Opening and closing an area.
+tree.toggle("Wood")
+rows = tree.rows()
+check("an_area_opens", find(function(r) return r.kind == "waypoint" and r.name == "glade" end) ~= nil)
+tree.toggle("Wood")
+
+-- Going: at a place with a speedwalk route, speedwalk goes.
+current = 2   -- standing in the bank's room
+local how = quiet(function() return tree.go({ kind = "place", name = "tower" }) end)
+check("from_a_place_speedwalk_goes", how == "speedwalk" and walked[1] == "bank>tower", how)
+-- Not at a place: the map walks to the place's room.
+current = 1
+current_place = nil
+sent = {}
+how = quiet(function() return tree.go({ kind = "place", name = "bank", room = 2 }) end)
+check("elsewhere_the_map_walks", how == "map" and sent[1] == "e", how)
+require("atlas_route").stop()
+-- A waypoint always walks by the map.
+sent = {}
+how = quiet(function() return tree.go({ kind = "waypoint", name = "square", room = 1 }) end)
+check("standing_there_goes_nowhere", how == "here" and #sent == 0, how)
+current = 2
+how = quiet(function() return tree.go({ kind = "waypoint", name = "square", room = 1 }) end)
+check("a_waypoint_walks_by_map", how == "map" and sent[1] == "w", how)
+require("atlas_route").stop()
+
+-- Info: rooms, waypoints, places with their stepper route and targets.
+local info = table.concat(tree.info_lines("Town"), "\n")
+check("info_counts_rooms", info:find("3 rooms", 1, true) ~= nil, info)
+check("info_shows_a_places_stepper", info:find("3 steps", 1, true) ~= nil
+  and info:find("orc", 1, true) ~= nil, info)
+
+-- In the panel: Alt-W opens the column; a click on a row goes there.
+current = 1
+local rect = ui.rect(0, 0, 80, 24)
+check("the_tree_starts_hidden", not atlas.tree_open())
+binds["alt-w"]()
+check("alt_w_opens_the_tree", atlas.tree_open())
+texts = {}
+atlas.render(rect, {})
+local market_y
+for _, t in ipairs(texts) do
+  if t.text:find(".bank", 1, true) then market_y = t.y end
+end
+check("the_tree_draws_in_the_window", market_y ~= nil)
+sent = {}
+quiet(function()
+  atlas.on_pointer({ kind = "down", button = "left", x = 4, y = market_y, fx = 4.5, fy = market_y + 0.5 })
+  atlas.on_pointer({ kind = "up", button = "left", x = 4, y = market_y, fx = 4.5, fy = market_y + 0.5 })
+end)
+check("clicking_a_tree_row_goes_there", sent[1] == "e", tostring(sent[1]))
+require("atlas_route").stop()
+-- The map moves right of the column.
+stubs.clear()
+atlas.render(rect, {})
+local min_x = math.huge
+for _, d in ipairs(stubs.drawn("polygon")) do
+  for i = 1, #d.pts, 2 do min_x = math.min(min_x, d.rect.x + d.pts[i]) end
+end
+check("the_map_sits_right_of_the_tree", min_x > tree.WIDTH, min_x)
+-- The [Tree] button on the top border closes it again.
+local bx = atlas.tree_button_x()
+atlas.on_pointer({ kind = "down", button = "left", x = bx, y = 0, fx = bx + 0.5, fy = 0.5 })
+atlas.on_pointer({ kind = "up", button = "left", x = bx, y = 0, fx = bx + 0.5, fy = 0.5 })
+check("the_tree_button_closes_it", not atlas.tree_open())
+
+
+-- A far room: speedwalk to the place nearest it, then the map the rest.
+-- The Glade (10) has no map route from the bank; the tower place is
+-- pinned beside it.
+pins.tower = 11
+current, current_place = 2, nil
+walked, sent = {}, {}
+how = quiet(function() return tree.travel(10) end)
+check("a_far_room_speedwalks_to_the_nearest_place", how == "speedwalk"
+  and walked[#walked] == "bank>tower", how)
+quiet(function() arrive(11); fire_timers() end)
+check("then_the_map_walks_the_rest", sent[#sent] == "s", tostring(sent[#sent]))
+require("atlas_route").stop()
+-- Near rooms walk by map even from a place.
+current, current_place = 2, nil
+sent = {}
+how = quiet(function() return tree.travel(1) end)
+check("a_near_room_walks_by_map", how == "map" and sent[1] == "w", how)
+require("atlas_route").stop()
+-- Clicking a room on the map travels the same way.
+current, walked = 2, {}
+quiet(function() atlas.on_room_click(10) end)
+check("a_map_click_travels", walked[#walked] == "bank>tower")
+
+if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
+print("ALL PASS")
