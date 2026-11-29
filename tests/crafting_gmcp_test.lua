@@ -273,6 +273,7 @@ local expected = {
   info = "120/200", inventory = "30/60", skills = "XP to next rank",
   buildings = "50%", refinery = "75%", jobs = "50%",
   automation = "Crafting Automation", recipes = "Ingredients", market = "High bid",
+  enchant = "Enchanting", masterwork = "Masterwork Queue",
 }
 for _, page in ipairs(window.PAGES) do
   local wide = table.concat(page.mod.lines(106), "\n")
@@ -552,9 +553,9 @@ print("Crafting recipe refresh removes old chunks: PASS")
 
 state.reset()
 state.apply("State", { materials = {
-  { name = "Abyss Gas", realm = "Chaos", category = "Raw", qty = 3, quality = "crude, poor" },
-  { name = "Flesh Pulp", realm = "Chaos", category = "Refined", qty = 5, quality = "2 good, superior" },
-  { name = "Prime Essence", category = "Special", qty = 1, quality = "legendary" },
+  { name = "Abyss Gas", realm = "Chaos", category = "Raw", qty = 3, grades = "1,2,0,0,0,0" },
+  { name = "Flesh Pulp", realm = "Chaos", category = "Refined", qty = 5, grades = "0,0,0,2,3,0" },
+  { name = "Prime Essence", category = "Special", qty = 1, grades = "0,0,0,0,0,1" },
 } })
 local inventory = require("pages.inventory")
 local C, reset = pagelib.C, pagelib.RESET
@@ -564,8 +565,8 @@ for _, width in ipairs({ 48, 106 }) do
   assert(body:find(C.white .. "Raw" .. reset, 1, true))
   assert(body:find(C.bright_green .. "Refined" .. reset, 1, true))
   assert(body:find(C.magenta .. "Special" .. reset, 1, true))
-  assert(body:find(C.yellow .. "crude" .. reset .. ", " .. C.dim .. "poor" .. reset, 1, true))
-  assert(body:find("2 " .. C.bright_green .. "good" .. reset .. ", " .. C.bright_cyan .. "superior" .. reset, 1, true))
+  assert(body:find("1x " .. C.yellow .. "crude" .. reset .. ", 2x " .. C.dim .. "poor" .. reset, 1, true))
+  assert(body:find("2x " .. C.bright_green .. "good" .. reset .. ", 3x " .. C.bright_cyan .. "superior" .. reset, 1, true))
   assert(body:find(C.magenta .. "legendary" .. reset, 1, true))
 end
 print("Inventory color codes material types and individual quality labels: PASS")

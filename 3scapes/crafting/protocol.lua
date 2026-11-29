@@ -23,6 +23,7 @@ local PACKAGES = {
   structures = "Buildings", jobs = "Jobs", recipes = "Recipes",
   market = "Market",
   reference = "Reference",
+  gear = "Gear", gearquote = "Gearquote",
 }
 
 local ENVELOPE = { full = true, page = true, pages = true }
@@ -282,6 +283,8 @@ local BATCHES = {
   Market = { prefix = "mkt", lists = MARKET_LISTS,
     close = function() return true end },
   Reference = { prefix = "reference", lists = { b = "buildings", s = "skills" },
+    close = function() return true end },
+  Gear = { prefix = "gear", lists = { i = "items", e = "enchants" },
     close = function() return true end },
 }
 
