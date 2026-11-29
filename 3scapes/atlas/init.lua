@@ -261,6 +261,10 @@ function M.on_pointer(event)
   end
   if event.kind == "up" then
     if not drag.moved and drag.button == "left" then click(fx, fy) end
+    -- A right click on a tree place: "I am here".
+    if drag.button == "right" and drag.still and tree_on and fx - 1 < map_dx and fy >= 1 then
+      tree.right_click(math.floor(fx - 1), math.floor(fy - 1))
+    end
     drag = nil
     redraw()
     return true

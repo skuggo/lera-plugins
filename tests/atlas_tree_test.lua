@@ -71,7 +71,7 @@ end
 local current_place = nil
 local pins = { bank = 2 }
 local walked = {}
-local routes = { ["bank>tower"] = true, ["tower>bank"] = true }
+local routes = { ["bank>tower"] = true, ["tower>bank"] = true, ["guild>tower"] = true }
 -- Routes: home -> bank -> tower, home -> guild; every route goes both ways.
 local fake_graph = {
   places = function()
@@ -97,6 +97,7 @@ local fake_speedwalk = {
     return c
   end,
   is_walking = function() return false end,
+  pin_place = function(name, id) pins[name] = id; return true end,
   get_current_place = function() return current_place end,
   set_current_place = function(p) current_place = p end,
   get_graph = function() return fake_graph end,
@@ -183,6 +184,22 @@ tree.toggle("Wood")
 current = 2   -- standing in the bank's room
 local how = quiet(function() return tree.go({ kind = "place", name = "tower" }) end)
 check("from_a_place_speedwalk_goes", how == "speedwalk" and walked[1] == "bank>tower", how)
+-- Speedwalk says you are at .guild, but nothing ties .guild to a room, and
+-- the room you stand in is unknown: ask before sending a walk from there.
+current, current_place, walked = 999, "guild", {}
+how = quiet(function() return tree.go({ kind = "place", name = "tower" }) end)
+check("an_unconfirmed_place_asks_first", how == "confirm" and #walked == 0, how)
+how = quiet(function() return tree.go({ kind = "place", name = "tower" }) end)
+check("a_second_click_confirms", how == "speedwalk" and walked[1] == "guild>tower", how)
+-- Speedwalk's place is pinned elsewhere: you are not there, no speedwalk.
+current, current_place, walked = 999, "bank", {}
+local said = {}
+print = function(s) said[#said + 1] = s end
+how = tree.go({ kind = "place", name = "tower" })
+print = real_print
+check("away_from_a_pinned_place_no_speedwalk", how == nil and #walked == 0
+  and table.concat(said, " "):find("no known way", 1, true) ~= nil, table.concat(said, " "))
+current, current_place, walked = 2, nil, {}
 -- Not at a place: the map walks to the place's room.
 current = 1
 current_place = nil
@@ -286,6 +303,31 @@ local said_so = false
 for _, t in ipairs(texts) do if t.text:find("Nothing mapped", 1, true) then said_so = true end end
 check("with_nothing_mapped_the_window_says_so", said_so)
 fake_mapper.areas = real_areas
+
+-- Right-clicking a place says "I am here": speedwalk's place is set and,
+-- where the map knows the room, the place is tied to it.
+current, current_place = 1, nil
+pins.guild = nil
+quiet(function() tree.set_here({ kind = "place", name = "guild" }) end)
+check("set_here_sets_the_speedwalk_place", current_place == "guild")
+check("set_here_ties_the_place_to_this_room", pins.guild == 1)
+-- In the panel, a right click on a tree row does it.
+package.loaded["init"] = nil
+local panel = require("init")
+panel.on_load()
+panel.toggle_tree()
+current, current_place = 1, nil
+texts = {}
+panel.render(ui.rect(0, 0, 80, 24), {})
+local guild_y
+for _, t in ipairs(texts) do
+  if t.text:find(".guild", 1, true) and not guild_y then guild_y = t.y end
+end
+quiet(function()
+  panel.on_pointer({ kind = "down", button = "right", x = 8, y = guild_y, fx = 8.5, fy = guild_y + 0.5 })
+  panel.on_pointer({ kind = "up", button = "right", x = 8, y = guild_y, fx = 8.5, fy = guild_y + 0.5 })
+end)
+check("right_clicking_a_tree_place_sets_it_here", current_place == "guild", tostring(guild_y))
 
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
