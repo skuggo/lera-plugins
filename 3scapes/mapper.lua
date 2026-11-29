@@ -1285,7 +1285,7 @@ local function all_single_steps(a)
 end
 
 -- The player typed a command: it may be the one that moves them.
-function M.on_input(text)
+local function note_input(text)
   local command = tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", ""):lower()
   if command == "" then return end
   local now = lera.time()
@@ -1302,6 +1302,13 @@ function M.on_input(text)
     return
   end
   pending = { command = command, at = now, from = map.current_room_id, several = false }
+end
+
+-- Lera calls this for every typed command and drops it on a nil return, so
+-- the command always comes back unchanged.
+function M.on_input(text)
+  note_input(text)
+  return text
 end
 
 function M.current_boot()

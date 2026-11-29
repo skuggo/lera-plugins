@@ -103,6 +103,11 @@ check("loads without touching mip", load_ok, load_err)
 -- links (tests/mapper_links_test.lua). They must not move or position rooms,
 -- and on_send must never change or block what goes out.
 check("on_input only learns links", type(mp.on_input) == "function")
+-- Lera drops a command whose on_input returns nil: every command must
+-- come back unchanged, or nothing typed ever reaches the MUD.
+check("on_input passes every command through", mp.on_input("north") == "north"
+  and mp.on_input(".bank") == ".bank" and mp.on_input("say hi; north") == "say hi; north"
+  and mp.on_input("   ") == "   ")
 check("on_send passes every send through", mp.on_send("north") == "north")
 check("no on_line hook", mp.on_line == nil)
 
