@@ -213,6 +213,14 @@ function M.lines(width)
     local q, tier = queues[name], tiers[name] or 0
     local building_arg = pagelib.command_arg(name)
     add(pagelib.header(width, name, C.bright_cyan))
+    local rule = production.repeat_rule(s, name)
+    if rule then
+      add(pagelib.trunc("  " .. C.bright_green .. "Repeat: " .. pagelib.RESET
+        .. (rule.recipe or "?"), width))
+      if rule.status and rule.status ~= "" then
+        add(pagelib.trunc("  " .. C.yellow .. rule.status .. pagelib.RESET, width))
+      end
+    end
     if q then add(pagelib.kv(width, "Queue:", pagelib.meter(q.depth, q.cap, 33))) end
     draw_queue(q)
     if q and (q.depth or 0) > 0 and building_arg then
@@ -235,7 +243,7 @@ function M.lines(width)
     if #rows > 0 then
       pagelib.add_table(lines, width, {
         { title = "Recipe", w = "*" }, { title = "Rank", w = 5 }, { title = "Base time", w = 10 },
-        { title = "Ingredients", w = 22 }, { title = "Action / Status", w = 27 },
+        { title = "Ingredients", w = 22 }, { title = "Action / Status", w = 29 },
       }, rows, actions, recipe_buttons)
     end
     add("")
@@ -256,6 +264,10 @@ function M.lines(width)
   local other = {}
   for name in pairs(queues) do
     if not shown[name] then other[#other + 1] = name end
+  end
+  for _, rule in ipairs(s.repeat_rules) do
+    local name = rule.building
+    if tiers[name] and not shown[name] and not queues[name] then other[#other + 1] = name end
   end
   table.sort(other)
   for _, name in ipairs(other) do draw_building(name, { recipes = {} }) end

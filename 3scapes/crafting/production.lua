@@ -76,16 +76,14 @@ local function batch_menu(command, recipe, room)
   return recipe_menu(recipe, room, items)
 end
 
-local function repeat_options(items, s, recipe, building, command)
-  if not s.automation then return end
-  local rule
-  for _, candidate in ipairs(s.repeat_rules) do
-    if candidate.building == recipe.building then
-      rule = candidate
-      break
-    end
+function M.repeat_rule(s, building)
+  for _, rule in ipairs(s.repeat_rules) do
+    if rule.building == building then return rule end
   end
+end
 
+local function repeat_options(items, s, recipe, building, command, rule)
+  if not s.automation then return end
   local configured = rule and rule.recipe == recipe.name
   local enabled = s.automation.enabled == 1
   if configured then
@@ -153,6 +151,7 @@ function M.actions(s, recipe, queue, tier, required, stock)
   local room = free_slots(s, queue)
   local single = room > 0 and (command .. " 1") or nil
   local auto = "cmake auto repeat " .. args
+  local rule = M.repeat_rule(s, recipe.building)
   if room > 0 then
     buttons[#buttons + 1] = { label = "Queue 1", color = pagelib.C.bright_green,
       command = single, allow_repeat = true,
@@ -164,11 +163,13 @@ function M.actions(s, recipe, queue, tier, required, stock)
       menu = function() return batch_menu(command, recipe, room) end }
   end
   if s.automation then
-    buttons[#buttons + 1] = { label = "Repeat", color = pagelib.C.yellow,
+    local saved = rule and rule.recipe == recipe.name
+    buttons[#buttons + 1] = { label = saved and "Repeat set" or "Repeat",
+      color = saved and C.bright_green or C.yellow,
       hover = "Set this station's background recipe. Manual jobs go first and the material reserve applies.",
       menu = function()
       local items = {}
-      repeat_options(items, s, recipe, building, auto)
+      repeat_options(items, s, recipe, building, auto, rule)
       return { title = recipe.name, items = items }
     end }
   end
@@ -177,7 +178,7 @@ function M.actions(s, recipe, queue, tier, required, stock)
       key = args, command = single, allow_repeat = true,
       menu = function()
         local items = batch_items(command, recipe, 1, room)
-        repeat_options(items, s, recipe, building, auto)
+        repeat_options(items, s, recipe, building, auto, rule)
         return recipe_menu(recipe, room, items)
       end,
     }
