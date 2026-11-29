@@ -15,18 +15,29 @@ room(1, { e = 2 })            -- home
 room(2, { w = 1, n = 3 })     -- market
 room(3, { s = 2 })            -- tower
 room(4, {})                   -- loft, up a rope from the tower
-links[3] = { { to = 4, command = "climb rope", kind = "special", usable = true } }
+room(7, { e = 8 })            -- the Fantasy gate, where typing "fantasy" lands
+room(8, { w = 7 })
+links[3] = { { to = 4, command = "climb rope", kind = "special", usable = true },
+  { to = 7, command = "fantasy", kind = "special", usable = true } }
+links[2] = { { to = 7, command = "fantasy", kind = "special", usable = true },
+  { to = 3, command = "portal", kind = "special", usable = true } }
+links[1] = { { to = 4, command = "portal", kind = "special", usable = true } }
 local fake_mapper = {
   get_room = function(id) return rooms[id] end,
+  get_rooms = function() return rooms end,
   links = function(id) return links[id] or {} end,
 }
 
 -- Routes: home -e-> market -n-> tower -climb rope-> loft; home -say open-> cave;
 -- market -2w-> far (the second west leads nowhere on the map).
-local names = { "home", "market", "tower", "loft", "cave", "far" }
+local names = { "home", "market", "tower", "loft", "cave", "far", "nowhere", "magic", "gate2",
+  "warp" }
 local routes = {
   { 1, 2, { "e" } }, { 2, 3, { "n" } }, { 3, 4, { "climb rope" } },
   { 1, 5, { "say open" } }, { 2, 6, { "w", "w" } },
+  -- From a place tied to nothing: "fantasy" lands on the gate wherever it
+  -- is typed, so magic ties; "portal" lands in different rooms, so not.
+  { 7, 8, { "fantasy" } }, { 8, 9, { "e" } }, { 7, 10, { "portal" } },
 }
 local fake_graph = {
   places = function()
@@ -65,7 +76,10 @@ check("a_route_of_moves_ties_its_place", pins.market == 2 and pins.tower == 3)
 check("a_learned_link_counts_as_a_step", pins.loft == 4)
 check("an_unknown_command_ties_nothing", pins.cave == nil)
 check("a_step_off_the_map_ties_nothing", pins.far == nil)
-check("tie_places_counts_what_it_tied", tied == 3, tied)
+check("a_jump_that_always_lands_in_one_room_ties", pins.magic == 7 and pins.gate2 == 8,
+  tostring(pins.magic))
+check("a_jump_landing_in_different_rooms_ties_nothing", pins.warp == nil and pins.nowhere == nil)
+check("tie_places_counts_what_it_tied", tied == 5, tied)
 check("tying_again_finds_nothing_new", tree.tie_places() == 0)
 
 -- maybe_tie runs only when a tie or the map changed since last time.
