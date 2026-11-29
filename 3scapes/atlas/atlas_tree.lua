@@ -326,8 +326,12 @@ function M.go(entry)
     if not entry.room then
       if here then
         print("[atlas] no speedwalk route from ." .. here .. " to ." .. entry.name)
+      elseif cur then
+        print("[atlas] " .. tostring(cur.name) .. " is on the map, but not tied to a speedwalk "
+          .. "place yet. Right-click the place it is in the tree (I am here); from then on "
+          .. "clicks here speedwalk. Then click ." .. entry.name .. " again.")
       else
-        print("[atlas] the map does not know which speedwalk place you are at. Right-click it "
+        print("[atlas] the map does not know where you are. Right-click your speedwalk place "
           .. "in the tree (I am here), or /speedwalk set <place>, then click ." .. entry.name
           .. " again.")
       end
