@@ -14,6 +14,9 @@ local source = nil
 -- Layouts are rebuilt only when mapper's map or a hand edit changed:
 -- area name -> {gen, hand_gen, layout}.
 local cache = {}
+-- area name -> {hand_gen, mode, layout}: the last layout, which the next one
+-- starts from so rooms keep their place.
+local previous = {}
 local hand_gen = 0
 
 -- The room source: mapper, or a stand-in for tests.
@@ -238,6 +241,7 @@ function M.build(name)
   if gen and hit and hit.gen == gen and hit.hand_gen == hand_gen then return hit.layout end
   local l = M.compute(name, m, area)
   if gen then cache[name] = { gen = gen, hand_gen = hand_gen, layout = l } end
+  previous[name] = { hand_gen = hand_gen, mode = area.mode, layout = l }
   return l
 end
 
@@ -249,6 +253,27 @@ function M.compute(name, m, area)
   -- Hand-made submaps exist even before a room of theirs is reached.
   for sub, info in pairs(area.submaps or {}) do
     if info.hand then new_submap(l, area, sub, nil, nil) end
+  end
+  -- Rooms already drawn keep their place: start from the last layout (unless
+  -- a hand edit or a new mode asks for a fresh one) and add only new rooms
+  -- around them, so walking into a new room never shuffles the map.
+  local prev = previous[name]
+  if prev and prev.hand_gen == hand_gen and prev.mode == area.mode then
+    for sub, info in pairs(prev.layout.submaps) do
+      if not l.submaps[sub] then new_submap(l, area, sub, info.entrance, info.parent) end
+    end
+    local seeds = {}
+    for id, r in pairs(prev.layout.rooms) do
+      if area.rooms[id] and (r.submap == nil or l.submaps[r.submap])
+          and not occ[key(r.submap, r.x, r.y, r.z)] then
+        place(l, occ, id, r.submap, r.x, r.y, r.z)
+        seeds[#seeds + 1] = id
+      end
+    end
+    table.sort(seeds)
+    local waiting = {}
+    for _, id in ipairs(seeds) do flood(l, occ, area, m, id, grid, waiting) end
+    place_waiting(l, occ, area, m, grid, waiting)
   end
   local ids = {}
   for id in pairs(area.rooms) do ids[#ids + 1] = id end

@@ -148,5 +148,25 @@ l = layout.build("Block")
 check("a_room_that_does_not_fit_starts_a_submap", l.rooms[300].submap == "Pocket"
   and at(l, 300) == "0,0,0", at(l, 300))
 
+-- Stability: a new room never moves the rooms already drawn. A fresh
+-- layout starts from the lowest id, so a newly seen room 10 west of 50
+-- would otherwise shift every room one step.
+local walk = area("Walk")
+room(walk, 50, "Gate", { e = 51 })
+room(walk, 51, "Road", { w = 50 })
+local before = layout.build("Walk")
+local g50, g51 = at(before, 50), at(before, 51)
+room(walk, 10, "Field", { e = 50 })
+rooms[50].connections.w = 10
+local after = layout.build("Walk")
+check("rooms_already_drawn_keep_their_place", at(after, 50) == g50 and at(after, 51) == g51,
+  tostring(at(after, 50)) .. " " .. tostring(at(after, 51)))
+check("a_new_room_goes_beside_them", at(after, 10) == "-1,0,0", at(after, 10))
+check("their_links_are_still_drawn", (function()
+  local n = 0
+  for _, c in ipairs(after.connectors) do if c.from == 50 or c.to == 50 then n = n + 1 end end
+  return n >= 2
+end)())
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
