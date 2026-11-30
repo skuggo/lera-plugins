@@ -75,6 +75,39 @@ function M.set(key, value)
   return true
 end
 
+-- The number settings a player can type: name -> { key, low, high, what }.
+M.NUMBERS = {
+  start = { "start", 50, 100, "start at, % full" },
+  target = { "target", 10, 99, "clear down to, % full" },
+  hours = { "hours", 1, 168, "hours of use to keep" },
+  crafts = { "crafts", 0, 100, "crafts of repeat inputs to keep" },
+  floor = { "floor", 0, 1000000000, "lowest price, coins each" },
+}
+M.NUMBERS.clear, M.NUMBERS.price = M.NUMBERS.target, M.NUMBERS.floor
+
+-- Sets number setting `name` from typed `text`. Returns ok and a message
+-- to show: the new value, or why it was refused.
+function M.set_number(name, text)
+  local spec = M.NUMBERS[tostring(name or ""):lower()]
+  if not spec then
+    return false, "Settings you can type: start, target, hours, crafts, floor."
+  end
+  local key, low, high, what = spec[1], spec[2], spec[3], spec[4]
+  local n = tonumber((tostring(text or ""):gsub("[%%,%s]", "")))
+  if not n or n ~= math.floor(n) or n < low or n > high then
+    return false, "The " .. what .. " must be a whole number from " .. low .. " to " .. high .. "."
+  end
+  local set = M.settings()
+  if key == "target" and n >= set.start then
+    return false, "Clear down to must be below start at (" .. set.start .. "%)."
+  end
+  if key == "start" and n <= set.target then
+    return false, "Start at must be above clear down to (" .. set.target .. "%)."
+  end
+  set[key] = n
+  return true, "Storage keeper: " .. what .. " is now " .. n .. "."
+end
+
 -- A material's standing: "protect" (never touched), "dump" (keep none) or
 -- nil (judged on its use).
 function M.set_mark(name, mark)

@@ -177,6 +177,22 @@ end)
 
 
 
+case("typed values are checked, presets and custom alike", function()
+  assert(keeper.set_number("hours", "7"))
+  assert(keeper.settings().hours == 7)
+  assert(keeper.set_number("floor", "1,250") and keeper.settings().floor == 1250)
+  assert(keeper.set_number("start", "92%") and keeper.settings().start == 92)
+  local ok, msg = keeper.set_number("hours", "0")
+  assert(not ok and msg:find("1 to 168", 1, true), msg)
+  ok, msg = keeper.set_number("hours", "2.5")
+  assert(not ok, "a fraction was taken")
+  ok, msg = keeper.set_number("target", "95")
+  assert(not ok and msg:find("below start", 1, true), msg)
+  ok, msg = keeper.set_number("colour", "3")
+  assert(not ok and msg:find("start, target", 1, true), msg)
+  assert(keeper.set_number("clear", "70") and keeper.settings().target == 70, "alias")
+end)
+
 -- The Storage page: draws within the width, its clicks act locally.
 do
   keeper.load(nil)
@@ -188,6 +204,7 @@ do
   page.send = function(cmd) sent[#sent + 1] = cmd end
   local saves = 0
   page.save = function() saves = saves + 1 end
+  page.tell = function() end
 
   for h = 0, 3 do
     state.apply("State", { stock_used = 990, stock_cap = 1000,
@@ -228,7 +245,21 @@ do
     end
   end
   assert(did and sent[1] == "cmarket fill 9 40", "Do sent " .. tostring(sent[1]))
-  assert(chose and keeper.settings().start == 80 and saves >= 2, "setting not changed")
+  assert(chose and keeper.settings().start == 90 and saves >= 2, "setting not changed")
+
+  -- Every number menu ends with a typed value, which prefills the command.
+  local typed
+  page.prefill = function(text) typed = text end
+  for _, spans in pairs(actions) do
+    for _, b in ipairs(spans) do
+      if type(b.menu) == "table" and b.menu.title == "Hours of use to keep" then
+        local last = b.menu.items[#b.menu.items]
+        assert(last.label == "Type a value...", last.label)
+        last.value.activate()
+      end
+    end
+  end
+  assert(typed == "/craft storage set hours ", tostring(typed))
   print("CASE the Storage page draws and acts: PASS")
 end
 print("ALL PASS")
