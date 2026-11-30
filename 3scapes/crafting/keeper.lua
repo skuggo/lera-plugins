@@ -149,13 +149,20 @@ function M.sample(s, now)
   if (s.stock_cap or 0) <= 0 or #(s.materials or {}) == 0 then return false end
   local stock = stock_of(s)
   for k in pairs(d.rates) do stock[k] = stock[k] or 0 end
+  -- While production waits for space nothing moves, and zero flow would read
+  -- as "nothing uses it": such readings teach nothing, and the learning
+  -- clock waits with them.
+  local blocked = M.stalled(s)
   for k, qty in pairs(stock) do
     local r = d.rates[k]
     if not r then
       d.rates[k] = { q = qty, t = now, rin = 0, rout = 0, since = now }
     else
       local dt = (now - r.t) / 3600
-      if dt >= 1 / 60 then
+      if blocked then
+        r.since = r.since + (now - r.t)
+        r.q, r.t = qty, now
+      elseif dt >= 1 / 60 then
         local delta, ours = qty - r.q, 0
         local p = d.pending[k]
         if p and now - p.t > M.PENDING_FOR then d.pending[k], p = nil, nil end
@@ -184,9 +191,12 @@ end
 -- many are still being learned (0, 0 once all are known).
 function M.learning(s, now)
   local d, left, count = M.data(), 0, 0
+  local uses = M.uses(s)
   now = now or now_fn()
   for _, m in ipairs(s.materials or {}) do
     local r = d.rates[key_of(m.name)]
+    -- Only what something uses has to be watched; the rest is spare now.
+    if not uses[key_of(m.name)] then r = { since = -math.huge } end
     local wait = r and (r.since + M.LEARN - now) or M.LEARN
     if wait > 0 then
       count = count + 1
@@ -200,11 +210,22 @@ end
 -- What each material is for
 -- ---------------------------------------------------------------------
 
--- ({ [key] = { recipes = n, repeat_need = units } }) from known recipes and
--- the repeat plan (each repeat recipe keeps `crafts` crafts of its inputs).
+-- ({ [key] = { recipes = n, repeat_need = units, feeds = units } }) from
+-- known recipes, the repeat plan and what built buildings burn per round
+-- (Craft.State "feeds"). Repeat recipes and buildings keep `crafts` crafts
+-- or rounds of their inputs.
 function M.uses(s)
   local out, by_name = {}, {}
   local crafts = M.settings().crafts
+  for _, m in ipairs(s.materials or {}) do
+    local feeds = tonumber(m.feeds) or 0
+    if feeds > 0 then
+      local k = key_of(m.name)
+      out[k] = out[k] or { recipes = 0, repeat_need = 0 }
+      out[k].feeds = feeds
+      out[k].repeat_need = out[k].repeat_need + feeds * crafts
+    end
+  end
   for _, list in pairs(s.recipes_known or {}) do
     for _, recipe in ipairs(list) do
       if recipe.name then
@@ -233,6 +254,9 @@ function M.keep(k, qty, use, s, now)
   local set, r = M.settings(), M.data().rates[k]
   if set.protect[k] then return math.huge, "protected" end
   if set.dump[k] then return 0, "marked to clear" end
+  -- Nothing of yours uses it (no recipe you know, no building that burns
+  -- it): spare at once, no need to watch it first.
+  if not use and not (r and r.rout >= 0.5) then return 0, "nothing uses it" end
   if not r or (now or now_fn()) - r.since < M.LEARN then return qty, "still learning" end
   local hours = math.ceil(r.rout * set.hours)
   local reserve = use and use.repeat_need > 0 and ((s.automation or {}).reserve or 0) or 0
@@ -241,11 +265,11 @@ function M.keep(k, qty, use, s, now)
   if keep == hours and hours > 0 then
     return keep, set.hours .. "h of use"
   elseif keep == need and need > 0 then
-    return keep, "repeat recipes"
+    return keep, (use.feeds and use.feeds > 0) and "your buildings burn it" or "repeat recipes"
   elseif keep > 0 then
     return keep, "reserve"
   end
-  return 0, use and use.recipes > 0 and "recipes use it, none lately" or "nothing uses it"
+  return 0, "recipes use it, none lately"
 end
 
 -- ---------------------------------------------------------------------

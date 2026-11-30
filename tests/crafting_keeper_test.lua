@@ -42,11 +42,36 @@ local function sent_list()
   return out, function(cmd) out[#out + 1] = cmd end
 end
 
-case("a material seen for under an hour is left alone", function()
-  local s = rec({ ["rot fungus"] = 900 }, 1000)
+case("a used material is left alone while learning; an unused one is spare at once", function()
+  local s = rec({ ["rot fungus"] = 900, ["venom sacs"] = 90 }, 1000)
+  s.materials[1].feeds, s.materials[2].feeds = 0, 0
+  for _, m in ipairs(s.materials) do if m.name == "venom sacs" then m.feeds = 2 end end
   keeper.sample(s, now)
   local plan = keeper.plan(s, now)
-  assert(#plan.rows == 0, "planned on a material it has not learned")
+  assert(#plan.rows == 1 and plan.rows[1].key == "rot fungus", "wrong rows while learning")
+  assert(plan.rows[1].why == "nothing uses it")
+  local left, count = keeper.learning(s, now)
+  assert(count == 1 and left > 0, "learning count " .. count)
+end)
+
+case("readings taken while production is stalled teach nothing", function()
+  local s = rec({ ["venom sacs"] = 100 }, 100)
+  s.materials[1].feeds = 2
+  for i = 0, 20 do
+    keeper.sample(s, now)
+    now = now + 120
+  end
+  local r = keeper.data().rates["venom sacs"]
+  assert(now - r.since < 300, "the learning clock ran during a stall")
+  local keep = keeper.keep("venom sacs", 100, keeper.uses(s)["venom sacs"], s, now)
+  assert(keep == 100, "a stall made a burnt material look spare: keep " .. keep)
+end)
+
+case("what buildings burn is kept for the set rounds", function()
+  local s = learn(3, function() return { ["venom sacs"] = 60 } end, 1000)
+  s.materials[1].feeds = 2
+  local keep, why = keeper.keep("venom sacs", 60, keeper.uses(s)["venom sacs"], s, now)
+  assert(keep == 10 and why == "your buildings burn it", keep .. " " .. why)
 end)
 
 case("arrivals and use are learned per hour", function()
@@ -226,7 +251,7 @@ do
   assert(text:find("Storage Keeper", 1, true) and text:find("Room needed", 1, true))
   assert(not text:find("Learning your flows", 1, true), "learning shown after learning")
   state.apply("State", { stock_used = 990, stock_cap = 1000,
-    materials = { { name = "rot fungus", qty = 990 }, { name = "new dust", qty = 5 } } })
+    materials = { { name = "rot fungus", qty = 990 }, { name = "new dust", qty = 5, feeds = 1 } } })
   local fresh = table.concat(page.lines(72), "\n")
   assert(fresh:find("Learning your flows: 1 of 2 materials, ready in about 30 minutes", 1, true),
     fresh)
