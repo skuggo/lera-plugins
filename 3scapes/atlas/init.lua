@@ -20,6 +20,7 @@ local settings = require("atlas_settings")
 local settings_panel = require("atlas_settings_panel")
 local hover = require("atlas_hover")
 local rating = require("atlas_rating")
+local repair = require("atlas_repair")
 
 local M = {}
 M.name = "atlas"
@@ -452,6 +453,8 @@ function M.room_details(id)
   end
   local text = "[atlas] room " .. id .. ":\n" .. table.concat(out, "\n")
     .. "\n  '/atlas roomnote <text>' notes this room, '/atlas roomnote' clears it."
+    .. "\n  Wrong? '/atlas room forget', '/atlas room move <area> [group]',"
+    .. " '/atlas room exit <dir> forget'; '/atlas undo' takes a repair back."
   print(text)
   return text
 end
@@ -626,7 +629,8 @@ local function export_path(area)
 end
 
 local function export_area(area)
-  local text = library.export(area)
+  -- "all": every area in one file, to share the whole map.
+  local text = area == "all" and library.export_all() or library.export(area)
   if not text then return "[atlas] no map of " .. area end
   local path = export_path(area)
   local f = io.open(path, "w")
@@ -671,10 +675,12 @@ local function import_file(path)
   if not f then return "[atlas] cannot read " .. path end
   local text = f:read("*a")
   f:close()
-  local name, err = library.import(text)
-  if not name then return "[atlas] import failed: " .. tostring(err) end
+  local name, added, merged = library.import(text)
+  if not name then return "[atlas] import failed: " .. tostring(added) end
   redraw()
-  return "[atlas] imported " .. name
+  return "[atlas] imported " .. name .. ": " .. (added or 0) .. " new rooms, "
+    .. (merged or 0) .. " you already had (kept yours, missing exits added); "
+    .. "/atlas undo takes it back"
 end
 
 -- The room you stand in and its area, or nil and why not.
@@ -717,6 +723,72 @@ local function links_command()
   end
   if #lines == 0 then return "[atlas] no learned links from " .. cur.name end
   return "[atlas] learned links from " .. cur.name .. ":\n" .. table.concat(lines, "\n")
+end
+
+-- The room a repair works on: the one you right-clicked last, else the
+-- one you stand in. Returns the room, or nil and why.
+local function repair_target()
+  local m = mapper()
+  local id = note_room
+  if not (id and m.get_room(id)) then
+    local cur = m and m.current_room and m.current_room()
+    id = cur and cur.id
+  end
+  local room = id and m.get_room(id)
+  if not room then return nil, "[atlas] right-click a room on the map, or stand in one" end
+  return room
+end
+
+-- /atlas room forget | room move <area> [group] | room exit <dir> forget
+local function room_command(words)
+  local m = mapper()
+  local room, why = repair_target()
+  if not room then return why end
+  local sub = words[2]
+  if sub == "forget" then
+    m.forget_room(room.id)
+    if note_room == room.id then note_room = nil end
+    return "[atlas] forgot " .. room.name .. " (" .. room.id .. "); walk in to map it again"
+  elseif sub == "move" and words[3] then
+    local group = words[#words] == "group"
+    local area = table.concat(words, " ", 3, group and #words - 1 or #words)
+    local ids = group and m.room_group(room.id) or { room.id }
+    local n = m.move_rooms(ids, area)
+    return "[atlas] moved " .. n .. " room(s) to " .. area
+  elseif sub == "exit" and words[3] and words[4] == "forget" then
+    if m.forget_exit(room.id, words[3]) then
+      return "[atlas] " .. room.name .. ": where " .. words[3] .. " leads is forgotten"
+    end
+    return "[atlas] " .. room.name .. " has no recorded exit " .. words[3]
+  end
+  return "[atlas] /atlas room forget | room move <area> [group] | room exit <dir> forget"
+end
+
+-- /atlas check [fix]: the area on show (or you stand in).
+local function check_command(fix)
+  local area = shown.area
+  if not area then
+    local cur = mapper() and mapper().current_room()
+    area = cur and (cur.area or "Ungrouped")
+  end
+  if not area then return "[atlas] no area on show" end
+  local problems = repair.check(area)
+  if #problems == 0 then return "[atlas] " .. area .. ": no problems found" end
+  if fix then
+    mapper().checkpoint("check fix " .. area)
+    local n = repair.fix(problems)
+    redraw()
+    return "[atlas] " .. area .. ": fixed " .. n .. " of " .. #problems
+      .. " (the rest need you: /atlas check lists them; /atlas undo takes the fixes back)"
+  end
+  local lines, safe = {}, 0
+  for _, p in ipairs(problems) do
+    lines[#lines + 1] = "  " .. (p.fix and "[fix] " or "") .. p.text
+    if p.fix then safe = safe + 1 end
+  end
+  return "[atlas] " .. area .. ": " .. #problems .. " problem(s)"
+    .. (safe > 0 and (", " .. safe .. " fixed by '/atlas check fix'") or "") .. ":\n"
+    .. table.concat(lines, "\n")
 end
 
 -- /atlas [library [search]|pin <area>|follow|top|forget <area>|export <area>|
@@ -832,6 +904,36 @@ local function handle_command(args)
       rating.ask(area, lera.time())
       said = "[atlas] asking the rating of " .. area
     end
+  elseif cmd == "room" then
+    said = room_command(words)
+    redraw()
+  elseif cmd == "relayout" then
+    local area = shown.area
+    if not area then said = "[atlas] no area on show" else
+      if words[2] == "hand" then mapper().clear_hand(area) end
+      layout.forget(area)
+      said = "[atlas] " .. area .. " laid out afresh" .. (words[2] == "hand"
+        and ", hand-made submaps cleared (/atlas undo brings them back)" or "")
+      redraw()
+    end
+  elseif cmd == "check" then
+    said = check_command(words[2] == "fix")
+  elseif cmd == "undo" then
+    local what = mapper().undo()
+    said = what and ("[atlas] undid: " .. what) or "[atlas] nothing to undo"
+    redraw()
+  elseif cmd == "backups" then
+    local list = mapper().backups()
+    if #list == 0 then said = "[atlas] no backups yet (one is made each day you play)" else
+      local lines = {}
+      for _, bk in ipairs(list) do lines[#lines + 1] = "  " .. bk.day end
+      said = "[atlas] backups (/atlas restore <day>):\n" .. table.concat(lines, "\n")
+    end
+  elseif cmd == "restore" and words[2] then
+    local ok, why = mapper().restore(words[2])
+    said = ok and ("[atlas] map restored from " .. words[2] .. "; /atlas undo goes back")
+      or ("[atlas] " .. tostring(why))
+    redraw()
   elseif cmd == "go" and rest then
     local rid = room_named(rest)
     if rid then tree.travel(rid) else said = "[atlas] no waypoint or place " .. rest end
@@ -850,7 +952,8 @@ local function register_command()
     name = "/atlas",
     usage = "/atlas [library [search]|go <waypoint|.place>|place <name> [waypoint]|pin <area>|"
       .. "follow|top|mode [mode]|note <text>|name <text>|roomnote [text]|rating|"
-      .. "sort <visit|rating|name>|"
+      .. "sort <visit|rating|name>|room forget|room move <area> [group]|"
+      .. "room exit <dir> forget|relayout [hand]|check [fix]|undo|backups|restore <day>|"
       .. "submap <name|main>|merge <a> <b>|"
       .. "links|relink <room> <command>|unlink <room>|forget <area>|export <area>|import <file>]",
     summary = "Area maps in 3D",
@@ -864,6 +967,12 @@ local function register_command()
       .. "of your own); 'roomnote' notes the room you last "
       .. "right-clicked (or stand in); 'rating' asks the game the area's rating again; "
       .. "'sort' orders the library by last visit, rating or name; "
+      .. "'room' mends the room you right-clicked (or stand in): forget it, move it (or its "
+      .. "group) to another area, or forget where one exit leads; 'relayout' lays the area "
+      .. "out afresh ('hand' also clears hand-made submaps); 'check' lists what looks wrong "
+      .. "and 'check fix' mends the safe things; 'undo' takes back the last repair; "
+      .. "'backups' and 'restore' bring back a day's map; 'export all' shares every area "
+      .. "(without your notes) and 'import' merges a shared map into yours; "
       .. "'submap' puts the room you stand in "
       .. "into a named submap ('main' takes it out) and 'merge' joins two; 'links' lists "
       .. "the room's learned links, 'relink' and 'unlink' fix or drop one.",
