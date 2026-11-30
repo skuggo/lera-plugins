@@ -62,7 +62,7 @@ ui = stubs.ui()
 ui.dirty = function() end
 atlas.render(rect, {})
 local panel_rooms = {}
-for _, d in ipairs(stubs.drawn("polygon")) do panel_rooms[d.opts.room or 0] = true end
+for _, d in ipairs(stubs.drawn("polygon")) do if d.opts.room then panel_rooms[d.opts.room] = true end end
 local panel_n = 0
 for _ in pairs(panel_rooms) do panel_n = panel_n + 1 end
 check("the_panel_draws_the_current_area", panel_n == 2 and text_map_drawn == 1, panel_n)
@@ -131,7 +131,7 @@ stubs.clear()
 atlas.render(rect, {})
 local marker = nil
 for _, d in ipairs(stubs.drawn("label")) do
-  if d.text == "[Inn]" then marker = d end
+  if d.text == "> Inn" then marker = d end
 end
 check("the_inn_has_a_marker", marker ~= nil)
 if marker then
