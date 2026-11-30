@@ -96,6 +96,7 @@ end
 
 local command_id = nil
 local roominfo_callback_id = nil
+local contents_callback_id = nil
 
 -- require("command") is optional: a profile that never required 'commands' has
 -- no registry, and the mapping itself still works.
@@ -201,7 +202,7 @@ local function save_map()
   for name, a in pairs(map.areas) do
     save_data.areas[name] = { name = name, first_seen = a.first_seen, last_seen = a.last_seen,
       mode = a.mode, display = a.display, notes = a.notes, submaps = a.submaps, obs = a.obs,
-      hand = a.hand }
+      hand = a.hand, rating = a.rating }
   end
 
   for id, room in pairs(map.rooms) do
@@ -216,6 +217,10 @@ local function save_map()
       layer = room.layer,
       virtual = room.virtual,
       last_seen = room.last_seen,
+      desc = room.desc,
+      desc_at = room.desc_at,
+      seen = room.seen,
+      note = room.note,
     }
   end
 
@@ -247,6 +252,10 @@ local function load_map()
           layer = room.layer or "default",
           virtual = room.virtual or false,
           last_seen = room.last_seen or 0,
+          desc = type(room.desc) == "string" and room.desc or nil,
+          desc_at = tonumber(room.desc_at),
+          seen = type(room.seen) == "table" and room.seen or nil,
+          note = type(room.note) == "string" and room.note or nil,
         }
       end
     end
@@ -271,6 +280,7 @@ local function load_map()
       area.last_seen = a.last_seen or area.last_seen
       area.mode = MODES[a.mode] and a.mode or "fixed"
       area.display, area.notes = a.display, a.notes
+      area.rating = type(a.rating) == "table" and a.rating or nil
       area.submaps = a.submaps or {}
       -- The atlas's hand edits: room id -> submap name ("" = main map).
       area.hand = type(a.hand) == "table" and a.hand or nil
@@ -332,6 +342,7 @@ end
 
 local learn_from_move
 local walked_exit
+local text_on_room
 
 -- The current boot number. mudstatus counts down to the next reboot; the
 -- moment it predicts stays put within one boot, so a moment much later than
@@ -566,6 +577,7 @@ local function process_room(rid, name, exits, destinations, area)
   end
 
   learn_from_move(map.current_room_id, rid)
+  text_on_room(rid)
 
   -- Position the room on first sight, relative to where we came from.
   local previous_id = map.current_room_id
@@ -629,6 +641,168 @@ local function process_room(rid, name, exits, destinations, area)
   if room.layer then
     map.current_layer = room.layer
   end
+end
+
+--------------------------------------------------------------------------------
+-- Room text: descriptions read from the game's output, monsters seen, notes
+--------------------------------------------------------------------------------
+
+-- Room.Info carries no description, so it is read from the text: the game
+-- prints a room as its little exit map (brief 0 or 1), the description and
+-- what lies in it, then the exits line ("    There are two obvious exits:
+-- s, ne" or "    No obvious exits."). Lines are kept from the last command
+-- or room change; the exits line closes them as the description of the
+-- room you stand in. When a move's text comes before its Room.Info, it
+-- waits TEXT_WAIT seconds for the room that follows. Brief mode prints no
+-- description: the one already known stays.
+local text_lines = {}
+local TEXT_MAX_LINES = 60
+local text_fresh = false     -- a room change or a look since the last command
+local text_pending = nil     -- {lines, at}: closed before its Room.Info came
+local TEXT_WAIT = 2
+local DESC_MAX = 2000
+-- Monsters kept per room, newest kept when there are more.
+local SEEN_MAX = 12
+local LOOKS = { l = true, look = true, ["look here"] = true, ["l here"] = true }
+
+-- `line` without colour or other escape codes.
+local function plain(line)
+  return (line:gsub("\27%][^\7\27]*\7", ""):gsub("\27%][^\27]*\27\\", "")
+    :gsub("\27%[[0-9;?]*[ -/]*[@-~]", ""):gsub("\27.", ""):gsub("\r", ""))
+end
+
+local function is_exits_line(p)
+  return p:find("^%s*There %a+ %a+ obvious exits?:") ~= nil
+    or p:find("^%s*No obvious exits%.") ~= nil
+end
+
+-- The description in `lines` for `room`: the exit map (no word in it), a
+-- wizard's file line ("... [2523]"), the room's name and prompts left out,
+-- the rest one paragraph. nil when nothing is left (brief mode).
+local function description_of(lines, room)
+  local out = {}
+  for _, p in ipairs(lines) do
+    local t = p:gsub("^%s+", ""):gsub("%s+$", "")
+    if t ~= "" and t:find("%a%a%a") and t ~= room.name and not t:find("%[%d+%]$")
+        and not t:find("^>") then
+      out[#out + 1] = t
+    end
+  end
+  if #out == 0 then return nil end
+  local d = table.concat(out, " "):gsub("%s+", " ")
+  return d:sub(1, DESC_MAX)
+end
+
+local function set_description(id, lines)
+  local room = map.rooms[id]
+  if not room then return end
+  local d = description_of(lines, room)
+  if not d then return end
+  room.desc, room.desc_at = d, lera.time()
+end
+
+-- A room change: a text that came first is this room's; lines from before
+-- the move are not.
+text_on_room = function(rid)
+  if text_pending and lera.time() - text_pending.at <= TEXT_WAIT then
+    set_description(rid, text_pending.lines)
+  end
+  text_pending = nil
+  text_lines = {}
+  text_fresh = true
+end
+
+-- Lera calls this for every line from the MUD; it is only read, and always
+-- comes back unchanged.
+function M.on_line(line)
+  if type(line) ~= "string" then return line end
+  local p = plain(line)
+  if is_exits_line(p) then
+    local lines = text_lines
+    text_lines = {}
+    if text_fresh and map.current_room_id then
+      set_description(map.current_room_id, lines)
+    else
+      text_pending = { lines = lines, at = lera.time() }
+    end
+    text_fresh = false
+  else
+    text_lines[#text_lines + 1] = p
+    if #text_lines > TEXT_MAX_LINES then table.remove(text_lines, 1) end
+  end
+  return line
+end
+
+-- A command: what follows is its answer, not the room's text, unless it is
+-- a look.
+local function text_on_input(command)
+  text_lines = {}
+  text_pending = nil
+  text_fresh = LOOKS[command] == true
+end
+
+-- Room.Contents for the room you stand in: note each monster and when.
+local function on_contents()
+  local roominfo = plugin.get("roominfo")
+  local room = map.current_room_id and map.rooms[map.current_room_id]
+  if not room or not (roominfo and roominfo.monsters) then return end
+  local now = lera.time()
+  room.seen = room.seen or {}
+  for _, name in ipairs(roominfo.monsters() or {}) do
+    if type(name) == "string" and name ~= "" then room.seen[name] = now end
+  end
+  -- Keep the newest SEEN_MAX.
+  local names = {}
+  for name in pairs(room.seen) do names[#names + 1] = name end
+  if #names > SEEN_MAX then
+    table.sort(names, function(a, b)
+      if room.seen[a] ~= room.seen[b] then return room.seen[a] > room.seen[b] end
+      return a < b
+    end)
+    for i = SEEN_MAX + 1, #names do room.seen[names[i]] = nil end
+  end
+end
+
+-- Note `text` on room `id` ("" or nil clears it); false for an unknown room.
+function M.set_room_note(id, text)
+  local room = map.rooms[id]
+  if not room then return false end
+  if type(text) ~= "string" or not text:find("%S") then text = nil end
+  room.note = text
+  save_map()
+  return true
+end
+
+-- Rooms whose name, note, description or monsters seen hold `q` (any case),
+-- {id, name, area, why}: names first, then notes, descriptions, monsters;
+-- by name within each.
+function M.search_rooms(q)
+  if type(q) ~= "string" or not q:find("%S") then return {} end
+  q = q:lower()
+  local rank = { name = 1, note = 2, description = 3 }
+  local out = {}
+  for id, room in pairs(map.rooms) do
+    local why
+    if (room.name or ""):lower():find(q, 1, true) then why = "name"
+    elseif room.note and room.note:lower():find(q, 1, true) then why = "note"
+    elseif room.desc and room.desc:lower():find(q, 1, true) then why = "description"
+    else
+      local names = {}
+      for name in pairs(room.seen or {}) do names[#names + 1] = name end
+      table.sort(names)
+      for _, name in ipairs(names) do
+        if name:lower():find(q, 1, true) then why = "monster: " .. name break end
+      end
+    end
+    if why then out[#out + 1] = { id = id, name = room.name, area = room.area, why = why } end
+  end
+  table.sort(out, function(a, b)
+    local ra, rb = rank[a.why] or 4, rank[b.why] or 4
+    if ra ~= rb then return ra < rb end
+    if a.name ~= b.name then return (a.name or "") < (b.name or "") end
+    return a.id < b.id
+  end)
+  return out
 end
 
 --------------------------------------------------------------------------------
@@ -1254,7 +1428,8 @@ end
 
 -- Set an area's notes or display name (nil clears it).
 function M.set_area_info(name, field, value)
-  if field ~= "notes" and field ~= "display" then return false end
+  -- rating: what the game's 'rating' command said, read by the atlas.
+  if field ~= "notes" and field ~= "display" and field ~= "rating" then return false end
   local a = map.areas[name]
   if not a then return false end
   a[field] = value
@@ -1345,6 +1520,7 @@ end
 -- the command always comes back unchanged.
 function M.on_input(text)
   note_input(text)
+  text_on_input(tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", ""):lower())
   return text
 end
 
@@ -1433,12 +1609,12 @@ function M.export_area(name)
   local a = map.areas[name]
   if not a then return nil end
   local out = { format = "atlas-area", version = 1, rooms = {}, links = {},
-    area = { name = name, mode = a.mode, display = a.display, notes = a.notes,
+    area = { name = name, mode = a.mode, display = a.display, notes = a.notes, rating = a.rating,
       submaps = a.submaps, hand = a.hand, first_seen = a.first_seen, last_seen = a.last_seen } }
   for id in pairs(a.rooms) do
     local r = map.rooms[id]
     out.rooms[id] = { name = r.name, exits = r.exits, connections = r.connections,
-      x = r.x, y = r.y, layer = r.layer, last_seen = r.last_seen }
+      x = r.x, y = r.y, layer = r.layer, last_seen = r.last_seen, desc = r.desc, note = r.note }
     if map.links[id] then out.links[id] = map.links[id] end
   end
   return out
@@ -1455,6 +1631,7 @@ function M.import_area(data)
   local a = ensure_area(name)
   a.mode = MODES[data.area.mode] and data.area.mode or "fixed"
   a.display, a.notes, a.hand = data.area.display, data.area.notes, data.area.hand
+  a.rating = type(data.area.rating) == "table" and data.area.rating or a.rating
   a.submaps = type(data.area.submaps) == "table" and data.area.submaps or {}
   a.first_seen = data.area.first_seen or a.first_seen
   a.last_seen = data.area.last_seen or a.last_seen
@@ -1465,7 +1642,9 @@ function M.import_area(data)
         exits = type(r.exits) == "table" and r.exits or {},
         connections = type(r.connections) == "table" and r.connections or {},
         x = tonumber(r.x) or 0, y = tonumber(r.y) or 0, layer = r.layer or "default",
-        virtual = false, last_seen = tonumber(r.last_seen) or 0 }
+        virtual = false, last_seen = tonumber(r.last_seen) or 0,
+        desc = type(r.desc) == "string" and r.desc or nil,
+        note = type(r.note) == "string" and r.note or nil }
       file_room(id, map.rooms[id])
     end
   end
@@ -1589,6 +1768,9 @@ function M.on_load()
   if roominfo and roominfo.on_room_change then
     roominfo_callback_id = roominfo.on_room_change(on_roominfo_change)
   end
+  if roominfo and roominfo.on_room_contents then
+    contents_callback_id = roominfo.on_room_contents(on_contents)
+  end
 
   register_command()
 
@@ -1615,6 +1797,13 @@ function M.on_unload()
       roominfo.off_room_change(roominfo_callback_id)
     end
     roominfo_callback_id = nil
+  end
+  if contents_callback_id then
+    local roominfo = plugin.get("roominfo")
+    if roominfo and roominfo.off_room_contents then
+      roominfo.off_room_contents(contents_callback_id)
+    end
+    contents_callback_id = nil
   end
 
   unregister_command()

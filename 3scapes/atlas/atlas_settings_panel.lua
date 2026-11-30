@@ -18,6 +18,8 @@ local ROWS = {
   { key = "stairs", label = "Stair marks" },
   { key = "stubs", label = "Unwalked exits" },
   { key = "link_labels", label = "Link commands" },
+  { key = "details", label = "Room details" },
+  { key = "route_preview", label = "Route preview" },
 }
 
 -- The panel's rows for a map showing `areas` (this area first, then its

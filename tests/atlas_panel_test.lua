@@ -238,5 +238,27 @@ check("a_row_click_changes_the_setting", settings.get("names") ~= before, settin
 tap(sx + 0.5, 0.5)
 check("the_settings_button_closes_it", not atlas.settings_open())
 
+-- Room details: the hover box and route preview, a right click, room
+-- notes, and the rating answer kept out of the output.
+fake_mapper.set_room_note = function(id, t) rooms[id].note = t; return true end
+fake_mapper.generation = function() return 1 end
+rooms[2].desc = "Stalls and shouting."
+current = 1
+atlas.focus(2)
+local lines, path = atlas.hover_info(rooms[1])
+check("hover_info_gives_the_box_and_the_route", lines and lines[1].text == "Market"
+  and path and path[1] == 1 and path[#path] == 2, lines and lines[1] and lines[1].text)
+local said = atlas.room_details(2)
+check("a_right_click_prints_the_rooms_details", said and said:find("Stalls and shouting.", 1, true)
+  and said:find("roomnote", 1, true))
+atlas.command("roomnote bring coins")
+check("roomnote_notes_the_right_clicked_room", rooms[2].note == "bring coins")
+check("focus_shows_a_room", atlas.focus(3) and atlas.hovered() == 3 and atlas.is_pinned())
+atlas.unpin()
+atlas.command("rating")
+check("rating_asks_the_game", sent[#sent] == "rating")
+check("the_answer_is_kept_out_of_the_output", atlas.on_line("AREA RATING -> Easy as Pie") == nil)
+check("other_lines_go_through_while_asking", atlas.on_line("Bob says: hi") == "Bob says: hi")
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

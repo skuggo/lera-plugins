@@ -1,0 +1,217 @@
+-- atlas room details: the hover box, the route preview, area ratings read
+-- from the game's 'rating' command, and the library's room search.
+package.path = "3scapes/atlas/?.lua;3scapes/?.lua;generic/?.lua;" .. package.path
+
+local failures = 0
+local function check(name, ok, detail)
+  print("CASE " .. name .. ": " .. (ok and "PASS" or ("FAIL" .. (detail and (" - " .. tostring(detail)) or ""))))
+  if not ok then failures = failures + 1 end
+end
+
+local stubs = dofile("tests/atlas_stubs.lua")
+local clock = 10000
+lera = { time = function() return clock end }
+
+-- ---- a small mapper ---------------------------------------------------------
+local rooms, areas = {}, {}
+local area_info = {}
+local found = {}
+local fake_mapper = {
+  get_room = function(id) return rooms[id] end,
+  get_area = function(name) return areas[name] end,
+  areas = function()
+    local out = {}
+    for n in pairs(areas) do out[#out + 1] = n end
+    table.sort(out)
+    return out
+  end,
+  links = function() return {} end,
+  list_waypoints = function() return {} end,
+  generation = function() return 1 end,
+  set_area_info = function(name, field, value)
+    area_info[#area_info + 1] = { name, field, value }
+    if areas[name] then areas[name][field] = value end
+    return true
+  end,
+  search_rooms = function(q) return found[q] or {} end,
+}
+local town = { name = "Town", rooms = {}, mode = "fixed", submaps = {}, last_seen = 9000 }
+areas.Town = town
+local function room(id, name, conn, extra)
+  rooms[id] = { id = id, name = name, area = "Town", connections = conn or {}, exits = {},
+    x = 0, y = 0, last_seen = 9000 }
+  for k, v in pairs(extra or {}) do rooms[id][k] = v end
+  for dir in pairs(conn or {}) do table.insert(rooms[id].exits, dir) end
+  table.sort(rooms[id].exits)
+  town.rooms[id] = true
+end
+room(1, "Square", { e = 2, n = 99 }, { desc = "A wide square paved with old stones, busy "
+  .. "with traders from every corner of the realm, loud and dusty all day long.",
+  seen = { ["a guard"] = 9940, ["a rat"] = 6400 }, note = "bank is east" })
+room(2, "Market", { w = 1 })
+
+local sent = {}
+mud = { send = function(c) sent[#sent + 1] = c end }
+local atlas_stub = { focused = nil }
+atlas_stub.focus = function(id) atlas_stub.focused = id; return true end
+atlas_stub.open = function() end
+plugin = { get = function(name)
+  if name == "mapper" then return fake_mapper end
+  if name == "atlas" then return atlas_stub end
+end }
+
+-- ---- hover box --------------------------------------------------------------
+local hover = require("atlas_hover")
+local w = hover.wrap("one two three four five", 9)
+check("wrap_breaks_on_spaces", #w == 3 and w[1] == "one two" and w[2] == "three" and w[3] == "four five")
+check("wrap_cuts_a_word_too_long", hover.wrap("abcdefghij", 4)[1] == "abcd")
+
+local lines = hover.lines(fake_mapper, 1, { now = clock, current = 2,
+  route = { steps = { "w" }, rooms = { 1 } } })
+local all = {}
+for _, l in ipairs(lines) do all[#all + 1] = l.text end
+local text = table.concat(all, "\n")
+check("box_starts_with_name_and_area", lines[1].text == "Square" and lines[2].text == "Town")
+check("box_wraps_the_description", text:find("A wide square paved", 1, true) ~= nil
+  and text:find("loud and dusty all day long.", 1, true) ~= nil)
+for _, l in ipairs(lines) do
+  if #l.text > hover.WIDTH - 4 then check("lines_fit_the_box", false, l.text) end
+end
+check("box_marks_an_exit_never_walked", text:find("Exits: e, n?", 1, true) ~= nil, text)
+check("box_lists_monsters_newest_first_with_age",
+  text:find("Seen: a guard (1m ago), a rat (1h ago)", 1, true) ~= nil, text)
+check("box_shows_the_note", text:find("Note: bank is east", 1, true) ~= nil)
+check("box_says_how_many_steps", text:find("Click to walk: 1 step", 1, true) ~= nil)
+check("box_says_when_you_were_last_there", text:find("Last here 16m ago", 1, true) ~= nil, text)
+
+lines = hover.lines(fake_mapper, 2, { now = clock, current = 2 })
+all = {}
+for _, l in ipairs(lines) do all[#all + 1] = l.text end
+text = table.concat(all, "\n")
+check("no_description_says_how_to_get_one", text:find("look here to record it", 1, true) ~= nil)
+check("the_room_you_stand_in_says_so", text:find("You are here.", 1, true) ~= nil
+  and not text:find("Click to walk", 1, true))
+lines = hover.lines(fake_mapper, 2, { now = clock, current = 1, route = false })
+check("no_way_there_says_so", lines[#lines].text == "No known way there from here.")
+
+-- ---- the view draws the box and the path -----------------------------------
+ui = stubs.ui()
+local view = require("atlas_view")
+view.set_source(fake_mapper)
+local cam = view.camera()
+local rect = ui.rect(0, 0, 80, 30)
+view.draw(rect, "Town", nil, cam, { current = 2, hover = 1, path = { 2, 1 },
+  hover_lines = { { text = "Square", colour = "title" }, { text = "Town", colour = "muted" } },
+  hover_width = 20 })
+local path_lines, box_labels, box_bg = 0, 0, 0
+for _, d in ipairs(stubs.drawn("line")) do
+  if d.opts.width == 2.5 then path_lines = path_lines + 1 end
+end
+for _, d in ipairs(stubs.drawn("label")) do
+  if d.text == "Square" or d.text == "Town" then box_labels = box_labels + 1 end
+end
+local last = stubs.drawn()[#stubs.drawn()]
+for _, d in ipairs(stubs.drawn("polygon")) do
+  if d.opts.color and d.opts.color.r == 18 then box_bg = box_bg + 1 end
+end
+check("the_route_preview_draws_its_line", path_lines == 1, path_lines)
+check("the_box_is_drawn_with_its_lines", box_bg == 1 and box_labels >= 2)
+check("the_box_is_drawn_last", last.kind == "label" and last.text == "Town")
+for _, d in ipairs(stubs.drawn("polygon")) do
+  if d.opts.color and d.opts.color.r == 18 then
+    local inside = true
+    for i = 1, #d.pts, 2 do
+      if d.pts[i] < 0 or d.pts[i] > 80 or d.pts[i + 1] < 0 or d.pts[i + 1] > 30 then inside = false end
+    end
+    check("the_box_stays_inside_the_pane", inside)
+  end
+end
+
+-- ---- ratings ----------------------------------------------------------------
+local rating = require("atlas_rating")
+check("an_unrated_area_is_wanted", rating.wants("Town", clock) == true)
+rating.ask("Town", clock)
+check("asking_sends_rating", sent[#sent] == "rating")
+check("one_question_at_a_time", rating.wants("Town", clock) == false)
+check("the_name_line_is_kept_out", rating.on_line("AREA NAME: Old Town [Skuggis]", clock) == true)
+check("the_rating_line_is_kept_out", rating.on_line("AREA RATING -> Easy as Pie", clock) == true)
+check("the_class_line_is_kept_out", rating.on_line(
+  "Monster class range since inception: 1,200 to 45,000", clock) == true)
+check("other_lines_go_through", rating.on_line("Bob says: hi", clock) == false)
+check("the_boot_line_ends_it", rating.on_line(
+  "Monster class range for this boot  : 1,300 to 44,000  (Average: 9,000)", clock) == true)
+local got = area_info[#area_info]
+check("the_answer_is_stored_on_the_area", got and got[1] == "Town" and got[2] == "rating"
+  and got[3].words == "Easy as Pie" and got[3].low == 1200 and got[3].high == 45000
+  and got[3].name == "Old Town" and got[3].coder == "Skuggis" and got[3].at == clock)
+check("rating_text_is_one_short_line", rating.text(town.rating) == "Easy as Pie, class 1200-45000")
+check("a_rated_area_is_not_asked_again_soon", rating.wants("Town", clock + 60) == false)
+rating.reset()
+check("an_old_rating_is_asked_again", rating.wants("Town", clock + rating.REFRESH) == true)
+check("rank_orders_the_words", rating.rank({ words = "Easy as Pie" })
+  < rating.rank({ words = "Dangerous" }))
+
+-- An area with no rating, and a wizard's extra lines.
+areas.Keep = { name = "Keep", rooms = {}, mode = "fixed", submaps = {} }
+rating.ask("Keep", clock)
+check("a_wizards_file_line_is_kept_out", rating.on_line("players/skuggis/keep/hall", clock) == true)
+check("a_wizards_level_line_is_kept_out", rating.on_line("Recommended Player Level: 40", clock))
+check("no_rating_is_kept_out", rating.on_line("This area has no rating.  Please use the idea "
+  .. "command to request one.", clock) == true)
+check("no_rating_is_stored_as_such", areas.Keep.rating and areas.Keep.rating.words == "No rating"
+  and areas.Keep.rating.level == 40)
+check("after_the_answer_lines_go_through", rating.on_line("AREA RATING -> x", clock) == false)
+
+-- An answer that never comes is given up.
+areas.Moor = { name = "Moor", rooms = {}, mode = "fixed", submaps = {} }
+rating.ask("Moor", clock)
+rating.tick(clock + 10)
+check("a_silent_answer_is_given_up", rating.is_asking() == false and areas.Moor.rating == nil)
+
+-- ---- library ----------------------------------------------------------------
+ui = stubs.ui()
+local written = {}
+ui.text = function(_, t) written[#written + 1] = t end
+local library = require("atlas_library")
+local e = library.entries()
+local t
+for _, x in ipairs(e) do if x.name == "Town" then t = x end end
+check("library_counts_exits_left", t and t.left == 1, t and t.left)
+found["paved"] = { { id = 1, name = "Square", area = "Town", why = "description" } }
+library.set_query("paved")
+library.render(ui.rect(0, 0, 100, 20))
+local rows = library.rows()
+local room_row
+for i, r in ipairs(rows) do if r.room == 1 then room_row = i end end
+check("a_search_lists_matching_rooms", room_row ~= nil
+  and rows[room_row].text == "  Square (Town): description")
+library.on_pointer({ kind = "up", button = "left", y = room_row })
+check("clicking_a_room_shows_it_on_the_map", atlas_stub.focused == 1)
+library.set_query(nil)
+library.render(ui.rect(0, 0, 120, 20))
+local town_line
+for _, s in ipairs(written) do if s:find("^Town") then town_line = s end end
+check("library_line_shows_exits_left_and_rating", town_line
+  and town_line:find("1 left", 1, true) and town_line:find("Easy as Pie", 1, true), town_line)
+
+-- Sorting and the map title's summary.
+areas.Abyss = { name = "Abyss", rooms = {}, mode = "fixed", submaps = {}, last_seen = 9999,
+  rating = { words = "Dangerous" } }
+check("sort_takes_only_known_orders", library.set_sort("size") == false)
+library.set_sort("rating")
+local order = {}
+for _, x in ipairs(library.entries()) do order[#order + 1] = x.name end
+check("sorted_by_rating_easy_first_unrated_last", order[1] == "Town" and order[2] == "Abyss",
+  table.concat(order, ","))
+library.set_sort("visit")
+order = {}
+for _, x in ipairs(library.entries()) do order[#order + 1] = x.name end
+check("sorted_by_visit_newest_first", order[1] == "Abyss", table.concat(order, ","))
+check("summary_for_the_map_title", library.summary("Town")
+  == "2 rooms, 67% explored, 1 exit left, Easy as Pie", library.summary("Town"))
+
+if failures > 0 then
+  print(failures .. " failure(s)")
+  os.exit(1)
+end
+print("atlas_details_test: all passed")
