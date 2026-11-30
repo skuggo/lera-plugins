@@ -14,9 +14,12 @@ local protocol = require("protocol")
 local state = require("state")
 local window = require("window")
 local pagelib = require("pagelib")
+local keeper = require("keeper")
+local storage_page = require("pages.storage")
 
 local popup_open = false
 local timer_id = nil
+local keeper_timer = nil
 
 local function open_popup()
   -- wm.popup.open() itself displaces whatever popup (anyone's) is currently
@@ -160,7 +163,7 @@ local function show_status()
 end
 
 local CRAFT_USAGE = "/craft [overview | inventory | skills | buildings | refinery | production "
-  .. "| automation | recipes [search] | market | status]"
+  .. "| automation | storage | recipes [search] | market | status]"
 
 local function dispatch(args)
   local word = tostring(args or ""):match("^%s*(%S*)"):lower()
@@ -200,7 +203,8 @@ local function install_command()
     description = "Opens (or closes) the crafting window. A page name opens "
       .. "straight to that tab. Skills offers training, and Production shows "
       .. "buildings, queues, available recipes, and finished items. Automation "
-      .. "manages repeat recipes, material reserves, and automatic collection.",
+      .. "manages repeat recipes, material reserves, and automatic collection. "
+      .. "Storage keeps room in your stockpile so buildings keep producing.",
     accepts_args = true,
     handler = function(args) dispatch(args) end,
   })
@@ -237,7 +241,40 @@ local function on_scroll_drop(line, name)
     .. " -- pick it up.")
 end
 
+-- The storage keeper's record lives in this plugin's store.
+local function keeper_save()
+  if not store then return end
+  local saved = store.get() or {}
+  saved.keeper = keeper.data()
+  store.set(saved)
+  store.save()
+end
+
+local function keeper_load()
+  local saved
+  if store then
+    store.load()
+    saved = store.get()
+  end
+  keeper.load(type(saved) == "table" and saved.keeper or nil)
+  storage_page.save = keeper_save
+end
+
+-- Once a minute: sample the stock and, in Auto, free room. What Auto sends
+-- is echoed, so it never acts unseen.
+local function keeper_tick()
+  if not state.has_data() then return end
+  local changed, sent = keeper.tick(state.get(), function(cmd) mud.send(cmd) end)
+  local log = keeper.data().log
+  for i = math.min(sent, #log), 1, -1 do
+    buffer.color_print(nil, "DAA520", "[Storage keeper] " .. log[i].text)
+  end
+  if changed then keeper_save() end
+end
+
 function M.on_load()
+  keeper_load()
+  keeper_timer = timer.every(60000, keeper_tick)
   scroll_trigger_id = trigger.add(
     "Something glints among the remains -- an? (.+) recipe scroll!",
     function(line, c1) on_scroll_drop(line, c1) end)
@@ -268,6 +305,8 @@ end
 function M.on_unload()
   if scroll_trigger_id then trigger.remove(scroll_trigger_id); scroll_trigger_id = nil end
   if timer_id then timer.cancel(timer_id); timer_id = nil end
+  if keeper_timer then timer.cancel(keeper_timer); keeper_timer = nil end
+  keeper_save()
   close_popup()
   uninstall_command()
   protocol.unsubscribe()
