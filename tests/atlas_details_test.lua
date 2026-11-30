@@ -210,6 +210,23 @@ check("sorted_by_visit_newest_first", order[1] == "Abyss", table.concat(order, "
 check("summary_for_the_map_title", library.summary("Town")
   == "2 rooms, 67% explored, 1 exit left, Easy as Pie", library.summary("Town"))
 
+-- Submaps entered from one room list under each other, never on one spot.
+room(5, "Inn", { out = 2 })
+room(6, "Stable", { out = 2 })
+rooms[2].connections.enter = 5
+rooms[2].connections.stable = 6
+fake_mapper.generation = function() return 2 end
+ui = stubs.ui()
+cam = view.camera()
+view.draw(ui.rect(0, 0, 80, 30), "Town", nil, cam, { current = 1 })
+local marks = {}
+for _, d in ipairs(stubs.drawn("label")) do
+  if d.text:sub(1, 1) == "[" then marks[#marks + 1] = d end
+end
+check("two_submap_markers_from_one_room", #marks == 2, #marks)
+check("they_sit_on_different_rows", #marks == 2 and marks[1].y ~= marks[2].y
+  and marks[1].x == marks[2].x)
+
 if failures > 0 then
   print(failures .. " failure(s)")
   os.exit(1)
