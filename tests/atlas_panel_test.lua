@@ -170,11 +170,12 @@ atlas.unpin()
 current = 1
 stubs.clear()
 atlas.render(rect, {})
-local place_label = false
-for _, d in ipairs(stubs.drawn("label")) do
-  if d.text:find(".bank", 1, true) then place_label = true end
+-- The market is the place .bank: its room is coloured as a place.
+local place_coloured = false
+for _, d in ipairs(stubs.drawn("polygon")) do
+  if d.opts.room == 2 and d.opts.face == "top" and d.opts.color.r == 150 then place_coloured = true end
 end
-check("pinned_places_show_on_the_map", place_label)
+check("pinned_places_show_on_the_map", place_coloured)
 local view = require("atlas_view")
 local cam2 = atlas.shown_camera()   -- screen positions come from the drawn view
 local px, py = view.project(cam2, 1, 0, 0)
@@ -349,6 +350,15 @@ if inside then
 end
 local _, sub_now = atlas.showing()
 check("clicking_a_submap_in_the_strip_opens_it", sub_now == "Inn", tostring(sub_now))
+atlas.focus(2)
+atlas.unpin()
+stubs.clear()
+atlas.render(big, {})
+local marked_line = false
+for _, d in ipairs(stubs.drawn("label")) do
+  if d.text == "Marked: place .bank" then marked_line = true end
+end
+check("pointing_at_a_place_names_it_in_the_strip", marked_line)
 
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

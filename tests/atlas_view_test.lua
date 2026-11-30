@@ -87,7 +87,14 @@ for _, d in ipairs(stubs.drawn("label")) do
   if d.text:find("home", 1, true) then home = true end
 end
 check("a_submap_shows_as_a_labelled_marker", inn_marker)
-check("waypoints_are_labelled", home)
+-- Waypoint rooms are coloured, not labelled: the market (waypoint "home")
+-- gets the waypoint colour on its lid, and no "*home" label is drawn.
+local wp_coloured = false
+for _, d in ipairs(stubs.drawn("polygon")) do
+  if d.opts.room == 2 and d.opts.face == "top" and d.opts.color.r == 70 then wp_coloured = true end
+end
+check("waypoint_rooms_are_coloured", wp_coloured)
+check("waypoints_are_not_labelled_on_the_map", not home)
 
 local named, hover_named, stairs = false, false, false
 stubs.clear()

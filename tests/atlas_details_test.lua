@@ -116,6 +116,14 @@ check("strip_lines_fit_a_given_width", (function()
   end
   return true
 end)())
+fake_mapper.list_waypoints = function() return { { name = "home", room_id = 1 } } end
+check("room_marks_names_waypoints_and_places",
+  view.room_marks(fake_mapper, 1, { [1] = ".bank .inn" }) == "waypoint home; places .bank, .inn",
+  view.room_marks(fake_mapper, 1, { [1] = ".bank .inn" }))
+check("room_marks_nil_for_an_unmarked_room", view.room_marks(fake_mapper, 2, {}) == nil)
+local marked = hover.lines(fake_mapper, 1, { now = clock, width = 70, marks = "waypoint home" })
+check("the_strip_shows_the_marks", marked[2].text == "Marked: waypoint home")
+fake_mapper.list_waypoints = function() return {} end
 local strip_lines = hover.lines(fake_mapper, 1, { now = clock, current = 2, width = 70,
   route = { steps = { "w", "n" }, rooms = { 1, 1 } } })
 check("the_strip_puts_the_way_there_on_the_first_line",

@@ -261,7 +261,7 @@ function M.render(rect, opts)
   view.draw(ui.rect(x + 1 + map_dx, y + 1, inner_w, map_h), shown.area,
     shown.submap, seen,
     { current = cur and cur.id, hover = hovered, marks = marks, path = path })
-  if strip_h > 0 then M.draw_strip(x + 1 + map_dx, y + 1 + map_h, inner_w, strip_h, cur) end
+  if strip_h > 0 then M.draw_strip(x + 1 + map_dx, y + 1 + map_h, inner_w, strip_h, cur, marks) end
 end
 
 -- The way from where you stand to the hovered room, cached until you move
@@ -295,7 +295,7 @@ end
 -- you stand in): name, area and the way there on the first line, then its
 -- description, exits, monsters seen and note, as many lines as fit. A
 -- room that leads into submaps lists them on the last row, clickable.
-function M.draw_strip(sx, sy, sw, sh, cur)
+function M.draw_strip(sx, sy, sw, sh, cur, marks)
   strip_hits, strip_sub_row = {}, nil
   local rect = ui.rect(sx, sy, sw, sh)
   ui.text(ui.rect(sx, sy, sw, 1), string.rep("-", sw))
@@ -309,8 +309,10 @@ function M.draw_strip(sx, sy, sw, sh, cur)
   local subs = l and l.rooms[id] and view.entered_from(l, id, shown.submap) or {}
   local rows = sh - 1 - (#subs > 0 and 1 or 0)
   local r = (id == hovered and settings.get("route_preview")) and route_to_hovered(cur) or nil
+  local marked = view.room_marks(m, id, marks)
   local lines = hover.lines(m, id, { now = lera.time(), current = cur and cur.id, route = r,
-    width = math.max(10, sw - 2), desc_lines = math.max(1, rows - 2) })
+    width = math.max(10, sw - 2), desc_lines = math.max(1, rows - 2 - (marked and 1 or 0)),
+    marks = marked })
   for i = 1, math.min(rows, #lines) do
     ui.label(rect, 1, i, lines[i].text, { color = view.colour(lines[i].colour) })
   end
