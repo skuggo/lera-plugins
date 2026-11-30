@@ -140,10 +140,12 @@ end
 
 -- Export ----------------------------------------------------------------
 
+-- One line, so it can be pasted into a command: no newlines between
+-- entries, and a newline inside a string written as \n.
 local function serialize(v, indent, out)
   local t = type(v)
   if t == "string" then
-    out[#out + 1] = string.format("%q", v)
+    out[#out + 1] = (string.format("%q", v):gsub("\\\n", "\\n"))
   elseif t == "number" or t == "boolean" then
     out[#out + 1] = tostring(v)
   elseif t == "table" then
@@ -153,19 +155,19 @@ local function serialize(v, indent, out)
       if type(a) == type(b) then return a < b end
       return type(a) == "number"
     end)
-    out[#out + 1] = "{\n"
+    out[#out + 1] = "{"
     for _, k in ipairs(keys) do
       local kv = v[k]
       local kt, vt = type(k), type(kv)
       if (kt == "string" or kt == "number") and vt ~= "function" and vt ~= "userdata" then
-        out[#out + 1] = indent .. "  ["
+        out[#out + 1] = "["
         serialize(k, "", out)
-        out[#out + 1] = "] = "
-        serialize(kv, indent .. "  ", out)
-        out[#out + 1] = ",\n"
+        out[#out + 1] = "]="
+        serialize(kv, "", out)
+        out[#out + 1] = ","
       end
     end
-    out[#out + 1] = indent .. "}"
+    out[#out + 1] = "}"
   else
     out[#out + 1] = "nil"
   end

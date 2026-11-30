@@ -107,7 +107,10 @@ end
 
 settings.set("names", "hover")
 draw()
-check("hover_mode_names_only_where_you_stand", labels():find("Square", 1, true)
+check("hover_mode_names_nothing_unpointed", not labels():find("Square", 1, true)
+  and not labels():find("Gate", 1, true))
+draw({ current = 1, hover = 1 })
+check("hover_mode_names_the_pointed_room", labels():find("Square", 1, true)
   and not labels():find("Gate", 1, true))
 settings.set("names", "all")
 draw()
@@ -131,7 +134,7 @@ for _, d in ipairs(stubs.drawn("line")) do
   if same(d.opts.color, forest) then stub = d end
 end
 check("an_exit_into_another_area_is_drawn_in_its_colour", stub ~= nil)
-check("the_border_names_the_next_area", labels():find("Forest", 1, true) ~= nil)
+check("the_border_has_no_name_on_the_map", labels():find("Forest", 1, true) == nil)
 local town_c = settings.colour_for("Town")
 local rim = 0
 for _, d in ipairs(stubs.drawn("line")) do
@@ -144,13 +147,18 @@ for _, d in ipairs(stubs.drawn("polygon")) do
 end
 check("the_neighbouring_room_shows_as_a_box", boxes > 0)
 
--- Clicking the border name picks the area.
-local name_label = nil
-for _, d in ipairs(stubs.drawn("label")) do
-  if d.text:find("Forest", 1, true) then name_label = d end
+-- Clicking the faded room across the border picks its area.
+local lid = nil
+for _, d in ipairs(stubs.drawn("polygon")) do
+  if d.opts.room == 9 and d.opts.face == "top" then lid = d end
 end
-local hit = name_label and view.pick(name_label.x + 1, name_label.y)
-check("the_border_name_picks_the_area", type(hit) == "table" and hit.area == "Forest",
+local hit = nil
+if lid then
+  local cx, cy = 0, 0
+  for i = 1, #lid.pts, 2 do cx, cy = cx + lid.pts[i], cy + lid.pts[i + 1] end
+  hit = view.pick(cx / (#lid.pts / 2), cy / (#lid.pts / 2))
+end
+check("the_faded_neighbour_picks_its_area", type(hit) == "table" and hit.area == "Forest",
   type(hit) == "table" and hit.area or tostring(hit))
 
 settings.set("neighbours", false)

@@ -37,6 +37,10 @@ function M.ask(name, now)
   asked[name] = now
   asking = { area = name, at = now, got = {} }
   mud.send("rating")
+  -- An answer with no boot line (guild rooms, open areas) ends on its own.
+  if timer and timer.after then
+    timer.after((WAIT + 1) * 1000, function() M.tick(lera.time()) end)
+  end
 end
 
 local function number(text)
@@ -75,7 +79,8 @@ function M.on_line(p, now)
     if level then got.level = tonumber(level) end
     local w, c = words:match("^(.-)%s*%[(.-)%]$")
     got.words, got.coder = w or words, c or got.coder
-    if not p:find("Monster class", 1, true) and got.words:find("Caution") then finish() end
+    -- Guild and open rooms end here; the rest goes on to the class ranges.
+    -- Either way the answer ends at the boot line or after WAIT seconds.
     return true
   end
   local level = p:match("^%s*Recommended Player Level:%s*(%d+)%s*$")

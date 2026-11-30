@@ -132,13 +132,17 @@ for _ = 1, 60 do atlas.render(rect, {}) end
 -- Clicking the inn's marker opens it; the top row leads back.
 stubs.clear()
 atlas.render(rect, {})
-local marker = nil
-for _, d in ipairs(stubs.drawn("label")) do
-  if d.text == "[Inn]" then marker = d end
+-- The marker is a small diamond beside the square, no text.
+local function diamond()
+  for _, d in ipairs(stubs.drawn("polygon")) do
+    if not d.opts.room and #d.pts == 8 then return d end
+  end
 end
+local marker = diamond()
 check("the_inn_has_a_marker", marker ~= nil)
 if marker then
-  local mx, my = marker.x + 2 + 1, marker.y + 0.5 + 1   -- pane cells: inner rect + border
+  -- Its centre, in pane cells: inner rect + border.
+  local mx, my = marker.pts[1] + 1, marker.pts[4] + 1
   atlas.on_pointer({ kind = "down", button = "left", x = math.floor(mx), y = math.floor(my),
     fx = mx, fy = my })
   atlas.on_pointer({ kind = "up", button = "left", x = math.floor(mx), y = math.floor(my),
@@ -279,8 +283,8 @@ fake_mapper.move_rooms = function(ids, area) calls[#calls + 1] = "move " .. #ids
 fake_mapper.room_group = function(id) return { 1, 2, 3 } end
 fake_mapper.forget_exit = function(id, dir) calls[#calls + 1] = "exit " .. id .. " " .. dir; return true end
 fake_mapper.undo = function() calls[#calls + 1] = "undo"; return "forget room Inn" end
-fake_mapper.backups = function() return { { slot = 2, day = "2026-11-30", at = 1 } } end
-fake_mapper.restore = function(day) calls[#calls + 1] = "restore " .. day; return true end
+require("atlas_settings").add_backup("2026-11-30", 1, { rooms = {} })
+fake_mapper.restore_data = function(data, what) calls[#calls + 1] = what; return true end
 fake_mapper.checkpoint = function() end
 fake_mapper.clear_hand = function(a) calls[#calls + 1] = "hand " .. a; return true end
 atlas.room_details(3)
@@ -297,7 +301,7 @@ check("room_exit_forget", calls[#calls] == "exit 2 north")
 check("undo_says_what_it_undid", atlas.command("undo") == "[atlas] undid: forget room Inn")
 check("backups_lists_the_days", atlas.command("backups"):find("2026-11-30", 1, true) ~= nil)
 atlas.command("restore 2026-11-30")
-check("restore_asks_mapper", calls[#calls] == "restore 2026-11-30")
+check("restore_hands_mapper_the_days_copy", calls[#calls] == "restore 2026-11-30")
 atlas.pin("Town", nil)
 check("relayout_lays_out_afresh", atlas.command("relayout"):find("laid out afresh", 1, true) ~= nil)
 atlas.command("relayout hand")
@@ -328,9 +332,12 @@ check("with_nothing_pointed_at_the_strip_shows_where_you_stand",
   all_strip:find("Square  -  Town", 1, true) ~= nil and all_strip:find("you are here", 1, true)
   and all_strip:find("The town square, wide and busy.", 1, true), all_strip)
 check("no_floating_box_covers_the_map", (function()
-  for _, d in ipairs(stubs.drawn("polygon")) do if not d.opts.room then return false end end
+  -- Only rooms and the small submap diamonds are filled.
+  for _, d in ipairs(stubs.drawn("polygon")) do
+    if not d.opts.room and #d.pts ~= 8 then return false end
+  end
   return true end)())
-check("the_inn_has_a_small_tag", all_strip:find("[Inn]", 1, true) ~= nil)
+check("the_inn_has_no_text_on_the_map", all_strip:find("[Inn]", 1, true) == nil)
 -- Point at the square: its submap (the inn) is listed in the strip.
 atlas.focus(1)
 atlas.unpin()
@@ -359,6 +366,17 @@ for _, d in ipairs(stubs.drawn("label")) do
   if d.text == "Marked: place .bank" then marked_line = true end
 end
 check("pointing_at_a_place_names_it_in_the_strip", marked_line)
+
+-- The daily backup goes into the atlas's own store (no file access).
+fake_mapper.save_data = function() return { rooms = { ["1"] = { name = "Square" } } } end
+local settings_mod = require("atlas_settings")
+local before_n = #settings_mod.backups()
+atlas.maybe_backup()
+local newest = settings_mod.backups()[1]
+check("a_days_first_move_keeps_a_backup", newest and newest.data.rooms["1"].name == "Square"
+  and newest.day == os.date("%Y-%m-%d", lera.time()))
+atlas.maybe_backup()
+check("only_one_a_day", #settings_mod.backups() == math.min(before_n + 1, settings_mod.BACKUPS_KEPT))
 
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

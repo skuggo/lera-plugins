@@ -36,18 +36,23 @@ local NAMED = {
 }
 
 local values, colours = {}, {}
+-- Daily backups of the map, newest first: {day, at, data} (mapper's
+-- save_data). Kept here, in the atlas's own store: the plugin sandbox has
+-- no file access, and the map's own file stays small.
+local backups = {}
+M.BACKUPS_KEPT = 3
 
 local function save()
   if not (store and store.set and store.save) then return end
   local s = {}
   for k, v in pairs(values) do s[k] = v end
-  store.set({ settings = s, colours = colours })
+  store.set({ settings = s, colours = colours, backups = backups })
   store.save()
 end
 
 -- Read the store; anything missing or of the wrong type takes its default.
 function M.load()
-  values, colours = {}, {}
+  values, colours, backups = {}, {}, {}
   local data = {}
   if store and store.load and store.get then
     store.load()
@@ -57,11 +62,31 @@ function M.load()
   for k, v in pairs(DEFAULTS) do
     values[k] = type(s[k]) == type(v) and s[k] or v
   end
+  for _, bk in ipairs(type(data.backups) == "table" and data.backups or {}) do
+    if type(bk) == "table" and type(bk.day) == "string" and type(bk.data) == "table" then
+      backups[#backups + 1] = bk
+    end
+  end
   for name, c in pairs(type(data.colours) == "table" and data.colours or {}) do
     if type(c) == "table" and tonumber(c.r) and tonumber(c.g) and tonumber(c.b) then
       colours[name] = { r = c.r, g = c.g, b = c.b }
     end
   end
+end
+
+-- The backups, newest first: {day, at, data}.
+function M.backups()
+  return backups
+end
+
+-- Keep `data` as the backup of `day`, unless that day has one; only the
+-- newest BACKUPS_KEPT stay. True when one was kept.
+function M.add_backup(day, at, data)
+  if backups[1] and backups[1].day == day then return false end
+  table.insert(backups, 1, { day = day, at = at, data = data })
+  while #backups > M.BACKUPS_KEPT do table.remove(backups) end
+  save()
+  return true
 end
 
 function M.get(key)
