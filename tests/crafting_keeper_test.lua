@@ -56,6 +56,17 @@ case("arrivals and use are learned per hour", function()
   assert(r["iron ore"].rout > 3 and r["iron ore"].rin == 0, "use not learned")
 end)
 
+case("half an hour of samples already reads the real rate", function()
+  for i = 0, 15 do
+    keeper.sample(rec({ ["iron ore"] = 1000 - 2 * i }), now)
+    now = now + 120
+  end
+  local r = keeper.data().rates["iron ore"].rout
+  assert(r > 50 and r < 70, "use read as " .. r .. "/h, really 60/h")
+  local left, count = keeper.learning(rec({ ["iron ore"] = 970 }), now)
+  assert(count == 0 and left == 0, "still learning after half an hour")
+end)
+
 case("repeat recipes keep their inputs for the set number of crafts", function()
   local extra = { recipes_known = { chaos = { { name = "Stim", materials = "4x Iron Ore" } } },
     repeat_rules = { { building = "Lab", recipe = "Stim" } } }
@@ -196,6 +207,14 @@ do
   local lines, actions = page.lines(72)
   local text = table.concat(lines, "\n")
   assert(text:find("Storage Keeper", 1, true) and text:find("Room needed", 1, true))
+  assert(not text:find("Learning your flows", 1, true), "learning shown after learning")
+  state.apply("State", { stock_used = 990, stock_cap = 1000,
+    materials = { { name = "rot fungus", qty = 990 }, { name = "new dust", qty = 5 } } })
+  local fresh = table.concat(page.lines(72), "\n")
+  assert(fresh:find("Learning your flows: 1 of 2 materials, ready in about 30 minutes", 1, true),
+    fresh)
+  state.apply("State", { stock_used = 990, stock_cap = 1000,
+    materials = { { name = "rot fungus", qty = 990 } } })
   assert(text:find("Rot Fungus", 1, true) and text:find("fill buy order #9", 1, true), text)
 
   -- The plan's Do button sends its steps; a settings choice changes a setting.

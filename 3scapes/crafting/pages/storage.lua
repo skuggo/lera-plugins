@@ -101,10 +101,6 @@ local function space_block(add, width, sp)
   add(pagelib.kv(width, "Room needed", pagelib.fmt_num(sp.recommended) .. " (stock you keep "
     .. pagelib.fmt_num(sp.need) .. " + headroom " .. pagelib.fmt_num(sp.headroom) .. ")"))
   add(pagelib.kv(width, "Verdict", sp.verdict))
-  if sp.learning then
-    add(C.dim .. "Still learning some materials: they are left alone for their first hour."
-      .. RESET)
-  end
 end
 
 -- The material marks menu: protect, clear, or judge it on its use.
@@ -183,6 +179,16 @@ function M.lines(width)
   if (s.stock_cap or 0) <= 0 then
     add("Waiting for storage figures from Craft.State.")
     return lines, actions
+  end
+  -- While materials are being learned nothing is touched, so a setting
+  -- changes nothing yet: say so first.
+  local left, count = keeper.learning(s)
+  if count > 0 then
+    add(C.yellow .. "Learning your flows: " .. count .. " of " .. #s.materials
+      .. " materials, ready in about " .. math.max(1, math.ceil(left / 60)) .. " minutes." .. RESET)
+    add(C.dim .. "Until then the keeper touches nothing, so changing a setting shows no change"
+      .. " in the plan yet." .. RESET)
+    add("")
   end
   space_block(add, width, keeper.space(s))
   add("")

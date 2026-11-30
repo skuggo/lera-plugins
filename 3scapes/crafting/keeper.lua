@@ -17,10 +17,10 @@ local recipe_inputs = require("recipe_inputs")
 local M = {}
 
 M.TAU = 6 * 3600          -- rate smoothing: half the weight is the last ~4h
-M.LEARN = 3600            -- a material seen for less than this is left alone
+M.LEARN = 1800            -- a material seen for less than this is left alone
 M.ACT_EVERY = 60          -- at most one batch of commands a minute
 M.BATCH = 3               -- commands in one batch
-M.SAMPLE_EVERY = 300      -- one stock sample every five minutes
+M.SAMPLE_EVERY = 120      -- one stock sample every two minutes
 M.SELL_COOLDOWN = 6 * 3600
 M.PENDING_FOR = 1800      -- our own removals stop counting after this
 M.SUGGEST_AFTER = 3       -- discards of one material before a limit is offered
@@ -133,7 +133,10 @@ function M.sample(s, now)
         end
         local gain = delta > 0 and delta or 0
         local use = delta < 0 and (-delta - ours) or 0
-        local a = 1 - math.exp(-(now - r.t) / M.TAU)
+        -- Smoothed over TAU, but a plain average while the record is young:
+        -- starting from zero, a bare smoothing reads early use far too low.
+        local a = math.max(1 - math.exp(-(now - r.t) / M.TAU),
+          (now - r.t) / math.max(1, now - r.since))
         r.rin = r.rin + a * (gain / dt - r.rin)
         r.rout = r.rout + a * (use / dt - r.rout)
         r.q, r.t = qty, now
@@ -142,6 +145,22 @@ function M.sample(s, now)
   end
   d.last_sample = now
   return true
+end
+
+-- Seconds until every material held has been watched for LEARN, and how
+-- many are still being learned (0, 0 once all are known).
+function M.learning(s, now)
+  local d, left, count = M.data(), 0, 0
+  now = now or now_fn()
+  for _, m in ipairs(s.materials or {}) do
+    local r = d.rates[key_of(m.name)]
+    local wait = r and (r.since + M.LEARN - now) or M.LEARN
+    if wait > 0 then
+      count = count + 1
+      left = math.max(left, wait)
+    end
+  end
+  return left, count
 end
 
 -- ---------------------------------------------------------------------
