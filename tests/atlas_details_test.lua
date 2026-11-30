@@ -94,38 +94,33 @@ check("the_room_you_stand_in_says_so", text:find("You are here.", 1, true) ~= ni
 lines = hover.lines(fake_mapper, 2, { now = clock, current = 1, route = false })
 check("no_way_there_says_so", lines[#lines].text == "No known way there from here.")
 
--- ---- the view draws the box and the path -----------------------------------
+-- ---- the view draws the route preview, and no box over the map --------------
 ui = stubs.ui()
 local view = require("atlas_view")
 view.set_source(fake_mapper)
 local cam = view.camera()
 local rect = ui.rect(0, 0, 80, 30)
-view.draw(rect, "Town", nil, cam, { current = 2, hover = 1, path = { 2, 1 },
-  hover_lines = { { text = "Square", colour = "title" }, { text = "Town", colour = "muted" } },
-  hover_width = 20 })
-local path_lines, box_labels, box_bg = 0, 0, 0
+view.draw(rect, "Town", nil, cam, { current = 2, hover = 1, path = { 2, 1 } })
+local path_lines, floating = 0, 0
 for _, d in ipairs(stubs.drawn("line")) do
   if d.opts.width == 2.5 then path_lines = path_lines + 1 end
 end
-for _, d in ipairs(stubs.drawn("label")) do
-  if d.text == "Square" or d.text == "Town" then box_labels = box_labels + 1 end
-end
-local last = stubs.drawn()[#stubs.drawn()]
 for _, d in ipairs(stubs.drawn("polygon")) do
-  if d.opts.color and d.opts.color.r == 18 then box_bg = box_bg + 1 end
+  if not d.opts.room then floating = floating + 1 end
 end
 check("the_route_preview_draws_its_line", path_lines == 1, path_lines)
-check("the_box_is_drawn_with_its_lines", box_bg == 1 and box_labels >= 2)
-check("the_box_is_drawn_last", last.kind == "label" and last.text == "Town")
-for _, d in ipairs(stubs.drawn("polygon")) do
-  if d.opts.color and d.opts.color.r == 18 then
-    local inside = true
-    for i = 1, #d.pts, 2 do
-      if d.pts[i] < 0 or d.pts[i] > 80 or d.pts[i + 1] < 0 or d.pts[i + 1] > 30 then inside = false end
-    end
-    check("the_box_stays_inside_the_pane", inside)
+check("nothing_but_rooms_is_filled_on_the_map", floating == 0, floating)
+check("strip_lines_fit_a_given_width", (function()
+  for _, l in ipairs(hover.lines(fake_mapper, 1, { now = clock, width = 30 })) do
+    if #l.text > 30 then return false end
   end
-end
+  return true
+end)())
+local strip_lines = hover.lines(fake_mapper, 1, { now = clock, current = 2, width = 70,
+  route = { steps = { "w", "n" }, rooms = { 1, 1 } } })
+check("the_strip_puts_the_way_there_on_the_first_line",
+  strip_lines[1].text:find("Square  -  Town", 1, true) == 1
+  and strip_lines[1].text:find("click to walk: 2 steps", 1, true) ~= nil, strip_lines[1].text)
 
 -- ---- ratings ----------------------------------------------------------------
 local rating = require("atlas_rating")
@@ -210,7 +205,8 @@ check("sorted_by_visit_newest_first", order[1] == "Abyss", table.concat(order, "
 check("summary_for_the_map_title", library.summary("Town")
   == "2 rooms, 67% explored, 1 exit left, Easy as Pie", library.summary("Town"))
 
--- Submaps entered from one room list under each other, never on one spot.
+-- A room with several submaps gets one small "[+N]" tag; their names are
+-- listed by entered_from, in label order.
 room(5, "Inn", { out = 2 })
 room(6, "Stable", { out = 2 })
 rooms[2].connections.enter = 5
@@ -219,20 +215,18 @@ fake_mapper.generation = function() return 2 end
 ui = stubs.ui()
 cam = view.camera()
 view.draw(ui.rect(0, 0, 80, 30), "Town", nil, cam, { current = 1 })
-local marks, inside = {}, false
+local tags = {}
 for _, d in ipairs(stubs.drawn("label")) do
-  if d.text:sub(1, 2) == "> " and (d.text:find("Inn") or d.text:find("Stable")) then
-    marks[#marks + 1] = d
-  end
-  if d.text == "Inside" then inside = true end
+  if d.text:sub(1, 1) == "[" then tags[#tags + 1] = d end
 end
-check("submaps_from_one_room_share_one_panel", inside and #marks == 2, #marks)
-check("they_sit_on_different_rows", #marks == 2 and marks[1].y ~= marks[2].y
-  and marks[1].x == marks[2].x)
-check("rows_are_in_label_order", #marks == 2 and marks[1].text == "> Inn")
-check("a_row_click_opens_its_submap", #marks == 2
-  and type(view.pick(marks[2].x + 4, marks[2].y + 0.2)) == "string"
-  and view.pick(marks[2].x + 4, marks[2].y + 0.2) ~= view.pick(marks[1].x + 4, marks[1].y + 0.2))
+check("several_submaps_get_one_small_tag", #tags == 1 and tags[1].text == "[+2]",
+  tags[1] and tags[1].text)
+local hit = tags[1] and view.pick(tags[1].x + 2, tags[1].y + 0.5)
+check("the_tag_picks_its_room", type(hit) == "table" and hit.entry == 2)
+local l = require("atlas_layout").build("Town")
+local subs = view.entered_from(l, 2, nil)
+check("entered_from_lists_them_in_label_order", #subs == 2 and subs[1].label == "Inn"
+  and subs[2].label == "Stable")
 
 if failures > 0 then
   print(failures .. " failure(s)")

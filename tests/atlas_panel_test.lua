@@ -54,6 +54,9 @@ ui = stubs.ui({ vectors = false })
 ui.dirty = function() end
 local atlas = require("init")
 atlas.on_load()
+-- The layout cases below click at fixed spots of a map that fills the pane;
+-- the details strip (tested at the end) is off for them.
+require("atlas_settings").set("details", false)
 local rect = ui.rect(0, 0, 42, 22)
 atlas.render(rect, {})
 check("a_terminal_without_vectors_falls_back_to_the_text_map", text_map_drawn == 1)
@@ -131,7 +134,7 @@ stubs.clear()
 atlas.render(rect, {})
 local marker = nil
 for _, d in ipairs(stubs.drawn("label")) do
-  if d.text == "> Inn" then marker = d end
+  if d.text == "[Inn]" then marker = d end
 end
 check("the_inn_has_a_marker", marker ~= nil)
 if marker then
@@ -301,6 +304,51 @@ check("relayout_hand_clears_hand_edits", calls[#calls] == "hand Town")
 check("check_says_when_all_is_well", atlas.command("check"):find("no problems", 1, true) ~= nil,
   atlas.command("check"))
 atlas.unpin()
+
+-- The details strip: the room under the pointer, else where you stand; the
+-- pointer over the strip keeps it; a room's submaps are listed, clickable.
+require("atlas_settings").set("details", true)
+atlas.unpin()
+current = 1
+rooms[1].desc = "The town square, wide and busy."
+local strip = {}
+ui = stubs.ui()
+ui.dirty = function() end
+ui.text = function() end
+local big = ui.rect(0, 0, 60, 30)
+atlas.render(big, {})
+-- Point at nothing (an empty corner of the map).
+atlas.on_pointer({ kind = "move", x = 0, y = 0, fx = 58, fy = 2.5 })
+stubs.clear()
+atlas.render(big, {})
+for _, d in ipairs(stubs.drawn("label")) do strip[#strip + 1] = d.text end
+local all_strip = table.concat(strip, "|")
+check("with_nothing_pointed_at_the_strip_shows_where_you_stand",
+  all_strip:find("Square  -  Town", 1, true) ~= nil and all_strip:find("you are here", 1, true)
+  and all_strip:find("The town square, wide and busy.", 1, true), all_strip)
+check("no_floating_box_covers_the_map", (function()
+  for _, d in ipairs(stubs.drawn("polygon")) do if not d.opts.room then return false end end
+  return true end)())
+check("the_inn_has_a_small_tag", all_strip:find("[Inn]", 1, true) ~= nil)
+-- Point at the square: its submap (the inn) is listed in the strip.
+atlas.focus(1)
+atlas.unpin()
+stubs.clear()
+atlas.render(big, {})
+local inside
+for _, d in ipairs(stubs.drawn("label")) do if d.text == "> Inn" then inside = d end end
+check("the_strip_lists_the_rooms_submaps", inside ~= nil)
+-- Moving down onto the strip keeps the room; clicking the name opens it.
+local strip_row_y = inside and (inside.rect.y + inside.y + 0.5) or 0
+atlas.on_pointer({ kind = "move", x = 0, y = 0, fx = 5, fy = strip_row_y })
+check("the_pointer_over_the_strip_keeps_the_room", atlas.hovered() == 1)
+if inside then
+  local fx = inside.rect.x + inside.x + 1.5
+  atlas.on_pointer({ kind = "down", button = "left", x = 0, y = 0, fx = fx, fy = strip_row_y })
+  atlas.on_pointer({ kind = "up", button = "left", x = 0, y = 0, fx = fx, fy = strip_row_y })
+end
+local _, sub_now = atlas.showing()
+check("clicking_a_submap_in_the_strip_opens_it", sub_now == "Inn", tostring(sub_now))
 
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

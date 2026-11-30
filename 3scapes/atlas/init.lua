@@ -9,7 +9,9 @@
 -- [Tree] button for the waypoint tree. Click a
 -- submap's [marker] to open it and the top row to go back. [Settings]
 -- opens a column of display settings and area colours; an area's name on a
--- border opens that area's map. A terminal
+-- border opens that area's map. A strip under the map shows the room under
+-- the pointer (else the one you stand in): its description, exits, monsters
+-- seen and note, and the submaps it leads into, clickable. A terminal
 -- without the GUI's vector drawing gets mapview's text map instead.
 local layout = require("atlas_layout")
 local view = require("atlas_view")
@@ -43,6 +45,12 @@ local hovered = nil   -- the room under the pointer, named on the map
 local hover_route = nil
 -- The room a right click picked: '/atlas roomnote' notes it.
 local note_room = nil
+-- The details strip under the map: how tall it is (frame line included),
+-- where it starts (pane rows below the top border, nil when not drawn) and
+-- its submap names, clickable: {x0, x1, key} on row `strip_sub_row`.
+local STRIP_H, STRIP_H_SMALL = 8, 4
+local strip_top = nil
+local strip_hits, strip_sub_row = {}, nil
 local bind_ids = {}
 local command_id = nil
 local popup_open = false
@@ -242,11 +250,18 @@ function M.render(rect, opts)
   -- (cheap when nothing changed).
   tree.maybe_tie()
   if glide() then keep_gliding() end
-  local lines, path = M.hover_info(cur)
-  view.draw(ui.rect(x + 1 + map_dx, y + 1, w - 2 - map_dx - set_w, h - 2), shown.area,
+  local _, path = M.hover_info(cur)
+  local inner_w = w - 2 - map_dx - set_w
+  local strip_h = 0
+  if settings.get("details") then
+    strip_h = (h - 2 >= 20) and STRIP_H or ((h - 2 >= 10) and STRIP_H_SMALL or 0)
+  end
+  local map_h = h - 2 - strip_h
+  strip_top = strip_h > 0 and map_h or nil
+  view.draw(ui.rect(x + 1 + map_dx, y + 1, inner_w, map_h), shown.area,
     shown.submap, seen,
-    { current = cur and cur.id, hover = hovered, marks = marks,
-      hover_lines = lines, hover_width = hover.WIDTH, path = path })
+    { current = cur and cur.id, hover = hovered, marks = marks, path = path })
+  if strip_h > 0 then M.draw_strip(x + 1 + map_dx, y + 1 + map_h, inner_w, strip_h, cur) end
 end
 
 -- The way from where you stand to the hovered room, cached until you move
@@ -266,15 +281,52 @@ end
 function M.hover_info(cur)
   if not hovered then return nil, nil end
   local m = mapper()
-  local r = (settings.get("details") or settings.get("route_preview")) and route_to_hovered(cur)
-  local lines = settings.get("details") and hover.lines(m, hovered,
-    { now = lera.time(), current = cur and cur.id, route = r }) or nil
+  local r = route_to_hovered(cur)
+  local lines = hover.lines(m, hovered, { now = lera.time(), current = cur and cur.id, route = r })
   local path = nil
   if r and settings.get("route_preview") then
     path = { cur.id }
     for _, id in ipairs(r.rooms) do path[#path + 1] = id end
   end
   return lines, path
+end
+
+-- The details strip: a rule, then the room under the pointer (else the one
+-- you stand in): name, area and the way there on the first line, then its
+-- description, exits, monsters seen and note, as many lines as fit. A
+-- room that leads into submaps lists them on the last row, clickable.
+function M.draw_strip(sx, sy, sw, sh, cur)
+  strip_hits, strip_sub_row = {}, nil
+  local rect = ui.rect(sx, sy, sw, sh)
+  ui.text(ui.rect(sx, sy, sw, 1), string.rep("-", sw))
+  local m = mapper()
+  local id = hovered or (cur and cur.id)
+  if not id or not (m and m.get_room(id)) then
+    ui.label(rect, 1, 1, "Point at a room to see its details here.", { color = view.colour("muted") })
+    return
+  end
+  local l = shown.area and layout.build(shown.area)
+  local subs = l and l.rooms[id] and view.entered_from(l, id, shown.submap) or {}
+  local rows = sh - 1 - (#subs > 0 and 1 or 0)
+  local r = (id == hovered and settings.get("route_preview")) and route_to_hovered(cur) or nil
+  local lines = hover.lines(m, id, { now = lera.time(), current = cur and cur.id, route = r,
+    width = math.max(10, sw - 2), desc_lines = math.max(1, rows - 2) })
+  for i = 1, math.min(rows, #lines) do
+    ui.label(rect, 1, i, lines[i].text, { color = view.colour(lines[i].colour) })
+  end
+  if #subs > 0 then
+    strip_sub_row = sh - 1
+    local text, at = "Inside:", 1
+    ui.label(rect, at, strip_sub_row, text, { color = view.colour("muted") })
+    at = at + #text + 2
+    for _, s in ipairs(subs) do
+      local seg = "> " .. s.label
+      if at + #seg > sw - 1 then break end
+      ui.label(rect, at, strip_sub_row, seg, { color = view.colour("title") })
+      strip_hits[#strip_hits + 1] = { x0 = at, x1 = at + #seg, key = s.key }
+      at = at + #seg + 3
+    end
+  end
 end
 
 -- Go up from a submap to its parent map.
@@ -316,8 +368,25 @@ local function click(fx, fy)
     settings_panel.click(settings_rows, math.floor(fy))
     return
   end
+  -- The details strip: a submap name opens that submap.
+  if strip_top and fy - 1 >= strip_top then
+    local row, col = math.floor(fy - 1 - strip_top), fx - 1 - map_dx
+    if strip_sub_row and row == strip_sub_row then
+      for _, s in ipairs(strip_hits) do
+        if col >= s.x0 and col < s.x1 then
+          shown.submap = s.key
+          centre_on(shown.area, s.key)
+          return
+        end
+      end
+    end
+    return
+  end
   local hit = view.pick(fx - 1 - map_dx, fy - 1)
-  if type(hit) == "table" and hit.area then
+  if type(hit) == "table" and hit.entry then
+    -- A "[+N]" tag: this room's submaps are listed in the strip.
+    hovered = hit.entry
+  elseif type(hit) == "table" and hit.area then
     -- A border's area name: open that area's map.
     M.pin(hit.area, nil)
   elseif type(hit) == "string" then
@@ -351,6 +420,8 @@ function M.on_pointer(event)
   if not drag then
     -- Moving with no button held: name the room under the pointer.
     if event.kind == "move" then
+      -- Over the details strip the room stays as it was, to read and click.
+      if strip_top and fy - 1 >= strip_top then return true end
       local hit = view.pick(fx - 1 - map_dx, fy - 1)
       local room = type(hit) == "number" and hit or nil
       if room ~= hovered then
