@@ -317,12 +317,14 @@ local function draw_hover(rect, x, y, lines, width)
   for i, line in ipairs(lines) do
     ui.label(rect, bx + 2, by + i, line.text, { color = HOVER_COLOUR[line.colour] or HOVER_COLOUR.text })
   end
+  return bx, by
 end
 
 -- Markers for the submaps entered from this map, beside the room you
 -- enter them from.
--- Several submaps entered from one room list one under another, in label
--- order, so their names never print over each other.
+-- The submaps entered from a room: a small framed panel beside it titled
+-- "Inside", one row per submap in label order, each row clickable. Drawn
+-- after the rooms and labels so nothing prints over it.
 local function draw_markers(rect, cam, l, submap)
   local done, by_room = {}, {}
   for _, c in ipairs(l.connectors) do
@@ -334,14 +336,22 @@ local function draw_markers(rect, cam, l, submap)
       table.insert(by_room[c.from], b.submap)
     end
   end
-  for from, subs in pairs(by_room) do
-    local a = l.rooms[from]
+  local froms = {}
+  for from in pairs(by_room) do froms[#froms + 1] = from end
+  table.sort(froms)
+  for _, from in ipairs(froms) do
+    local subs, a = by_room[from], l.rooms[from]
     table.sort(subs, function(p, q) return l.submaps[p].label < l.submaps[q].label end)
-    local x, y = M.project(cam, a.x + 0.5, a.y + 0.5, a.z)
+    local x, y = M.project(cam, a.x, a.y, a.z)
+    local lines, width = { { text = "Inside", colour = "muted" } }, 10
+    for _, key in ipairs(subs) do
+      local text = "> " .. l.submaps[key].label
+      lines[#lines + 1] = { text = text, colour = "title" }
+      width = math.max(width, #text + 4)
+    end
+    local bx, by = draw_hover(rect, x, y, lines, width)
     for i, key in ipairs(subs) do
-      local text = "[" .. l.submaps[key].label .. "]"
-      label(rect, x, y + i - 1, text, { color = COLOR.marker })
-      hits[#hits + 1] = { x = x + #text / 2, y = y + i - 1 + 0.5, submap = key }
+      hits[#hits + 1] = { x = bx + width / 2, y = by + 1 + i + 0.5, submap = key, wide = width / 2 }
     end
   end
 end
@@ -453,10 +463,10 @@ function M.draw(rect, area, submap, cam, opts)
       end
     end
   end
-  draw_markers(rect, cam, l, submap)
   draw_compass(rect, cam)
   for _, a in ipairs(labels) do ui.label(a[1], a[2], a[3], a[4], a[5]) end
   labels = {}
+  draw_markers(rect, cam, l, submap)
   -- The hover box last, over everything.
   if opts.hover_lines and opts.hover and l.rooms[opts.hover] then
     local r = l.rooms[opts.hover]
@@ -473,6 +483,11 @@ function M.pick(px, py)
   for _, h in ipairs(hits) do
     -- Measure in room-ish units: a cell down is about two across.
     local dx, dy = h.x - px, (h.y - py) * 2
+    -- A panel row is hit anywhere along it, but only on its own row.
+    if h.wide then
+      dx = math.max(0, math.abs(dx) - h.wide)
+      dy = math.abs(h.y - py) < 0.5 and 0 or PICK_RADIUS * 2
+    end
     local d = math.sqrt(dx * dx + dy * dy)
     if d <= best_d then
       best, best_d = h.room or h.submap or (h.area and { area = h.area }), d

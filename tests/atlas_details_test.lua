@@ -219,13 +219,20 @@ fake_mapper.generation = function() return 2 end
 ui = stubs.ui()
 cam = view.camera()
 view.draw(ui.rect(0, 0, 80, 30), "Town", nil, cam, { current = 1 })
-local marks = {}
+local marks, inside = {}, false
 for _, d in ipairs(stubs.drawn("label")) do
-  if d.text:sub(1, 1) == "[" then marks[#marks + 1] = d end
+  if d.text:sub(1, 2) == "> " and (d.text:find("Inn") or d.text:find("Stable")) then
+    marks[#marks + 1] = d
+  end
+  if d.text == "Inside" then inside = true end
 end
-check("two_submap_markers_from_one_room", #marks == 2, #marks)
+check("submaps_from_one_room_share_one_panel", inside and #marks == 2, #marks)
 check("they_sit_on_different_rows", #marks == 2 and marks[1].y ~= marks[2].y
   and marks[1].x == marks[2].x)
+check("rows_are_in_label_order", #marks == 2 and marks[1].text == "> Inn")
+check("a_row_click_opens_its_submap", #marks == 2
+  and type(view.pick(marks[2].x + 4, marks[2].y + 0.2)) == "string"
+  and view.pick(marks[2].x + 4, marks[2].y + 0.2) ~= view.pick(marks[1].x + 4, marks[1].y + 0.2))
 
 if failures > 0 then
   print(failures .. " failure(s)")

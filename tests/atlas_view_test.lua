@@ -102,7 +102,7 @@ check("the_room_under_the_pointer_is_named", hover_named)
 check("a_room_with_stairs_up_is_marked", stairs)
 local last_box, first_label = 0, math.huge
 for i, d in ipairs(stubs.drawn()) do
-  if d.kind == "polygon" then last_box = i end
+  if d.kind == "polygon" and d.opts.room then last_box = i end
   if d.kind == "label" and i < first_label then first_label = i end
 end
 check("labels_draw_over_every_box", first_label > last_box, first_label .. " " .. last_box)
