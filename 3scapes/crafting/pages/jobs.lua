@@ -9,6 +9,7 @@ local recipe_inputs = require("recipe_inputs")
 local state = require("state")
 
 local C = pagelib.C
+local RESET = pagelib.RESET
 local M = {}
 local REALMS = { "chaos", "fantasy", "science" }
 
@@ -174,6 +175,36 @@ local function draw_dismantler(lines, actions, width, s)
   add("")
 end
 
+-- Raw-material stations from Craft.Refining (kind "extractor"): what the
+-- current round yields and when it is done, or why none is running.
+local function draw_raw(lines, width, s)
+  local names = {}
+  for name, row in pairs(s.refining or {}) do
+    if row.kind == "extractor" then names[#names + 1] = name end
+  end
+  if #names == 0 then return end
+  table.sort(names)
+  local clock = (s.refining_clock or 0) > 0 and s.refining_clock or nil
+  local function add(text) lines[#lines + 1] = pagelib.trunc(text, width) end
+  add(pagelib.header(width, "Raw Materials"))
+  for _, name in ipairs(names) do
+    local row = s.refining[name]
+    local due, reason = tonumber(row.due) or 0, row.reason or ""
+    local when
+    if reason ~= "" then
+      when = C.yellow .. (due > 0 and "Done, " or "Idle, ") .. reason .. RESET
+    elseif due > 0 then
+      when = pagelib.job_time(due, tonumber(row.duration), clock)
+    else
+      when = C.dim .. "Idle: waiting to start" .. RESET
+    end
+    add(C.white .. pagelib.title(name) .. RESET)
+    if (row.material or "") ~= "" then add("    " .. row.material) end
+    add("    " .. when)
+  end
+  add("")
+end
+
 function M.lines(width)
   width = pagelib.page_width(width)
   local s = state.get()
@@ -253,6 +284,7 @@ function M.lines(width)
   end
 
   draw_dismantler(lines, actions, width, s)
+  draw_raw(lines, width, s)
 
   add(pagelib.header(width, "Production"))
   add(pagelib.kv(width, "Total queued:", pagelib.meter(s.queue_total, s.queue_cap, 33)))
