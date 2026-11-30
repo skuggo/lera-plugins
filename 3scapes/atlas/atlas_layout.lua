@@ -19,6 +19,13 @@ local cache = {}
 local previous = {}
 local hand_gen = 0
 
+-- Forget area `name`'s layout and the places its rooms kept, so the next
+-- draw lays it out afresh ('/atlas relayout').
+function M.forget(name)
+  cache[name] = nil
+  previous[name] = nil
+end
+
 -- The room source: mapper, or a stand-in for tests.
 function M.set_source(src)
   source = src

@@ -300,7 +300,30 @@ function M.import(text)
   end
   local m = mapper()
   if not m or not m.import_area then return nil, "mapper is not loaded" end
+  -- A whole map: every area in it, merged one by one.
+  if type(data) == "table" and data.format == "atlas-areas" and type(data.areas) == "table" then
+    local names, added, merged = {}, 0, 0
+    for _, area in ipairs(data.areas) do
+      local name, a, mg = m.import_area(area)
+      if name then
+        names[#names + 1] = name
+        added, merged = added + (a or 0), merged + (mg or 0)
+      end
+    end
+    if #names == 0 then return nil, "no areas in the file" end
+    return #names .. " areas", added, merged
+  end
   return m.import_area(data)
+end
+
+-- Every area as text to save or share.
+function M.export_all()
+  local m = mapper()
+  local data = m and m.export_all and m.export_all()
+  if not data then return nil end
+  local out = {}
+  serialize(data, "", out)
+  return table.concat(out)
 end
 
 -- The library popup -------------------------------------------------------

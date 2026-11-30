@@ -192,8 +192,8 @@ end
 -- Check if store API is available
 local has_store = (type(store) == "table" and type(store.get) == "function")
 
-local function save_map()
-  if not has_store then return end
+-- The whole map as the plain data the store keeps.
+local function build_save_data()
   local saved_links = {}
   for from, list in pairs(map.links) do saved_links[tostring(from)] = list end
 
@@ -206,6 +206,7 @@ local function save_map()
     links = saved_links,
     boot = map.boot,
     boot_end = map.boot_end,
+    backups = map.backups,
   }
   -- Area membership is not saved: it is rebuilt from each room's area.
   for name, a in pairs(map.areas) do
@@ -234,7 +235,47 @@ local function save_map()
     }
   end
 
-  store.set(save_data)
+  return save_data
+end
+
+-- Daily backups: before the first save of a day, the file as it stands is
+-- copied aside, one file per weekday (the sandbox cannot delete files, so
+-- seven slots are reused): mapper-backup-<1..7>.json beside mapper.json.
+-- map.backups[slot] = {day, at} lists them.
+local function store_file(name)
+  local dir = has_store and store.path and store.path()
+  return dir and (dir .. "/" .. name) or nil
+end
+
+local function copy_file(from, to)
+  local f = io.open(from, "rb")
+  if not f then return false end
+  local data = f:read("*a")
+  f:close()
+  local g = io.open(to, "wb")
+  if not g then return false end
+  g:write(data)
+  g:close()
+  return true
+end
+
+local function maybe_backup()
+  if not (os and os.date) then return end
+  local day = os.date("%Y-%m-%d", lera.time())
+  local slot = tonumber(os.date("%w", lera.time())) + 1
+  map.backups = map.backups or {}
+  local have = map.backups[slot]
+  if have and have.day == day then return end
+  local live, copy = store_file("mapper.json"), store_file("mapper-backup-" .. slot .. ".json")
+  if live and copy and copy_file(live, copy) then
+    map.backups[slot] = { day = day, at = lera.time() }
+  end
+end
+
+local function save_map()
+  if not has_store then return end
+  maybe_backup()
+  store.set(build_save_data())
   store.save()
 end
 
@@ -294,13 +335,23 @@ local function split_saved_generic()
   for raw in pairs(raws) do map.areas[raw] = nil end
 end
 
+local load_from
 local function load_map()
   if not has_store then return end
-  generation = generation + 1
-
   store.load()
   local data = store.get()
   if not data then return end
+  load_from(data)
+end
+
+-- Rebuild the map from saved data (the store's, an undo copy, a backup).
+load_from = function(data)
+  generation = generation + 1
+  -- A JSON round trip can turn the slot numbers into strings.
+  map.backups = {}
+  for slot, info in pairs(type(data.backups) == "table" and data.backups or {}) do
+    if tonumber(slot) and type(info) == "table" then map.backups[tonumber(slot)] = info end
+  end
 
   map.rooms = {}
   if data.rooms then
@@ -1710,17 +1761,226 @@ function M.forget_area(name)
   return true
 end
 
--- Area `name` as plain data: its record, rooms and learned links.
+--------------------------------------------------------------------------------
+-- Repairs: forget a room or an exit, move rooms between areas, undo, backups
+--------------------------------------------------------------------------------
+
+-- Each repair keeps a copy of the map first; undo takes the newest back.
+local UNDO_MAX = 10
+local undo_stack = {}
+
+local function deep_copy(v)
+  if type(v) ~= "table" then return v end
+  local out = {}
+  for k, x in pairs(v) do out[k] = deep_copy(x) end
+  return out
+end
+
+-- Keep a copy of the map as it is, labelled with what is about to change.
+local function before_repair(what)
+  undo_stack[#undo_stack + 1] = { what = what, data = deep_copy(build_save_data()) }
+  if #undo_stack > UNDO_MAX then table.remove(undo_stack, 1) end
+end
+
+-- After a repair: every layout redraws, and the map is saved.
+local function after_repair()
+  changed()
+  save_map()
+end
+
+-- Forget room `id`: the room, every exit and learned link to it, and any
+-- waypoint on it. It is mapped afresh the next time you walk in.
+function M.forget_room(id)
+  local room = map.rooms[id]
+  if not room then return false end
+  before_repair("forget room " .. room.name)
+  map.rooms[id] = nil
+  map.links[id] = nil
+  for _, r in pairs(map.rooms) do
+    for dir, dest in pairs(r.connections or {}) do
+      if dest == id then r.connections[dir] = nil end
+    end
+  end
+  for from, list in pairs(map.links) do
+    local kept = {}
+    for _, link in ipairs(list) do
+      if link.to ~= id then kept[#kept + 1] = link end
+    end
+    map.links[from] = #kept > 0 and kept or nil
+  end
+  for wp, rid in pairs(map.waypoints) do
+    if rid == id then map.waypoints[wp] = nil end
+  end
+  for _, a in pairs(map.areas) do a.rooms[id] = nil end
+  if map.current_room_id == id then map.current_room_id = nil end
+  after_repair()
+  return true
+end
+
+-- Forget where room `id`'s exit `dir` leads; the next walk records it again.
+function M.forget_exit(id, dir)
+  local room = map.rooms[id]
+  dir = dir and normalize_dir(dir)
+  if not room or not room.connections[dir] then return false end
+  before_repair("forget exit " .. dir .. " of " .. room.name)
+  room.connections[dir] = nil
+  after_repair()
+  return true
+end
+
+-- The rooms connected to `id` within its area, `id` included.
+function M.room_group(id)
+  local room = map.rooms[id]
+  if not room then return {} end
+  local area = room.area
+  local near = {}
+  for rid, r in pairs(map.rooms) do
+    if r.area == area then
+      for _, dest in pairs(r.connections or {}) do
+        local d = map.rooms[dest]
+        if d and d.area == area then
+          near[rid] = near[rid] or {}
+          near[dest] = near[dest] or {}
+          table.insert(near[rid], dest)
+          table.insert(near[dest], rid)
+        end
+      end
+      for _, l in ipairs(map.links[rid] or {}) do
+        local d = map.rooms[l.to]
+        if d and d.area == area then
+          near[rid] = near[rid] or {}
+          near[l.to] = near[l.to] or {}
+          table.insert(near[rid], l.to)
+          table.insert(near[l.to], rid)
+        end
+      end
+    end
+  end
+  local out, seen, queue, head = {}, { [id] = true }, { id }, 1
+  while queue[head] do
+    local r = queue[head]
+    head = head + 1
+    out[#out + 1] = r
+    for _, n in ipairs(near[r] or {}) do
+      if not seen[n] then seen[n] = true; queue[#queue + 1] = n end
+    end
+  end
+  table.sort(out)
+  return out
+end
+
+-- Move rooms `ids` into area `name` (made if new). An area left with no
+-- rooms is dropped. Returns how many moved.
+function M.move_rooms(ids, name)
+  if type(name) ~= "string" or not name:find("%S") then return 0 end
+  local moving = {}
+  for _, id in ipairs(ids or {}) do
+    if map.rooms[id] and map.rooms[id].area ~= name then moving[#moving + 1] = id end
+  end
+  if #moving == 0 then return 0 end
+  before_repair("move " .. #moving .. " room(s) to " .. name)
+  local left = {}
+  for _, id in ipairs(moving) do
+    local room = map.rooms[id]
+    left[room.area or UNGROUPED] = true
+    room.area = name
+    file_room(id, room)
+  end
+  for old in pairs(left) do
+    local a = map.areas[old]
+    if a and not next(a.rooms) then map.areas[old] = nil end
+  end
+  after_repair()
+  return #moving
+end
+
+-- Keep a copy for undo before a repair made outside the mapper (the atlas's
+-- check fixes, its relayout).
+function M.checkpoint(what)
+  before_repair(tostring(what or "repair"))
+end
+
+-- Clear area `name`'s hand-made submaps and room moves, so the layout's
+-- own rules decide again.
+function M.clear_hand(name)
+  local a = map.areas[name]
+  if not a then return false end
+  before_repair("clear hand edits of " .. name)
+  a.hand = nil
+  for key, info in pairs(a.submaps or {}) do
+    if type(info) == "table" and info.hand then a.submaps[key] = nil end
+  end
+  after_repair()
+  return true
+end
+
+-- Take back the newest repair. Returns what it undid, or nil.
+function M.undo()
+  local top = table.remove(undo_stack)
+  if not top then return nil end
+  local backups = map.backups
+  load_from(top.data)
+  map.backups = backups
+  changed()
+  save_map()
+  return top.what
+end
+
+function M.undo_list()
+  local out = {}
+  for i = #undo_stack, 1, -1 do out[#out + 1] = undo_stack[i].what end
+  return out
+end
+
+-- The daily backups, newest first: {slot, day, at}.
+function M.backups()
+  local out = {}
+  for slot, info in pairs(map.backups or {}) do
+    out[#out + 1] = { slot = slot, day = info.day, at = info.at or 0 }
+  end
+  table.sort(out, function(a, b) return a.at > b.at end)
+  return out
+end
+
+-- Bring back the backup of `day` ("2026-11-30"). The map as it is now can
+-- still be had with undo. Returns true, or false and why.
+function M.restore(day)
+  local slot
+  for s, info in pairs(map.backups or {}) do
+    if info.day == day then slot = s end
+  end
+  if not slot then return false, "no backup from " .. tostring(day) end
+  local live, copy = store_file("mapper.json"), store_file("mapper-backup-" .. slot .. ".json")
+  if not (live and copy) then return false, "no store to restore into" end
+  before_repair("restore " .. day)
+  local backups = map.backups
+  store.set(build_save_data())
+  store.save()
+  if not copy_file(copy, live) then return false, "cannot read the backup" end
+  store.load()
+  local data = store.get()
+  if not data then return false, "the backup is empty" end
+  load_from(data)
+  map.backups = backups
+  changed()
+  store.set(build_save_data())
+  store.save()
+  return true
+end
+
+-- Area `name` as plain data to share: its record, rooms and learned links.
+-- Your own notes (the area's and each room's) and the monsters you saw stay
+-- out of it.
 function M.export_area(name)
   local a = map.areas[name]
   if not a then return nil end
   local out = { format = "atlas-area", version = 1, rooms = {}, links = {},
-    area = { name = name, mode = a.mode, display = a.display, notes = a.notes, rating = a.rating,
+    area = { name = name, mode = a.mode, display = a.display, rating = a.rating,
       submaps = a.submaps, hand = a.hand, first_seen = a.first_seen, last_seen = a.last_seen } }
   for id in pairs(a.rooms) do
     local r = map.rooms[id]
     out.rooms[id] = { name = r.name, exits = r.exits, connections = r.connections,
-      x = r.x, y = r.y, layer = r.layer, last_seen = r.last_seen, desc = r.desc, note = r.note,
+      x = r.x, y = r.y, layer = r.layer, last_seen = r.last_seen, desc = r.desc,
       raw_area = r.raw_area }
     if map.links[id] then out.links[id] = map.links[id] end
   end
@@ -1735,34 +1995,80 @@ function M.import_area(data)
     return nil, "not an exported area map"
   end
   local name = data.area.name
+  before_repair("import " .. name)
+  local fresh = map.areas[name] == nil
   local a = ensure_area(name)
-  a.mode = MODES[data.area.mode] and data.area.mode or "fixed"
-  a.display, a.notes, a.hand = data.area.display, data.area.notes, data.area.hand
-  a.rating = type(data.area.rating) == "table" and data.area.rating or a.rating
-  a.submaps = type(data.area.submaps) == "table" and data.area.submaps or {}
-  a.first_seen = data.area.first_seen or a.first_seen
-  a.last_seen = data.area.last_seen or a.last_seen
+  -- A new area takes the shared settings; your own area keeps yours.
+  if fresh then
+    a.mode = MODES[data.area.mode] and data.area.mode or "fixed"
+    a.display, a.hand = data.area.display, data.area.hand
+    a.submaps = type(data.area.submaps) == "table" and data.area.submaps or {}
+    a.first_seen = data.area.first_seen or a.first_seen
+    a.last_seen = data.area.last_seen or a.last_seen
+  end
+  a.rating = a.rating or (type(data.area.rating) == "table" and data.area.rating or nil)
+  local added, merged = 0, 0
   for id, r in pairs(data.rooms) do
     id = tonumber(id)
     if id and type(r) == "table" then
-      map.rooms[id] = { id = id, name = tostring(r.name or "Unknown"), area = name,
-        exits = type(r.exits) == "table" and r.exits or {},
-        connections = type(r.connections) == "table" and r.connections or {},
-        x = tonumber(r.x) or 0, y = tonumber(r.y) or 0, layer = r.layer or "default",
-        virtual = false, last_seen = tonumber(r.last_seen) or 0,
-        desc = type(r.desc) == "string" and r.desc or nil,
-        note = type(r.note) == "string" and r.note or nil,
-        raw_area = type(r.raw_area) == "string" and r.raw_area or nil }
-      file_room(id, map.rooms[id])
+      local have = map.rooms[id]
+      if have then
+        -- A room you know keeps everything of yours; it only gains exits
+        -- and a description it lacks.
+        merged = merged + 1
+        for dir, dest in pairs(type(r.connections) == "table" and r.connections or {}) do
+          if have.connections[dir] == nil and tonumber(dest) then have.connections[dir] = tonumber(dest) end
+        end
+        local known = {}
+        for _, dir in ipairs(have.exits or {}) do known[dir] = true end
+        for _, dir in ipairs(type(r.exits) == "table" and r.exits or {}) do
+          if not known[dir] then table.insert(have.exits, dir) end
+        end
+        if not have.desc and type(r.desc) == "string" then have.desc = r.desc end
+      else
+        added = added + 1
+        map.rooms[id] = { id = id, name = tostring(r.name or "Unknown"), area = name,
+          exits = type(r.exits) == "table" and r.exits or {},
+          connections = type(r.connections) == "table" and r.connections or {},
+          x = tonumber(r.x) or 0, y = tonumber(r.y) or 0, layer = r.layer or "default",
+          virtual = false, last_seen = tonumber(r.last_seen) or 0,
+          desc = type(r.desc) == "string" and r.desc or nil,
+          raw_area = type(r.raw_area) == "string" and r.raw_area or nil }
+        file_room(id, map.rooms[id])
+      end
     end
   end
+  -- Learned links join yours; one you already have (same room, same
+  -- command) is kept as it is.
   for from, list in pairs(type(data.links) == "table" and data.links or {}) do
     from = tonumber(from)
-    if from and type(list) == "table" then map.links[from] = list end
+    if from and type(list) == "table" then
+      map.links[from] = map.links[from] or {}
+      for _, l in ipairs(list) do
+        local dup = false
+        for _, mine in ipairs(map.links[from]) do
+          if mine.to == l.to and mine.command == l.command then dup = true end
+        end
+        if not dup and type(l) == "table" and tonumber(l.to) and type(l.command) == "string" then
+          table.insert(map.links[from], { to = tonumber(l.to), command = l.command,
+            kind = l.kind, boot = l.boot, learned_at = l.learned_at, fails = 0 })
+        end
+      end
+      if #map.links[from] == 0 then map.links[from] = nil end
+    end
   end
   changed()
   save_map()
-  return name
+  return name, added, merged
+end
+
+-- Every area as one shared file's data.
+function M.export_all()
+  local out = { format = "atlas-areas", version = 1, areas = {} }
+  for _, name in ipairs(M.areas()) do
+    out.areas[#out.areas + 1] = M.export_area(name)
+  end
+  return out
 end
 
 -- The mode `area` looks like it needs, and why. The player confirms it.

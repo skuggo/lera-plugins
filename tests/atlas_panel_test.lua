@@ -268,5 +268,39 @@ check("the_title_uses_your_own_name_for_the_area", atlas.breadcrumb() == "Old To
 town.display = nil
 atlas.unpin()
 
+-- Repairs: the commands hand the right room to mapper's repairs.
+local calls = {}
+fake_mapper.forget_room = function(id) calls[#calls + 1] = "forget " .. id; return true end
+fake_mapper.move_rooms = function(ids, area) calls[#calls + 1] = "move " .. #ids .. " " .. area; return #ids end
+fake_mapper.room_group = function(id) return { 1, 2, 3 } end
+fake_mapper.forget_exit = function(id, dir) calls[#calls + 1] = "exit " .. id .. " " .. dir; return true end
+fake_mapper.undo = function() calls[#calls + 1] = "undo"; return "forget room Inn" end
+fake_mapper.backups = function() return { { slot = 2, day = "2026-11-30", at = 1 } } end
+fake_mapper.restore = function(day) calls[#calls + 1] = "restore " .. day; return true end
+fake_mapper.checkpoint = function() end
+fake_mapper.clear_hand = function(a) calls[#calls + 1] = "hand " .. a; return true end
+atlas.room_details(3)
+said = atlas.command("room forget")
+check("room_forget_takes_the_right_clicked_room", calls[#calls] == "forget 3"
+  and said:find("forgot Inn", 1, true))
+atlas.room_details(2)
+atlas.command("room move Old Town group")
+check("room_move_group_moves_the_group", calls[#calls] == "move 3 Old Town")
+atlas.command("room move Back Alley")
+check("room_move_moves_one_room", calls[#calls] == "move 1 Back Alley")
+atlas.command("room exit north forget")
+check("room_exit_forget", calls[#calls] == "exit 2 north")
+check("undo_says_what_it_undid", atlas.command("undo") == "[atlas] undid: forget room Inn")
+check("backups_lists_the_days", atlas.command("backups"):find("2026-11-30", 1, true) ~= nil)
+atlas.command("restore 2026-11-30")
+check("restore_asks_mapper", calls[#calls] == "restore 2026-11-30")
+atlas.pin("Town", nil)
+check("relayout_lays_out_afresh", atlas.command("relayout"):find("laid out afresh", 1, true) ~= nil)
+atlas.command("relayout hand")
+check("relayout_hand_clears_hand_edits", calls[#calls] == "hand Town")
+check("check_says_when_all_is_well", atlas.command("check"):find("no problems", 1, true) ~= nil,
+  atlas.command("check"))
+atlas.unpin()
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
