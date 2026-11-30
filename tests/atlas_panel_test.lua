@@ -260,5 +260,13 @@ check("rating_asks_the_game", sent[#sent] == "rating")
 check("the_answer_is_kept_out_of_the_output", atlas.on_line("AREA RATING -> Easy as Pie") == nil)
 check("other_lines_go_through_while_asking", atlas.on_line("Bob says: hi") == "Bob says: hi")
 
+town.display = "Old Town"
+atlas.unpin()
+atlas.pin("Town", nil)
+check("the_title_uses_your_own_name_for_the_area", atlas.breadcrumb() == "Old Town",
+  atlas.breadcrumb())
+town.display = nil
+atlas.unpin()
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

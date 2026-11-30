@@ -64,6 +64,15 @@ end
 
 -- Rooms whose Room.Info names no area are kept together under this name.
 local UNGROUPED = "Ungrouped"
+-- Area names the game gives rooms that set none ("Unknown" is room.c's
+-- default). Every wizard's workroom and castle reports it, so as one area
+-- it is a heap of unrelated places. Each connected group of such rooms is
+-- its own area instead, "Unknown: <a room's name>"; room.raw_area keeps
+-- the name the game gave.
+local GENERIC_AREAS = { unknown = true }
+local function is_generic(area)
+  return type(area) == "string" and GENERIC_AREAS[area:lower()] == true
+end
 -- How an area is mapped. fixed: learn and keep. grid: VR areas, strict grid
 -- layout. per_boot: rooms change between reboots. dont_map: record nothing.
 local MODES = { fixed = true, grid = true, per_boot = true, dont_map = true }
@@ -217,6 +226,7 @@ local function save_map()
       layer = room.layer,
       virtual = room.virtual,
       last_seen = room.last_seen,
+      raw_area = room.raw_area,
       desc = room.desc,
       desc_at = room.desc_at,
       seen = room.seen,
@@ -226,6 +236,62 @@ local function save_map()
 
   store.set(save_data)
   store.save()
+end
+
+-- A save from before generic areas were split: each connected group of
+-- rooms still filed under a generic name becomes its own area, named after
+-- its waypoint room if it has one, else its best-connected room (lowest id
+-- on a tie). The generic area's own record goes.
+local function split_saved_generic()
+  local pending, wp_rooms = {}, {}
+  for _, id in pairs(map.waypoints or {}) do
+    if type(id) == "number" then wp_rooms[id] = true end
+  end
+  for id, room in pairs(map.rooms) do
+    if is_generic(room.area) and not room.raw_area then pending[id] = room.area end
+  end
+  -- Links both ways between rooms of the same generic name.
+  local near = {}
+  for id, raw in pairs(pending) do
+    for _, dest in pairs(map.rooms[id].connections or {}) do
+      if pending[dest] == raw then
+        near[id] = near[id] or {}
+        near[dest] = near[dest] or {}
+        table.insert(near[id], dest)
+        table.insert(near[dest], id)
+      end
+    end
+  end
+  local ids = {}
+  for id in pairs(pending) do ids[#ids + 1] = id end
+  table.sort(ids)
+  local done, raws = {}, {}
+  for _, start in ipairs(ids) do
+    if not done[start] then
+      local raw = pending[start]
+      raws[raw] = true
+      local group, queue, head = {}, { start }, 1
+      done[start] = true
+      while queue[head] do
+        local id = queue[head]
+        head = head + 1
+        group[#group + 1] = id
+        for _, n in ipairs(near[id] or {}) do
+          if not done[n] then done[n] = true; queue[#queue + 1] = n end
+        end
+      end
+      local anchor, best = nil, -1
+      for _, id in ipairs(group) do
+        local score = (wp_rooms[id] and 1000 or 0) + #(near[id] or {})
+        if score > best or (score == best and id < anchor) then anchor, best = id, score end
+      end
+      local name = raw .. ": " .. map.rooms[anchor].name
+      for _, id in ipairs(group) do
+        map.rooms[id].area, map.rooms[id].raw_area = name, raw
+      end
+    end
+  end
+  for raw in pairs(raws) do map.areas[raw] = nil end
 end
 
 local function load_map()
@@ -252,6 +318,7 @@ local function load_map()
           layer = room.layer or "default",
           virtual = room.virtual or false,
           last_seen = room.last_seen or 0,
+          raw_area = type(room.raw_area) == "string" and room.raw_area or nil,
           desc = type(room.desc) == "string" and room.desc or nil,
           desc_at = tonumber(room.desc_at),
           seen = type(room.seen) == "table" and room.seen or nil,
@@ -306,6 +373,8 @@ local function load_map()
       end
     end
   end
+
+  split_saved_generic()
 
   -- Group rooms into areas. An area a v1 save never stored spans the visits
   -- of its rooms.
@@ -475,6 +544,37 @@ local function room_signature(room)
 end
 
 -- Core room processing logic - called when we detect a room change
+-- The area a room the game files under generic area `raw` belongs to: the
+-- one it already has, else the group of the room you came from or of a
+-- known neighbour in the same generic area, else a new group named after it.
+local function split_area(rid, name, raw, destinations)
+  local known = map.rooms[rid]
+  if known and known.raw_area == raw and known.area then return known.area end
+  -- The room you came from counts only through an exit between the two
+  -- (either way) or a learned link: a teleport or a summon joins nothing.
+  local prev = map.current_room_id and map.rooms[map.current_room_id]
+  local joined = false
+  if prev then
+    for _, dest in pairs(prev.connections or {}) do if dest == rid then joined = true end end
+    for _, dest in pairs(destinations or {}) do if dest == prev.id then joined = true end end
+    for _, l in ipairs(map.links[prev.id] or {}) do if l.to == rid then joined = true end end
+    -- A command you just typed moved you: a hidden way, not learned yet.
+    if pending and not pending.several and pending.from == prev.id
+        and lera.time() - pending.at <= LEARN_WINDOW then
+      joined = true
+    end
+  end
+  if joined and prev.raw_area == raw and prev.area then return prev.area end
+  local dests = {}
+  for _, dest in pairs(destinations or {}) do dests[#dests + 1] = dest end
+  table.sort(dests)
+  for _, dest in ipairs(dests) do
+    local n = map.rooms[dest]
+    if n and n.raw_area == raw and n.area then return n.area end
+  end
+  return raw .. ": " .. name
+end
+
 local function process_room(rid, name, exits, destinations, area)
   if not rid or rid == 0 then return end
   -- Room.Info with a blank area names no area.
@@ -495,6 +595,10 @@ local function process_room(rid, name, exits, destinations, area)
   name = name:gsub("%s*%([^)]*%)%s*$", "")
   -- Collapse multiple spaces into single space and trim
   name = name:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+
+  -- A generic area name ("Unknown") becomes the room's own group.
+  local raw_area = is_generic(area) and area or nil
+  if raw_area then area = split_area(rid, name, raw_area, destinations) end
 
   -- The room's area decides whether it is recorded at all. Room.Info that
   -- names no area keeps the area an earlier visit learned.
@@ -529,11 +633,13 @@ local function process_room(rid, name, exits, destinations, area)
       layer = map.current_layer,
       virtual = false,
       last_seen = lera.time(),
+      raw_area = raw_area,
     }
     map.rooms[rid] = room
   else
     room.name = name
     if area then room.area = area end
+    if area then room.raw_area = raw_area end
     room.last_seen = lera.time()
   end
 
@@ -1614,7 +1720,8 @@ function M.export_area(name)
   for id in pairs(a.rooms) do
     local r = map.rooms[id]
     out.rooms[id] = { name = r.name, exits = r.exits, connections = r.connections,
-      x = r.x, y = r.y, layer = r.layer, last_seen = r.last_seen, desc = r.desc, note = r.note }
+      x = r.x, y = r.y, layer = r.layer, last_seen = r.last_seen, desc = r.desc, note = r.note,
+      raw_area = r.raw_area }
     if map.links[id] then out.links[id] = map.links[id] end
   end
   return out
@@ -1644,7 +1751,8 @@ function M.import_area(data)
         x = tonumber(r.x) or 0, y = tonumber(r.y) or 0, layer = r.layer or "default",
         virtual = false, last_seen = tonumber(r.last_seen) or 0,
         desc = type(r.desc) == "string" and r.desc or nil,
-        note = type(r.note) == "string" and r.note or nil }
+        note = type(r.note) == "string" and r.note or nil,
+        raw_area = type(r.raw_area) == "string" and r.raw_area or nil }
       file_room(id, map.rooms[id])
     end
   end

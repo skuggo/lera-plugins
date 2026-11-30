@@ -177,7 +177,10 @@ function M.breadcrumb()
     table.insert(parts, 1, l.submaps[sub].label)
     sub = l.submaps[sub].parent
   end
-  table.insert(parts, 1, shown.area)
+  -- Your own name for the area ('/atlas name') when it has one.
+  local m = mapper()
+  local a = m and m.get_area and m.get_area(shown.area)
+  table.insert(parts, 1, a and a.display or shown.area)
   return table.concat(parts, " > ")
 end
 
@@ -856,7 +859,9 @@ local function register_command()
       .. "top view. 'go' walks by map to a waypoint or place; 'place' makes the room you "
       .. "stand in (or a waypoint's) a speedwalk place. 'forget' drops an area's map; "
       .. "'export' and 'import' share one as a file. 'mode' shows or sets how the area you "
-      .. "are in is mapped; 'note' and 'name' label it; 'roomnote' notes the room you last "
+      .. "are in is mapped; 'note' and 'name' label it (rooms the game files under "
+      .. "'Unknown' are split into one area per connected group: 'name' gives one a name "
+      .. "of your own); 'roomnote' notes the room you last "
       .. "right-clicked (or stand in); 'rating' asks the game the area's rating again; "
       .. "'sort' orders the library by last visit, rating or name; "
       .. "'submap' puts the room you stand in "
