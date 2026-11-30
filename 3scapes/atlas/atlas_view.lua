@@ -274,7 +274,8 @@ local function draw_borders(rect, cam, l, m, area, submap, hover)
         -- The name once per area, and on every border the pointer is on.
         if not named[other] or hover == id then
           named[other] = true
-          local text = "> " .. other
+          local oa = m.get_area and m.get_area(other)
+          local text = "> " .. (oa and oa.display or other)
           label(rect, ex, ey, text, { color = colour })
           hits[#hits + 1] = { x = ex + 1.5, y = ey, area = other }
         end
