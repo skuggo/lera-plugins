@@ -163,7 +163,7 @@ local function show_status()
 end
 
 local CRAFT_USAGE = "/craft [overview | inventory | skills | buildings | refinery | production "
-  .. "| automation | storage | recipes [search] | market | status]"
+  .. "| automation | storage [set <setting> <value>] | recipes [search] | market | status]"
 
 local function dispatch(args)
   local word = tostring(args or ""):match("^%s*(%S*)"):lower()
@@ -175,6 +175,17 @@ local function dispatch(args)
   end
   if word == "status" then
     show_status()
+    return
+  end
+  -- '/craft storage set <setting> <value>': a typed keeper setting.
+  local name, value = tostring(args or ""):match("^%s*storage%s+set%s+(%S+)%s*(.*)$")
+  if name then
+    local ok, msg = keeper.set_number(name, value)
+    buffer.color_print(nil, ok and "DAA520" or "FF6060", msg)
+    if ok then
+      storage_page.save()
+      if popup_open then ui.dirty() end
+    end
     return
   end
   for _, p in ipairs(window.PAGES) do

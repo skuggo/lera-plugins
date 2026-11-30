@@ -41,15 +41,31 @@ end
 
 local function rate(n) return pagelib.fmt_num(math.floor(n + 0.5)) .. "/h" end
 
--- A menu whose items change one keeper setting.
+-- Puts a command on the input line for the player to finish (tests replace it).
+M.prefill = function(text) input.set_text(text) end
+
+-- A menu whose items change one keeper setting: the preset values (those
+-- the start/target rule allows), then one to type any value.
 local function choice(title, key, values, suffix)
-  local items = {}
-  for _, v in ipairs(values) do
-    items[#items + 1] = { label = tostring(v) .. (suffix or ""),
-      value = { activate = function() keeper.set(key, v); M.save() end } }
+  local items, set = {}, keeper.settings()
+  local function pick(v)
+    return { activate = function()
+      local ok, msg = keeper.set_number(key, v)
+      if ok then M.save() else M.tell(msg) end
+    end }
   end
+  for _, v in ipairs(values) do
+    local allowed = not (key == "start" and v <= set.target)
+      and not (key == "target" and v >= set.start)
+    if allowed then items[#items + 1] = { label = tostring(v) .. (suffix or ""), value = pick(v) } end
+  end
+  items[#items + 1] = { label = "Type a value...",
+    value = { activate = function() M.prefill("/craft storage set " .. key .. " ") end } }
   return { title = title, items = items }
 end
+
+-- Messages to the player (tests replace it).
+M.tell = function(text) buffer.color_print(nil, "DAA520", text) end
 
 local function toggle(key)
   return function()
