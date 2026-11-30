@@ -321,17 +321,27 @@ end
 
 -- Markers for the submaps entered from this map, beside the room you
 -- enter them from.
+-- Several submaps entered from one room list one under another, in label
+-- order, so their names never print over each other.
 local function draw_markers(rect, cam, l, submap)
-  local done = {}
+  local done, by_room = {}, {}
   for _, c in ipairs(l.connectors) do
     local a, b = l.rooms[c.from], l.rooms[c.to]
     if c.cross and shown(cam, a, submap) and b.submap and not done[b.submap]
         and l.submaps[b.submap] and l.submaps[b.submap].parent == submap then
       done[b.submap] = true
-      local x, y = M.project(cam, a.x + 0.5, a.y + 0.5, a.z)
-      local text = "[" .. l.submaps[b.submap].label .. "]"
-      label(rect, x, y, text, { color = COLOR.marker })
-      hits[#hits + 1] = { x = x + #text / 2, y = y + 0.5, submap = b.submap }
+      by_room[c.from] = by_room[c.from] or {}
+      table.insert(by_room[c.from], b.submap)
+    end
+  end
+  for from, subs in pairs(by_room) do
+    local a = l.rooms[from]
+    table.sort(subs, function(p, q) return l.submaps[p].label < l.submaps[q].label end)
+    local x, y = M.project(cam, a.x + 0.5, a.y + 0.5, a.z)
+    for i, key in ipairs(subs) do
+      local text = "[" .. l.submaps[key].label .. "]"
+      label(rect, x, y + i - 1, text, { color = COLOR.marker })
+      hits[#hits + 1] = { x = x + #text / 2, y = y + i - 1 + 0.5, submap = key }
     end
   end
 end
