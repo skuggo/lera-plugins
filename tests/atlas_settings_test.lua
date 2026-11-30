@@ -166,12 +166,19 @@ check("borders_off_hides_the_area_name", not labels():find("Forest", 1, true))
 settings.set("borders", true)
 settings.set("neighbours", true)
 
+-- Waypoint rooms are coloured; the setting turns the colour off.
+local function lid_red(id)
+  for _, d in ipairs(stubs.drawn("polygon")) do
+    if d.opts.room == id and d.opts.face == "top" then return d.opts.color.r end
+  end
+end
 settings.set("waypoints", false)
 draw()
-check("waypoints_off_hides_waypoint_names", not labels():find("*home", 1, true))
+check("waypoints_off_draws_the_room_plain", lid_red(2) == 96, lid_red(2))
 settings.set("waypoints", true)
 draw()
-check("waypoints_on_shows_them", labels():find("*home", 1, true) ~= nil)
+check("waypoints_on_colours_the_room", lid_red(2) == 70, lid_red(2))
+check("waypoint_names_are_never_labelled", not labels():find("*home", 1, true))
 settings.set("stairs", false)
 draw()
 check("stairs_off_hides_stair_marks", not labels():find("^", 1, true))

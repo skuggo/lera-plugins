@@ -75,6 +75,10 @@ local COLOR = {
   east = { r = 120, g = 210, b = 120, a = 255 },
   up = { r = 120, g = 170, b = 240, a = 255 },
   path = { r = 120, g = 230, b = 140, a = 230 },
+  -- Rooms with a waypoint, a speedwalk place, or both: coloured, not labelled.
+  waypoint = { r = 70, g = 175, b = 170, a = 255 },
+  place = { r = 150, g = 110, b = 200, a = 255 },
+  both = { r = 105, g = 140, b = 200, a = 255 },
 }
 
 -- The details strip's colour for each kind of line (atlas_hover's keys).
@@ -282,6 +286,25 @@ local function draw_borders(rect, cam, l, m, area, submap, hover)
   return border
 end
 
+-- "waypoint home, place .bank": the waypoints of room `id` (from mapper)
+-- and the places `marks` (the panel's ".name" labels) pins to it; nil when
+-- none.
+function M.room_marks(m, id, marks)
+  local wps = {}
+  for _, wp in ipairs(m and m.list_waypoints and m.list_waypoints() or {}) do
+    if wp.room_id == id and not wp.place then wps[#wps + 1] = wp.name end
+  end
+  table.sort(wps)
+  local parts = {}
+  if #wps > 0 then parts[#parts + 1] = (#wps == 1 and "waypoint " or "waypoints ") .. table.concat(wps, ", ") end
+  if marks and marks[id] then
+    local places = {}
+    for p in marks[id]:gmatch("%S+") do places[#places + 1] = p end
+    parts[#parts + 1] = (#places == 1 and "place " or "places ") .. table.concat(places, ", ")
+  end
+  return #parts > 0 and table.concat(parts, "; ") or nil
+end
+
 -- The colour for details line kind `key` (atlas_hover's colour keys).
 function M.colour(key)
   return HOVER_COLOUR[key] or HOVER_COLOUR.text
@@ -405,16 +428,16 @@ function M.draw(rect, area, submap, cam, opts)
     if a.depth ~= b.depth then return a.depth < b.depth end
     return a.id < b.id
   end)
-  local marks = {}
-  local wps = want("waypoints") and m.list_waypoints and m.list_waypoints() or {}
-  for _, wp in ipairs(wps) do
-    -- Places come in opts.marks from the panel; label waypoints only.
-    if not wp.place then
-      marks[wp.room_id] = (marks[wp.room_id] and marks[wp.room_id] .. " " or "") .. "*" .. wp.name
+  -- Waypoint and place rooms are coloured; their names show in the details
+  -- strip when pointed at (M.room_marks).
+  local kinds = {}
+  if want("waypoints") then
+    for _, wp in ipairs(m.list_waypoints and m.list_waypoints() or {}) do
+      if not wp.place then kinds[wp.room_id] = (kinds[wp.room_id] == "place") and "both" or "waypoint" end
     end
-  end
-  for id, label in pairs(want("waypoints") and opts.marks or {}) do
-    marks[id] = (marks[id] and marks[id] .. " " or "") .. label
+    for id in pairs(opts.marks or {}) do
+      kinds[id] = (kinds[id] == "waypoint" or kinds[id] == "both") and "both" or "place"
+    end
   end
   -- Stairs: "^" up, "v" down, so floors stacked in the top view show.
   local stairs = {}
@@ -434,12 +457,10 @@ function M.draw(rect, area, submap, cam, opts)
     -- Off the pane: nothing to draw, and the scene's room is better spent.
     if cx > -margin and cx < rw + margin and cy > -margin and cy < rh + margin then
       draw_box(rect, cam, o.id, o.r.x, o.r.y, o.r.z,
-        o.id == opts.current and COLOR.current or COLOR.room, border[o.id] and rim or nil)
+        o.id == opts.current and COLOR.current or COLOR[kinds[o.id] or "room"],
+        border[o.id] and rim or nil)
       hits[#hits + 1] = { x = cx, y = cy, room = o.id }
       local pointed = o.id == opts.hover
-      if marks[o.id] and (close or pointed) then
-        label(rect, cx + 1, cy - 1, marks[o.id], { color = COLOR.marker })
-      end
       if want("stairs") and stairs[o.id] and (close or pointed) then
         label(rect, cx + BOX * cam.zoom, cy - 1, stairs[o.id], { color = COLOR.label })
       end

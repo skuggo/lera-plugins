@@ -130,6 +130,7 @@ function M.lines(m, id, opts)
     add(out, (room.name or "?"):sub(1, w), "title")
     add(out, area_name:sub(1, w), "muted")
   end
+  if opts.marks then add(out, ("Marked: " .. opts.marks):sub(1, w), "route") end
   if room.desc then
     add_wrapped(out, room.desc, "text", opts.desc_lines or DESC_LINES, w)
   else
