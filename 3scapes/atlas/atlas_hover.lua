@@ -1,4 +1,5 @@
--- atlas_hover: what the box beside the room under the pointer says.
+-- atlas_hover: what the details strip under the map says about a room (the
+-- one under the pointer, else the one you stand in).
 --
 -- Name and area, the description the mapper read from the game's text
 -- (wrapped, at most DESC_LINES lines), the exits with the ones never walked
@@ -44,11 +45,12 @@ local function add(out, text, colour)
   out[#out + 1] = { text = text, colour = colour or "text" }
 end
 
-local function add_wrapped(out, text, colour, most)
-  local lines = M.wrap(text, TEXT_W)
+local function add_wrapped(out, text, colour, most, w)
+  w = w or TEXT_W
+  local lines = M.wrap(text, w)
   for i, l in ipairs(lines) do
     if most and i > most then
-      out[#out].text = out[#out].text:sub(1, TEXT_W - 3) .. "..."
+      out[#out].text = out[#out].text:sub(1, w - 3) .. "..."
       break
     end
     add(out, l, colour)
@@ -96,28 +98,48 @@ local function seen_text(room, now)
   return "Seen: " .. table.concat(parts, ", ")
 end
 
--- The box's lines for room `id`. opts.now is the time, opts.current the
--- room you stand in, opts.route the way there (atlas_route.find's result,
--- false when there is none, nil when not worked out).
+-- The lines for room `id`. opts.now is the time, opts.current the room you
+-- stand in, opts.route the way there (atlas_route.find's result, false when
+-- there is none, nil when not worked out), opts.width the line width and
+-- opts.desc_lines how many lines the description may take.
 function M.lines(m, id, opts)
   opts = opts or {}
   local room = m and m.get_room(id)
   if not room then return {} end
+  local w = opts.width or TEXT_W
   local now = opts.now or 0
   local out = {}
-  add(out, (room.name or "?"):sub(1, TEXT_W), "title")
   local area = m.get_area and room.area and m.get_area(room.area)
   local area_name = area and area.display or room.area or "Ungrouped"
-  add(out, area_name:sub(1, TEXT_W), "muted")
+  if opts.width then
+    -- A wide strip: name, area and where you stand to it on one line, so
+    -- nothing that matters falls off the bottom.
+    local where
+    if id == opts.current then where = "you are here"
+    elseif opts.route then
+      local steps = #opts.route.steps
+      where = "click to walk: " .. steps .. (steps == 1 and " step" or " steps")
+    elseif opts.route == false then where = "no known way there"
+    end
+    if (room.last_seen or 0) > 0 and id ~= opts.current then
+      where = (where and where .. ", " or "") .. "last here " .. M.ago(now - room.last_seen)
+    end
+    add(out, ((room.name or "?") .. "  -  " .. area_name
+      .. (where and ("   (" .. where .. ")") or "")):sub(1, w), "title")
+  else
+    add(out, (room.name or "?"):sub(1, w), "title")
+    add(out, area_name:sub(1, w), "muted")
+  end
   if room.desc then
-    add_wrapped(out, room.desc, "text", DESC_LINES)
+    add_wrapped(out, room.desc, "text", opts.desc_lines or DESC_LINES, w)
   else
     add(out, "No description yet: look here to record it.", "muted")
   end
-  add_wrapped(out, exits_text(m, room), "text")
+  add_wrapped(out, exits_text(m, room), "text", nil, w)
   local seen = seen_text(room, now)
-  if seen then add_wrapped(out, seen, "monster", 2) end
-  if room.note then add_wrapped(out, "Note: " .. room.note, "note", 3) end
+  if seen then add_wrapped(out, seen, "monster", 2, w) end
+  if room.note then add_wrapped(out, "Note: " .. room.note, "note", 3, w) end
+  if opts.width then return out end
   if id == opts.current then
     add(out, "You are here.", "here")
   else

@@ -77,10 +77,7 @@ local COLOR = {
   path = { r = 120, g = 230, b = 140, a = 230 },
 }
 
--- The hover box: its background, frame and the colour of each kind of line
--- (atlas_hover's colour keys).
-local BOX_BG = { r = 18, g = 22, b = 30, a = 235 }
-local BOX_FRAME = { r = 120, g = 135, b = 160, a = 255 }
+-- The details strip's colour for each kind of line (atlas_hover's keys).
 local HOVER_COLOUR = {
   title = { r = 240, g = 225, b = 160, a = 255 },
   muted = { r = 150, g = 155, b = 165, a = 255 },
@@ -285,6 +282,11 @@ local function draw_borders(rect, cam, l, m, area, submap, hover)
   return border
 end
 
+-- The colour for details line kind `key` (atlas_hover's colour keys).
+function M.colour(key)
+  return HOVER_COLOUR[key] or HOVER_COLOUR.text
+end
+
 -- The way a click would walk, from where you stand to the room under the
 -- pointer: a bright line through its rooms on this map.
 local function draw_path(rect, cam, l, submap, path)
@@ -298,61 +300,48 @@ local function draw_path(rect, cam, l, submap, path)
   end
 end
 
--- The hover box: `lines` ({text, colour}) in a framed panel beside the
--- point (x, y), kept inside the pane.
-local function draw_hover(rect, x, y, lines, width)
-  if #lines == 0 then return end
-  local rw = type(rect.w) == "function" and rect:w() or rect.w
-  local rh = type(rect.h) == "function" and rect:h() or rect.h
-  local w, h = width, #lines + 2
-  local bx, by = x + 2, y - 1
-  if bx + w > rw then bx = x - 2 - w end
-  bx = math.max(0, math.min(bx, rw - w))
-  by = math.max(0, math.min(by, rh - h))
-  ui.polygon(rect, { bx, by, bx + w, by, bx + w, by + h, bx, by + h }, { color = BOX_BG })
-  local corners = { bx, by, bx + w, by, bx + w, by + h, bx, by + h }
-  for i = 1, 7, 2 do
-    local j = i + 2 > 8 and 1 or i + 2
-    ui.line(rect, corners[i], corners[i + 1], corners[j], corners[j + 1], { color = BOX_FRAME })
-  end
-  for i, line in ipairs(lines) do
-    ui.label(rect, bx + 2, by + i, line.text, { color = HOVER_COLOUR[line.colour] or HOVER_COLOUR.text })
-  end
-  return bx, by
-end
-
--- Markers for the submaps entered from this map, beside the room you
--- enter them from.
--- The submaps entered from a room: a small framed panel beside it titled
--- "Inside", one row per submap in label order, each row clickable. Drawn
--- after the rooms and labels so nothing prints over it.
-local function draw_markers(rect, cam, l, submap)
-  local done, by_room = {}, {}
+-- The submaps entered from room `from` on map `submap`: {key, label},
+-- sorted by label.
+function M.entered_from(l, from, submap)
+  local out, done = {}, {}
   for _, c in ipairs(l.connectors) do
-    local a, b = l.rooms[c.from], l.rooms[c.to]
-    if c.cross and shown(cam, a, submap) and b.submap and not done[b.submap]
+    local b = l.rooms[c.to]
+    if c.cross and c.from == from and b and b.submap and not done[b.submap]
         and l.submaps[b.submap] and l.submaps[b.submap].parent == submap then
       done[b.submap] = true
-      by_room[c.from] = by_room[c.from] or {}
-      table.insert(by_room[c.from], b.submap)
+      out[#out + 1] = { key = b.submap, label = l.submaps[b.submap].label }
     end
   end
-  local froms = {}
-  for from in pairs(by_room) do froms[#froms + 1] = from end
+  table.sort(out, function(p, q) return p.label < q.label end)
+  return out
+end
+
+-- A small tag beside each room that leads into submaps: the submap's name
+-- when there is one (short ones), "[+N]" when there are several. A click
+-- on a single one opens it; on "[+N]" it picks the room, and the details
+-- strip lists its submaps.
+local MARKER_LABEL_MAX = 14
+local function draw_markers(rect, cam, l, submap)
+  local froms, seen_from = {}, {}
+  for _, c in ipairs(l.connectors) do
+    local a = l.rooms[c.from]
+    if c.cross and not seen_from[c.from] and shown(cam, a, submap) then
+      seen_from[c.from] = true
+      froms[#froms + 1] = c.from
+    end
+  end
   table.sort(froms)
   for _, from in ipairs(froms) do
-    local subs, a = by_room[from], l.rooms[from]
-    table.sort(subs, function(p, q) return l.submaps[p].label < l.submaps[q].label end)
-    local x, y = M.project(cam, a.x, a.y, a.z)
-    local lines, width = { { text = "Inside", colour = "muted" } }, 10
-    for _, key in ipairs(subs) do
-      local text = "> " .. l.submaps[key].label
-      lines[#lines + 1] = { text = text, colour = "title" }
-      width = math.max(width, #text + 4)
-    end
-    local bx, by = draw_hover(rect, x, y, lines, width)
-    for i, key in ipairs(subs) do
-      hits[#hits + 1] = { x = bx + width / 2, y = by + 1 + i + 0.5, submap = key, wide = width / 2 }
+    local subs = M.entered_from(l, from, submap)
+    if #subs > 0 then
+      local a = l.rooms[from]
+      local x, y = M.project(cam, a.x, a.y, a.z)
+      local one = #subs == 1 and #subs[1].label <= MARKER_LABEL_MAX
+      local text = one and ("[" .. subs[1].label .. "]") or ("[+" .. #subs .. "]")
+      local tx = x + BOX * cam.zoom + 0.6
+      label(rect, tx, y - 0.5, text, { color = COLOR.marker })
+      hits[#hits + 1] = { x = tx + #text / 2, y = y, submap = one and subs[1].key or nil,
+        entry = not one and from or nil }
     end
   end
 end
@@ -464,21 +453,16 @@ function M.draw(rect, area, submap, cam, opts)
       end
     end
   end
+  draw_markers(rect, cam, l, submap)
   draw_compass(rect, cam)
   for _, a in ipairs(labels) do ui.label(a[1], a[2], a[3], a[4], a[5]) end
   labels = {}
-  draw_markers(rect, cam, l, submap)
-  -- The hover box last, over everything.
-  if opts.hover_lines and opts.hover and l.rooms[opts.hover] then
-    local r = l.rooms[opts.hover]
-    local hx, hy = M.project(cam, r.x, r.y, r.z)
-    draw_hover(rect, hx, hy, opts.hover_lines, opts.hover_width or 46)
-  end
   return true
 end
 
 -- What the last draw put under pane cell (px, py): a room id, a submap
--- name, {area = name} for a border's area name, or nil.
+-- name, {area = name} for a border's area name, {entry = room} for a
+-- room's "[+N]" submap tag, or nil.
 function M.pick(px, py)
   local best, best_d = nil, PICK_RADIUS
   for _, h in ipairs(hits) do
@@ -491,7 +475,8 @@ function M.pick(px, py)
     end
     local d = math.sqrt(dx * dx + dy * dy)
     if d <= best_d then
-      best, best_d = h.room or h.submap or (h.area and { area = h.area }), d
+      best, best_d = h.room or h.submap or (h.area and { area = h.area })
+        or (h.entry and { entry = h.entry }), d
     end
   end
   return best
