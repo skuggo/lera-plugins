@@ -8,7 +8,7 @@ local M = {}
 
 M.WIDTH = 30
 
-local NAME_TEXT = { hover = "where you are", all = "all, zoomed in", off = "off" }
+local NAME_TEXT = { hover = "where you point", all = "all, zoomed in", off = "off" }
 
 local ROWS = {
   { key = "names", label = "Room names" },

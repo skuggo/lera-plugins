@@ -206,7 +206,6 @@ local function build_save_data()
     links = saved_links,
     boot = map.boot,
     boot_end = map.boot_end,
-    backups = map.backups,
   }
   -- Area membership is not saved: it is rebuilt from each room's area.
   for name, a in pairs(map.areas) do
@@ -238,43 +237,8 @@ local function build_save_data()
   return save_data
 end
 
--- Daily backups: before the first save of a day, the file as it stands is
--- copied aside, one file per weekday (the sandbox cannot delete files, so
--- seven slots are reused): mapper-backup-<1..7>.json beside mapper.json.
--- map.backups[slot] = {day, at} lists them.
-local function store_file(name)
-  local dir = has_store and store.path and store.path()
-  return dir and (dir .. "/" .. name) or nil
-end
-
-local function copy_file(from, to)
-  local f = io.open(from, "rb")
-  if not f then return false end
-  local data = f:read("*a")
-  f:close()
-  local g = io.open(to, "wb")
-  if not g then return false end
-  g:write(data)
-  g:close()
-  return true
-end
-
-local function maybe_backup()
-  if not (os and os.date) then return end
-  local day = os.date("%Y-%m-%d", lera.time())
-  local slot = tonumber(os.date("%w", lera.time())) + 1
-  map.backups = map.backups or {}
-  local have = map.backups[slot]
-  if have and have.day == day then return end
-  local live, copy = store_file("mapper.json"), store_file("mapper-backup-" .. slot .. ".json")
-  if live and copy and copy_file(live, copy) then
-    map.backups[slot] = { day = day, at = lera.time() }
-  end
-end
-
 local function save_map()
   if not has_store then return end
-  maybe_backup()
   store.set(build_save_data())
   store.save()
 end
@@ -347,11 +311,6 @@ end
 -- Rebuild the map from saved data (the store's, an undo copy, a backup).
 load_from = function(data)
   generation = generation + 1
-  -- A JSON round trip can turn the slot numbers into strings.
-  map.backups = {}
-  for slot, info in pairs(type(data.backups) == "table" and data.backups or {}) do
-    if tonumber(slot) and type(info) == "table" then map.backups[tonumber(slot)] = info end
-  end
 
   map.rooms = {}
   if data.rooms then
@@ -1762,7 +1721,7 @@ function M.forget_area(name)
 end
 
 --------------------------------------------------------------------------------
--- Repairs: forget a room or an exit, move rooms between areas, undo, backups
+-- Repairs: forget a room or an exit, move rooms between areas, undo
 --------------------------------------------------------------------------------
 
 -- Each repair keeps a copy of the map first; undo takes the newest back.
@@ -1918,9 +1877,7 @@ end
 function M.undo()
   local top = table.remove(undo_stack)
   if not top then return nil end
-  local backups = map.backups
   load_from(top.data)
-  map.backups = backups
   changed()
   save_map()
   return top.what
@@ -1932,39 +1889,20 @@ function M.undo_list()
   return out
 end
 
--- The daily backups, newest first: {slot, day, at}.
-function M.backups()
-  local out = {}
-  for slot, info in pairs(map.backups or {}) do
-    out[#out + 1] = { slot = slot, day = info.day, at = info.at or 0 }
-  end
-  table.sort(out, function(a, b) return a.at > b.at end)
-  return out
+-- The whole map as plain data, a copy (the atlas keeps daily backups of
+-- it in its own store: the plugin sandbox has no file access).
+function M.save_data()
+  return deep_copy(build_save_data())
 end
 
--- Bring back the backup of `day` ("2026-11-30"). The map as it is now can
--- still be had with undo. Returns true, or false and why.
-function M.restore(day)
-  local slot
-  for s, info in pairs(map.backups or {}) do
-    if info.day == day then slot = s end
-  end
-  if not slot then return false, "no backup from " .. tostring(day) end
-  local live, copy = store_file("mapper.json"), store_file("mapper-backup-" .. slot .. ".json")
-  if not (live and copy) then return false, "no store to restore into" end
-  before_repair("restore " .. day)
-  local backups = map.backups
-  store.set(build_save_data())
-  store.save()
-  if not copy_file(copy, live) then return false, "cannot read the backup" end
-  store.load()
-  local data = store.get()
-  if not data then return false, "the backup is empty" end
-  load_from(data)
-  map.backups = backups
+-- Bring back the map in `data` (from M.save_data). The map as it is now can
+-- still be had with undo, labelled `what`. False and why for bad data.
+function M.restore_data(data, what)
+  if type(data) ~= "table" or type(data.rooms) ~= "table" then return false, "not a saved map" end
+  before_repair(tostring(what or "restore"))
+  load_from(deep_copy(data))
   changed()
-  store.set(build_save_data())
-  store.save()
+  save_map()
   return true
 end
 

@@ -205,7 +205,7 @@ local function draw_links(rect, cam, l, submap, hover)
       end
       ui.line(rect, ax, ay, bx, by, { color = color, width = far and 1 or 1.5,
         dash = (learned or far) and 0.4 or 0 })
-      if learned and c.command and cam.zoom >= LABEL_ZOOM and want("link_labels") then
+      if learned and c.command and want("link_labels") and (hover == c.from or hover == c.to) then
         label(rect, (ax + bx) / 2, (ay + by) / 2, c.command, { color = color })
       end
     end
@@ -240,7 +240,7 @@ end
 -- the area's name once per neighbouring area, clickable. Returns the set
 -- of border room ids, which the caller rims in this area's colour.
 local function draw_borders(rect, cam, l, m, area, submap, hover)
-  local border, named, taken = {}, {}, {}
+  local border, taken = {}, {}
   for _, r in pairs(l.rooms) do taken[(r.submap or "") .. ":" .. r.x .. "," .. r.y .. "," .. r.z] = true end
   local ids = {}
   for id, r in pairs(l.rooms) do
@@ -270,15 +270,11 @@ local function draw_borders(rect, cam, l, m, area, submap, hover)
             taken[spot] = true
             local faded = { r = colour.r, g = colour.g, b = colour.b, a = 140 }
             draw_box(rect, cam, dest.id, nx, ny, r.z, faded)
+            -- No name on the map: a click on the faded room opens its area,
+            -- and the details strip names it.
+            local fx, fy = M.project(cam, nx, ny, r.z)
+            hits[#hits + 1] = { x = fx, y = fy, area = other }
           end
-        end
-        -- The name once per area, and on every border the pointer is on.
-        if not named[other] or hover == id then
-          named[other] = true
-          local oa = m.get_area and m.get_area(other)
-          local text = "> " .. (oa and oa.display or other)
-          label(rect, ex, ey, text, { color = colour })
-          hits[#hits + 1] = { x = ex + 1.5, y = ey, area = other }
         end
       end
     end
@@ -339,11 +335,9 @@ function M.entered_from(l, from, submap)
   return out
 end
 
--- A small tag beside each room that leads into submaps: the submap's name
--- when there is one (short ones), "[+N]" when there are several. A click
--- on a single one opens it; on "[+N]" it picks the room, and the details
--- strip lists its submaps.
-local MARKER_LABEL_MAX = 14
+-- A small diamond beside each room that leads into submaps, no text. A
+-- click opens the submap when there is one; with several it picks the room,
+-- and the details strip lists them by name.
 local function draw_markers(rect, cam, l, submap)
   local froms, seen_from = {}, {}
   for _, c in ipairs(l.connectors) do
@@ -359,11 +353,12 @@ local function draw_markers(rect, cam, l, submap)
     if #subs > 0 then
       local a = l.rooms[from]
       local x, y = M.project(cam, a.x, a.y, a.z)
-      local one = #subs == 1 and #subs[1].label <= MARKER_LABEL_MAX
-      local text = one and ("[" .. subs[1].label .. "]") or ("[+" .. #subs .. "]")
-      local tx = x + BOX * cam.zoom + 0.6
-      label(rect, tx, y - 0.5, text, { color = COLOR.marker })
-      hits[#hits + 1] = { x = tx + #text / 2, y = y, submap = one and subs[1].key or nil,
+      -- A small diamond, no text: the strip lists the submaps by name.
+      local one = #subs == 1
+      local tx, s = x + BOX * cam.zoom + 1, 0.6
+      ui.polygon(rect, { tx, y - s, tx + s * 1.6, y, tx, y + s, tx - s * 1.6, y },
+        { color = COLOR.marker })
+      hits[#hits + 1] = { x = tx, y = y, submap = one and subs[1].key or nil,
         entry = not one and from or nil }
     end
   end
@@ -461,13 +456,13 @@ function M.draw(rect, area, submap, cam, opts)
         border[o.id] and rim or nil)
       hits[#hits + 1] = { x = cx, y = cy, room = o.id }
       local pointed = o.id == opts.hover
-      if want("stairs") and stairs[o.id] and (close or pointed) then
+      if want("stairs") and stairs[o.id] and pointed then
         label(rect, cx + BOX * cam.zoom, cy - 1, stairs[o.id], { color = COLOR.label })
       end
       -- Names: "hover" where you stand and point; "all" every room once
       -- zoomed in (the pointer's only, zoomed out); "off" none.
       local names = want("names")
-      if names ~= "off" and (o.id == opts.current or pointed or (names == "all" and close)) then
+      if names ~= "off" and (pointed or (names == "all" and close)) then
         local room = m.get_room(o.id)
         local name = room and room.name or tostring(o.id)
         label(rect, cx - #name / 2, cy + 1, name, { color = COLOR.label })

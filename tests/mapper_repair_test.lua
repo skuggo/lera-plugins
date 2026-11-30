@@ -131,17 +131,18 @@ check("moves_undone", mp.get_room(4).area == "Town" and mp.get_area("Town")
   and mp.get_area("Undercroft") == nil)
 check("undo_list_newest_first", #mp.undo_list() == 0)
 
--- ---- backups ------------------------------------------------------------------------
-check("a_backup_is_made_on_the_days_first_save", #mp.backups() == 1)
-local day = mp.backups()[1].day
-local f = io.open(dir .. "/mapper-backup-" .. mp.backups()[1].slot .. ".json")
-check("the_backup_file_exists", f ~= nil)
-if f then f:close() end
-check("a_day_without_a_backup_cannot_be_restored", select(2, mp.restore("1999-01-01")) ~= nil)
-local saved_before = stored
+-- ---- save_data and restore_data (the atlas keeps the daily copies) ----------
+local copy = mp.save_data()
 mp.forget_room(1)
-check("restore_brings_the_day_back", mp.restore(day) == true)
-check("and_undo_can_still_go_back", mp.undo() == "restore " .. day)
+check("restore_data_brings_the_copy_back",
+  mp.restore_data(copy, "restore 2026-11-30") == true and mp.get_room(1) ~= nil)
+check("and_undo_can_still_go_back", mp.undo() == "restore 2026-11-30" and mp.get_room(1) == nil)
+check("restore_data_refuses_bad_data", mp.restore_data({}, "x") == false)
+check("save_data_is_a_copy", (function()
+  local c = mp.save_data()
+  c.rooms["2"].name = "changed"
+  return mp.get_room(2).name == "Road"
+end)())
 
 -- ---- sharing ------------------------------------------------------------------------
 mp.set_room_note(2, "my secret")

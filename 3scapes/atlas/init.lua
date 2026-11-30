@@ -307,7 +307,9 @@ function M.draw_strip(sx, sy, sw, sh, cur, marks)
   end
   local l = shown.area and layout.build(shown.area)
   local subs = l and l.rooms[id] and view.entered_from(l, id, shown.submap) or {}
-  local rows = sh - 1 - (#subs > 0 and 1 or 0)
+  local leads = M.leads_to(id)
+  local links_row = #subs > 0 or #leads > 0
+  local rows = sh - 1 - (links_row and 1 or 0)
   local r = (id == hovered and settings.get("route_preview")) and route_to_hovered(cur) or nil
   local marked = view.room_marks(m, id, marks)
   local lines = hover.lines(m, id, { now = lera.time(), current = cur and cur.id, route = r,
@@ -316,19 +318,58 @@ function M.draw_strip(sx, sy, sw, sh, cur, marks)
   for i = 1, math.min(rows, #lines) do
     ui.label(rect, 1, i, lines[i].text, { color = view.colour(lines[i].colour) })
   end
-  if #subs > 0 then
+  if links_row then
     strip_sub_row = sh - 1
-    local text, at = "Inside:", 1
-    ui.label(rect, at, strip_sub_row, text, { color = view.colour("muted") })
-    at = at + #text + 2
-    for _, s in ipairs(subs) do
-      local seg = "> " .. s.label
-      if at + #seg > sw - 1 then break end
-      ui.label(rect, at, strip_sub_row, seg, { color = view.colour("title") })
-      strip_hits[#strip_hits + 1] = { x0 = at, x1 = at + #seg, key = s.key }
-      at = at + #seg + 3
+    local at = 1
+    -- One clickable row: the submaps entered here, then the areas its
+    -- exits lead into.
+    local function heading(text)
+      ui.label(rect, at, strip_sub_row, text, { color = view.colour("muted") })
+      at = at + #text + 2
+    end
+    local function segment(text, hit)
+      if at + #text > sw - 1 then return false end
+      ui.label(rect, at, strip_sub_row, text, { color = view.colour("title") })
+      hit.x0, hit.x1 = at, at + #text
+      strip_hits[#strip_hits + 1] = hit
+      at = at + #text + 3
+      return true
+    end
+    if #subs > 0 then
+      heading("Inside:")
+      for _, s in ipairs(subs) do
+        if not segment("> " .. s.label, { key = s.key }) then break end
+      end
+    end
+    if #leads > 0 then
+      if #subs > 0 then at = at + 1 end
+      heading("Leads to:")
+      for _, lt in ipairs(leads) do
+        if not segment("> " .. lt.label .. " (" .. lt.dir .. ")", { area = lt.area }) then break end
+      end
     end
   end
+end
+
+-- The areas room `id`'s exits lead into, other than its own: {area, label
+-- (your name for it, else its own), dir}, by direction.
+function M.leads_to(id)
+  local m = mapper()
+  local room = m and m.get_room(id)
+  if not room then return {} end
+  local out, seen_area = {}, {}
+  local dirs = {}
+  for dir in pairs(room.connections or {}) do dirs[#dirs + 1] = dir end
+  table.sort(dirs)
+  for _, dir in ipairs(dirs) do
+    local dest = m.get_room(room.connections[dir])
+    if dest and dest.area and dest.area ~= room.area and not seen_area[dest.area] then
+      seen_area[dest.area] = true
+      local a = m.get_area and m.get_area(dest.area)
+      out[#out + 1] = { area = dest.area, label = a and a.display or dest.area, dir = dir }
+    end
+  end
+  return out
 end
 
 -- Go up from a submap to its parent map.
@@ -376,8 +417,12 @@ local function click(fx, fy)
     if strip_sub_row and row == strip_sub_row then
       for _, s in ipairs(strip_hits) do
         if col >= s.x0 and col < s.x1 then
-          shown.submap = s.key
-          centre_on(shown.area, s.key)
+          if s.area then
+            M.pin(s.area, nil)
+          else
+            shown.submap = s.key
+            centre_on(shown.area, s.key)
+          end
           return
         end
       end
@@ -695,22 +740,16 @@ local function toggle_library(q)
   library_open = true
 end
 
--- Where /atlas export writes an area: beside the plugin's store.
-local function export_path(area)
-  local dir = (store and store.path and store.path()) or "."
-  return dir .. "/atlas-" .. area:gsub("[^%w%-_]", "_") .. ".lua"
-end
-
+-- /atlas export <area|all>: the map as one line of text, copied to the
+-- clipboard (the plugin sandbox has no file access). Paste it to a friend;
+-- '/atlas import <text>' reads it back.
 local function export_area(area)
-  -- "all": every area in one file, to share the whole map.
   local text = area == "all" and library.export_all() or library.export(area)
   if not text then return "[atlas] no map of " .. area end
-  local path = export_path(area)
-  local f = io.open(path, "w")
-  if not f then return "[atlas] cannot write " .. path end
-  f:write(text)
-  f:close()
-  return "[atlas] " .. area .. " exported to " .. path
+  if not (clipboard and clipboard.write) then return "[atlas] no clipboard here" end
+  clipboard.write(text)
+  return "[atlas] " .. area .. " copied to the clipboard (" .. #text .. " characters); "
+    .. "the other player types /atlas import and pastes it after"
 end
 
 -- The room a waypoint or ".place" names: mapper's waypoints include pinned
@@ -743,11 +782,8 @@ local function make_place(name, waypoint)
   return "[atlas] place ." .. name .. " is room " .. rid
 end
 
-local function import_file(path)
-  local f = io.open(path, "r")
-  if not f then return "[atlas] cannot read " .. path end
-  local text = f:read("*a")
-  f:close()
+-- /atlas import <text>: a map pasted from someone's /atlas export.
+local function import_text(text)
   local name, added, merged = library.import(text)
   if not name then return "[atlas] import failed: " .. tostring(added) end
   redraw()
@@ -892,7 +928,8 @@ local function handle_command(args)
   elseif cmd == "export" and rest then
     said = export_area(rest)
   elseif cmd == "import" and rest then
-    said = import_file(rest)
+    -- The pasted text, untouched by the word split.
+    said = import_text((tostring(args):gsub("^%s*import%s+", "")))
   elseif cmd == "place" and words[2] then
     said = make_place(words[2], words[3])
   elseif cmd == "mode" then
@@ -996,16 +1033,23 @@ local function handle_command(args)
     said = what and ("[atlas] undid: " .. what) or "[atlas] nothing to undo"
     redraw()
   elseif cmd == "backups" then
-    local list = mapper().backups()
+    local list = settings.backups()
     if #list == 0 then said = "[atlas] no backups yet (one is made each day you play)" else
       local lines = {}
       for _, bk in ipairs(list) do lines[#lines + 1] = "  " .. bk.day end
       said = "[atlas] backups (/atlas restore <day>):\n" .. table.concat(lines, "\n")
     end
   elseif cmd == "restore" and words[2] then
-    local ok, why = mapper().restore(words[2])
-    said = ok and ("[atlas] map restored from " .. words[2] .. "; /atlas undo goes back")
-      or ("[atlas] " .. tostring(why))
+    local found
+    for _, bk in ipairs(settings.backups()) do
+      if bk.day == words[2] then found = bk end
+    end
+    if not found then said = "[atlas] no backup from " .. words[2] .. " (/atlas backups lists them)"
+    else
+      local ok, why = mapper().restore_data(found.data, "restore " .. words[2])
+      said = ok and ("[atlas] map restored from " .. words[2] .. "; /atlas undo goes back")
+        or ("[atlas] " .. tostring(why))
+    end
     redraw()
   elseif cmd == "go" and rest then
     local rid = room_named(rest)
@@ -1028,7 +1072,8 @@ local function register_command()
       .. "sort <visit|rating|name>|room forget|room move <area> [group]|"
       .. "room exit <dir> forget|relayout [hand]|check [fix]|undo|backups|restore <day>|"
       .. "submap <name|main>|merge <a> <b>|"
-      .. "links|relink <room> <command>|unlink <room>|forget <area>|export <area>|import <file>]",
+      .. "links|relink <room> <command>|unlink <room>|forget <area>|export <area|all>|"
+      .. "import <pasted text>]",
     summary = "Area maps in 3D",
     description = "Opens the area map. 'library' lists every mapped area, 'pin' keeps one "
       .. "area on show, 'follow' goes back to the area you stand in, 'top' gives the flat "
@@ -1044,8 +1089,9 @@ local function register_command()
       .. "group) to another area, or forget where one exit leads; 'relayout' lays the area "
       .. "out afresh ('hand' also clears hand-made submaps); 'check' lists what looks wrong "
       .. "and 'check fix' mends the safe things; 'undo' takes back the last repair; "
-      .. "'backups' and 'restore' bring back a day's map; 'export all' shares every area "
-      .. "(without your notes) and 'import' merges a shared map into yours; "
+      .. "'backups' and 'restore' bring back a day's map; 'export <area|all>' copies a map "
+      .. "to the clipboard to share (without your notes) and 'import <pasted text>' "
+      .. "merges a shared one into yours; "
       .. "'submap' puts the room you stand in "
       .. "into a named submap ('main' takes it out) and 'merge' joins two; 'links' lists "
       .. "the room's learned links, 'relink' and 'unlink' fix or drop one.",
@@ -1092,8 +1138,25 @@ end
 function M.on_line(line)
   if type(line) ~= "string" or not rating.is_asking() then return line end
   local p = line:gsub("\27%[[0-9;?]*[ -/]*[@-~]", ""):gsub("\r", "")
-  if rating.on_line(p, lera.time()) then return nil end
+  -- Whatever goes wrong reading it, the line itself always goes through.
+  local ok, answer = pcall(rating.on_line, p, lera.time())
+  if not ok then
+    print("[atlas] rating: " .. tostring(answer))
+    return line
+  end
+  if answer then return nil end
   return line
+end
+
+-- Once a day, on the first move, the map as it stands is kept in the
+-- atlas's store (the last BACKUPS_KEPT days).
+function M.maybe_backup()
+  local m = mapper()
+  if not (m and m.save_data and os and os.date) then return end
+  local day = os.date("%Y-%m-%d", lera.time())
+  local have = settings.backups()[1]
+  if have and have.day == day then return end
+  settings.add_backup(day, lera.time(), m.save_data())
 end
 
 -- Room changes drive a walk in progress.
@@ -1108,6 +1171,7 @@ local function watch_rooms()
         tree.on_room(rid)
         tree.maybe_tie()
         M.maybe_ask_rating()
+        M.maybe_backup()
       end
       redraw()
     end)

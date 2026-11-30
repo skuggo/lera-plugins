@@ -78,15 +78,30 @@ end
 for _, d in ipairs(stubs.drawn("label")) do
   if d.text == "push wall" then push_label = true end
 end
-check("hidden_links_draw_dashed_with_their_command", dashed ~= nil and push_label)
+check("hidden_links_draw_dashed", dashed ~= nil)
+check("a_links_command_is_not_shown_unless_pointed_at", not push_label)
+stubs.clear()
+view.draw(rect, "Town", nil, cam, { current = 1, hover = 2 })
+local pointed_label = false
+for _, d in ipairs(stubs.drawn("label")) do
+  if d.text == "push wall" then pointed_label = true end
+end
+check("pointing_at_its_room_shows_the_command", pointed_label)
+stubs.clear()
+view.draw(rect, "Town", nil, cam, { current = 1 })
 check("last_boots_links_draw_faded", faded ~= nil)
 
-local inn_marker, home = false, false
+local inn_text, home = false, false
 for _, d in ipairs(stubs.drawn("label")) do
-  if d.text:find("Inn", 1, true) then inn_marker = true end
+  if d.text:find("Inn", 1, true) then inn_text = true end
   if d.text:find("home", 1, true) then home = true end
 end
-check("a_submap_shows_as_a_labelled_marker", inn_marker)
+local diamond = false
+for _, d in ipairs(stubs.drawn("polygon")) do
+  if not d.opts.room and #d.pts == 8 and d.opts.color.r == 240 then diamond = true end
+end
+check("a_submap_shows_as_a_small_diamond", diamond)
+check("no_submap_name_on_the_map", not inn_text)
 -- Waypoint rooms are coloured, not labelled: the market (waypoint "home")
 -- gets the waypoint colour on its lid, and no "*home" label is drawn.
 local wp_coloured = false
@@ -104,9 +119,14 @@ for _, d in ipairs(stubs.drawn("label")) do
   if d.text == "Market" then hover_named = true end
   if d.text == "^" then stairs = true end
 end
-check("the_room_you_stand_in_is_named", named)
+check("the_room_you_stand_in_is_not_named_on_the_map", not named)
 check("the_room_under_the_pointer_is_named", hover_named)
-check("a_room_with_stairs_up_is_marked", stairs)
+stubs.clear()
+view.draw(rect, "Town", nil, cam, { current = 1, hover = 1 })
+for _, d in ipairs(stubs.drawn("label")) do
+  if d.text == "^" then stairs = true end
+end
+check("pointing_at_a_room_with_stairs_marks_them", stairs)
 local last_box, first_label = 0, math.huge
 for i, d in ipairs(stubs.drawn()) do
   if d.kind == "polygon" and d.opts.room then last_box = i end

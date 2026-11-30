@@ -148,21 +148,19 @@ check("a_scrolled_library_clicks_the_row_it_shows", (atlas.showing()) == "Haughe
   and select(2, atlas.showing()) == nil)
 library.scroll(-10)
 
--- The /atlas command exports to a file beside the store and imports it.
-local dir = os.tmpname()
-os.remove(dir)
-os.execute("mkdir -p " .. dir)
-store.path = function() return dir end
+-- The /atlas command copies an export to the clipboard (one line, so it
+-- pastes into a command) and imports pasted text: the plugin sandbox has
+-- no file access.
+local copied = nil
+clipboard = { write = function(t) copied = t end }
 local said = atlas.command("export Haugheim")
-local f = io.open(dir .. "/atlas-Haugheim.lua")
-check("atlas_export_writes_a_file", f ~= nil, said)
-if f then f:close() end
+check("atlas_export_copies_to_the_clipboard", copied ~= nil and not copied:find("\n", 1, true),
+  said)
 atlas.command("forget Haugheim")
 check("atlas_forget_forgets", mp.get_area("Haugheim") == nil)
-said = atlas.command("import " .. dir .. "/atlas-Haugheim.lua")
+said = atlas.command("import " .. tostring(copied))
 check("atlas_import_reads_it_back", mp.get_room(2) ~= nil, said)
-os.remove(dir .. "/atlas-Haugheim.lua")
-os.remove(dir)
+clipboard = nil
 
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

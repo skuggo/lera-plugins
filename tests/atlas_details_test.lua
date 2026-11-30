@@ -165,6 +165,17 @@ check("no_rating_is_stored_as_such", areas.Keep.rating and areas.Keep.rating.wor
   and areas.Keep.rating.level == 40)
 check("after_the_answer_lines_go_through", rating.on_line("AREA RATING -> x", clock) == false)
 
+-- "Extreme Caution is Advised" goes on to its class lines, all kept out.
+areas.Raven = { name = "Raven", rooms = {}, mode = "fixed", submaps = {} }
+rating.ask("Raven", clock)
+check("caution_line_kept_out", rating.on_line("AREA RATING -> Extreme Caution is Advised", clock))
+check("its_class_line_kept_out_too", rating.on_line(
+  "Monster class range since inception: 45 to 279,010", clock) == true)
+check("and_the_boot_line", rating.on_line(
+  "Monster class range for this boot  : 220 to 1,425  (Average: 652)", clock) == true)
+check("caution_stored_with_its_range", areas.Raven.rating and areas.Raven.rating.low == 45
+  and areas.Raven.rating.high == 279010)
+
 -- An answer that never comes is given up.
 areas.Moor = { name = "Moor", rooms = {}, mode = "fixed", submaps = {} }
 rating.ask("Moor", clock)
@@ -223,14 +234,16 @@ fake_mapper.generation = function() return 2 end
 ui = stubs.ui()
 cam = view.camera()
 view.draw(ui.rect(0, 0, 80, 30), "Town", nil, cam, { current = 1 })
-local tags = {}
-for _, d in ipairs(stubs.drawn("label")) do
-  if d.text:sub(1, 1) == "[" then tags[#tags + 1] = d end
+local tags, texts = {}, 0
+for _, d in ipairs(stubs.drawn("polygon")) do
+  if not d.opts.room and #d.pts == 8 then tags[#tags + 1] = d end
 end
-check("several_submaps_get_one_small_tag", #tags == 1 and tags[1].text == "[+2]",
-  tags[1] and tags[1].text)
-local hit = tags[1] and view.pick(tags[1].x + 2, tags[1].y + 0.5)
-check("the_tag_picks_its_room", type(hit) == "table" and hit.entry == 2)
+for _, d in ipairs(stubs.drawn("label")) do
+  if d.text:find("Inn", 1, true) or d.text:find("Stable", 1, true) then texts = texts + 1 end
+end
+check("several_submaps_get_one_small_diamond", #tags == 1 and texts == 0, #tags)
+local hit = tags[1] and view.pick(tags[1].pts[1], tags[1].pts[4])
+check("the_diamond_picks_its_room", type(hit) == "table" and hit.entry == 2)
 local l = require("atlas_layout").build("Town")
 local subs = view.entered_from(l, 2, nil)
 check("entered_from_lists_them_in_label_order", #subs == 2 and subs[1].label == "Inn"
