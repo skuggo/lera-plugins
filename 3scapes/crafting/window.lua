@@ -14,6 +14,7 @@ local buildings_page = require("pages.buildings")
 local refinery_page = require("pages.refinery")
 local jobs_page = require("pages.jobs")
 local automation_page = require("pages.automation")
+local storage_page = require("pages.storage")
 local recipes_page = require("pages.recipes")
 local market_page = require("pages.market")
 local gear_pages = require("pages.gear")
@@ -26,6 +27,7 @@ window.PAGES = {
   { key = "refinery",  label = "Refinery",  mod = refinery_page },
   { key = "jobs",      label = "Production", mod = jobs_page },
   { key = "automation", label = "Automation", mod = automation_page },
+  { key = "storage",   label = "Storage",   mod = storage_page },
   { key = "recipes",   label = "Recipes",   mod = recipes_page },
   { key = "enchant",   label = "Enchanting", mod = gear_pages.enchant },
   { key = "masterwork", label = "Masterwork", mod = gear_pages.masterwork },
@@ -267,6 +269,10 @@ local function open_menu(menu)
       if generation ~= action_generation then return end
       if type(selection) == "table" and selection.page then
         window.set_page(selection.page)
+      elseif type(selection) == "table" and selection.activate then
+        -- A local choice (the storage keeper's settings), not a mud command.
+        selection.activate()
+        ui.dirty()
       else
         send_command(selection)
       end
