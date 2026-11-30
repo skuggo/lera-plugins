@@ -74,6 +74,21 @@ local COLOR = {
   north = { r = 235, g = 110, b = 100, a = 255 },
   east = { r = 120, g = 210, b = 120, a = 255 },
   up = { r = 120, g = 170, b = 240, a = 255 },
+  path = { r = 120, g = 230, b = 140, a = 230 },
+}
+
+-- The hover box: its background, frame and the colour of each kind of line
+-- (atlas_hover's colour keys).
+local BOX_BG = { r = 18, g = 22, b = 30, a = 235 }
+local BOX_FRAME = { r = 120, g = 135, b = 160, a = 255 }
+local HOVER_COLOUR = {
+  title = { r = 240, g = 225, b = 160, a = 255 },
+  muted = { r = 150, g = 155, b = 165, a = 255 },
+  text = { r = 220, g = 220, b = 220, a = 255 },
+  monster = { r = 235, g = 140, b = 120, a = 255 },
+  note = { r = 150, g = 210, b = 240, a = 255 },
+  here = { r = 230, g = 190, b = 60, a = 255 },
+  route = { r = 120, g = 230, b = 140, a = 255 },
 }
 
 -- A fresh camera: centred, tilted a little, all floors.
@@ -269,6 +284,41 @@ local function draw_borders(rect, cam, l, m, area, submap, hover)
   return border
 end
 
+-- The way a click would walk, from where you stand to the room under the
+-- pointer: a bright line through its rooms on this map.
+local function draw_path(rect, cam, l, submap, path)
+  for i = 1, #path - 1 do
+    local a, b = l.rooms[path[i]], l.rooms[path[i + 1]]
+    if a and b and shown(cam, a, submap) and shown(cam, b, submap) then
+      local ax, ay = M.project(cam, a.x, a.y, a.z)
+      local bx, by = M.project(cam, b.x, b.y, b.z)
+      ui.line(rect, ax, ay, bx, by, { color = COLOR.path, width = 2.5 })
+    end
+  end
+end
+
+-- The hover box: `lines` ({text, colour}) in a framed panel beside the
+-- point (x, y), kept inside the pane.
+local function draw_hover(rect, x, y, lines, width)
+  if #lines == 0 then return end
+  local rw = type(rect.w) == "function" and rect:w() or rect.w
+  local rh = type(rect.h) == "function" and rect:h() or rect.h
+  local w, h = width, #lines + 2
+  local bx, by = x + 2, y - 1
+  if bx + w > rw then bx = x - 2 - w end
+  bx = math.max(0, math.min(bx, rw - w))
+  by = math.max(0, math.min(by, rh - h))
+  ui.polygon(rect, { bx, by, bx + w, by, bx + w, by + h, bx, by + h }, { color = BOX_BG })
+  local corners = { bx, by, bx + w, by, bx + w, by + h, bx, by + h }
+  for i = 1, 7, 2 do
+    local j = i + 2 > 8 and 1 or i + 2
+    ui.line(rect, corners[i], corners[i + 1], corners[j], corners[j + 1], { color = BOX_FRAME })
+  end
+  for i, line in ipairs(lines) do
+    ui.label(rect, bx + 2, by + i, line.text, { color = HOVER_COLOUR[line.colour] or HOVER_COLOUR.text })
+  end
+end
+
 -- Markers for the submaps entered from this map, beside the room you
 -- enter them from.
 local function draw_markers(rect, cam, l, submap)
@@ -328,6 +378,7 @@ function M.draw(rect, area, submap, cam, opts)
 
   if want("stubs") then draw_unvisited(rect, cam, l, m, submap) end
   draw_links(rect, cam, l, submap, opts.hover)
+  if opts.path then draw_path(rect, cam, l, submap, opts.path) end
   local border = want("borders") and draw_borders(rect, cam, l, m, area, submap, opts.hover)
     or {}
   local rim = area_colour(area)
@@ -396,6 +447,12 @@ function M.draw(rect, area, submap, cam, opts)
   draw_compass(rect, cam)
   for _, a in ipairs(labels) do ui.label(a[1], a[2], a[3], a[4], a[5]) end
   labels = {}
+  -- The hover box last, over everything.
+  if opts.hover_lines and opts.hover and l.rooms[opts.hover] then
+    local r = l.rooms[opts.hover]
+    local hx, hy = M.project(cam, r.x, r.y, r.z)
+    draw_hover(rect, hx, hy, opts.hover_lines, opts.hover_width or 46)
+  end
   return true
 end
 

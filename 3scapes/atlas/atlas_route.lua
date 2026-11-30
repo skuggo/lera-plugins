@@ -218,6 +218,11 @@ function M.is_walking()
   return walk ~= nil
 end
 
+-- Who you are fighting (Char.Combat), nil when nobody.
+function M.fighting()
+  return fighting
+end
+
 function M.stop()
   if walk then stop("walk stopped") end
 end

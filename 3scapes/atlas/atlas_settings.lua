@@ -14,6 +14,8 @@ local DEFAULTS = {
   stairs = true,       -- ^ and v on rooms with stairs
   stubs = true,        -- faint stubs for exits never walked
   link_labels = true,  -- commands on hidden and special links
+  details = true,      -- the box beside the room under the pointer
+  route_preview = true, -- the way a click would walk, drawn on the map
 }
 local NAME_MODES = { "hover", "all", "off" }
 

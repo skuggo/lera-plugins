@@ -18,6 +18,8 @@ local tree = require("atlas_tree")
 local route = require("atlas_route")
 local settings = require("atlas_settings")
 local settings_panel = require("atlas_settings_panel")
+local hover = require("atlas_hover")
+local rating = require("atlas_rating")
 
 local M = {}
 M.name = "atlas"
@@ -35,6 +37,11 @@ local cam = view.camera()
 local shown = { area = nil, submap = nil, pinned = false, last_room = nil }
 local drag = nil
 local hovered = nil   -- the room under the pointer, named on the map
+-- The route to the hovered room, worked out once per room, place and map
+-- change: {key, route} (route false when there is none).
+local hover_route = nil
+-- The room a right click picked: '/atlas roomnote' notes it.
+local note_room = nil
 local bind_ids = {}
 local command_id = nil
 local popup_open = false
@@ -184,7 +191,9 @@ function M.render(rect, opts)
   end
   follow()
   local x, y, w, h = rect_xywh(rect)
-  local title = shown.area and (M.breadcrumb() .. (shown.last_visited and " (last visited)" or ""))
+  local summary = shown.area and library.summary(shown.area)
+  local title = shown.area and (M.breadcrumb() .. (shown.last_visited and " (last visited)" or "")
+    .. (summary and ("  [" .. summary .. "]") or ""))
   ui.box(rect, "single", title or opts.title or "Atlas")
   if w <= 2 or h <= 2 then return end
   button_x = w - #TREE_BUTTON - 2
@@ -229,9 +238,39 @@ function M.render(rect, opts)
   -- (cheap when nothing changed).
   tree.maybe_tie()
   if glide() then keep_gliding() end
+  local lines, path = M.hover_info(cur)
   view.draw(ui.rect(x + 1 + map_dx, y + 1, w - 2 - map_dx - set_w, h - 2), shown.area,
     shown.submap, seen,
-    { current = cur and cur.id, hover = hovered, marks = marks })
+    { current = cur and cur.id, hover = hovered, marks = marks,
+      hover_lines = lines, hover_width = hover.WIDTH, path = path })
+end
+
+-- The way from where you stand to the hovered room, cached until you move
+-- or the map changes. False when there is none.
+local function route_to_hovered(cur)
+  if not (cur and hovered) or cur.id == hovered then return nil end
+  local m = mapper()
+  local key = cur.id .. ":" .. hovered .. ":" .. (m and m.generation and m.generation() or 0)
+  if hover_route and hover_route.key == key then return hover_route.route end
+  local r = route.find(cur.id, hovered)
+  hover_route = { key = key, route = r or false }
+  return hover_route.route
+end
+
+-- The hover box's lines and the route preview's rooms for the room under
+-- the pointer, as the settings allow; nil, nil when nothing is pointed at.
+function M.hover_info(cur)
+  if not hovered then return nil, nil end
+  local m = mapper()
+  local r = (settings.get("details") or settings.get("route_preview")) and route_to_hovered(cur)
+  local lines = settings.get("details") and hover.lines(m, hovered,
+    { now = lera.time(), current = cur and cur.id, route = r }) or nil
+  local path = nil
+  if r and settings.get("route_preview") then
+    path = { cur.id }
+    for _, id in ipairs(r.rooms) do path[#path + 1] = id end
+  end
+  return lines, path
 end
 
 -- Go up from a submap to its parent map.
@@ -338,6 +377,9 @@ function M.on_pointer(event)
     -- A right click on a tree place: "I am here".
     if drag.button == "right" and drag.still and tree_on and fx - 1 < map_dx and fy >= 1 then
       tree.right_click(math.floor(fx - 1), math.floor(fy - 1))
+    elseif drag.button == "right" and not drag.moved and not drag.still then
+      local hit = view.pick(fx - 1 - map_dx, fy - 1)
+      if type(hit) == "number" then M.room_details(hit) end
     end
     drag = nil
     redraw()
@@ -391,6 +433,39 @@ end
 -- Where the [Tree] button starts on the top border, in pane columns.
 function M.tree_button_x()
   return button_x
+end
+
+-- Print room `id`'s details to your output and make it the room
+-- '/atlas roomnote' notes (a right click on the map).
+function M.room_details(id)
+  local m = mapper()
+  local room = m and m.get_room(id)
+  if not room then return nil end
+  note_room = id
+  local cur = m.current_room and m.current_room()
+  local out = {}
+  for _, l in ipairs(hover.lines(m, id, { now = lera.time(), current = cur and cur.id })) do
+    out[#out + 1] = "  " .. l.text
+  end
+  local text = "[atlas] room " .. id .. ":\n" .. table.concat(out, "\n")
+    .. "\n  '/atlas roomnote <text>' notes this room, '/atlas roomnote' clears it."
+  print(text)
+  return text
+end
+
+-- Show room `id`: its area and submap pinned, the camera on it, its box up.
+function M.focus(id)
+  local m = mapper()
+  local room = m and m.get_room(id)
+  if not room then return false end
+  local area = room.area or "Ungrouped"
+  local l = layout.build(area)
+  local r = l and l.rooms[id]
+  shown.area, shown.submap, shown.pinned = area, r and r.submap or nil, true
+  if r then cam.pan_x, cam.pan_y, cam.floor = r.x, r.y, r.z end
+  hovered = id
+  redraw()
+  return true
 end
 
 -- Walk the map's route from where you stand to room `room_id`.
@@ -659,6 +734,10 @@ local function handle_command(args)
     M.pin(rest, nil)
   elseif cmd == "library" or cmd == "find" then
     toggle_library(rest)
+  elseif cmd == "sort" then
+    said = library.set_sort(words[2] or "") and ("[atlas] library sorted by " .. words[2])
+      or "[atlas] sort by visit, rating or name"
+    redraw()
   elseif cmd == "forget" and rest then
     said = library.forget(rest) and ("[atlas] forgot " .. rest) or ("[atlas] no map of " .. rest)
     redraw()
@@ -730,6 +809,26 @@ local function handle_command(args)
         .. ", or #rrggbb"
     end
     redraw()
+  elseif cmd == "roomnote" then
+    -- The room a right click picked, else the one you stand in.
+    local m = mapper()
+    local cur = m and m.current_room and m.current_room()
+    local id = note_room or (cur and cur.id)
+    local room = id and m.get_room(id)
+    if not room then said = "[atlas] right-click a room on the map, or stand in one"
+    else
+      m.set_room_note(id, rest)
+      said = "[atlas] " .. room.name .. (rest and (": " .. rest) or ": note cleared")
+      redraw()
+    end
+  elseif cmd == "rating" then
+    -- Ask the game again for the area you stand in.
+    local cur, area, why = here()
+    if not cur then said = why else
+      rating.reset()
+      rating.ask(area, lera.time())
+      said = "[atlas] asking the rating of " .. area
+    end
   elseif cmd == "go" and rest then
     local rid = room_named(rest)
     if rid then tree.travel(rid) else said = "[atlas] no waypoint or place " .. rest end
@@ -747,7 +846,9 @@ local function register_command()
   local id = command.register({
     name = "/atlas",
     usage = "/atlas [library [search]|go <waypoint|.place>|place <name> [waypoint]|pin <area>|"
-      .. "follow|top|mode [mode]|note <text>|name <text>|submap <name|main>|merge <a> <b>|"
+      .. "follow|top|mode [mode]|note <text>|name <text>|roomnote [text]|rating|"
+      .. "sort <visit|rating|name>|"
+      .. "submap <name|main>|merge <a> <b>|"
       .. "links|relink <room> <command>|unlink <room>|forget <area>|export <area>|import <file>]",
     summary = "Area maps in 3D",
     description = "Opens the area map. 'library' lists every mapped area, 'pin' keeps one "
@@ -755,7 +856,10 @@ local function register_command()
       .. "top view. 'go' walks by map to a waypoint or place; 'place' makes the room you "
       .. "stand in (or a waypoint's) a speedwalk place. 'forget' drops an area's map; "
       .. "'export' and 'import' share one as a file. 'mode' shows or sets how the area you "
-      .. "are in is mapped; 'note' and 'name' label it; 'submap' puts the room you stand in "
+      .. "are in is mapped; 'note' and 'name' label it; 'roomnote' notes the room you last "
+      .. "right-clicked (or stand in); 'rating' asks the game the area's rating again; "
+      .. "'sort' orders the library by last visit, rating or name; "
+      .. "'submap' puts the room you stand in "
       .. "into a named submap ('main' takes it out) and 'merge' joins two; 'links' lists "
       .. "the room's learned links, 'relink' and 'unlink' fix or drop one.",
     accepts_args = true,
@@ -773,6 +877,38 @@ local function watch_combat()
   combat_handler = gmcp.on("Char.Combat", function(_, data) route.on_combat(data) end)
 end
 
+-- A new area with no rating: ask the game, once you have stood in it a
+-- moment and are neither walking a route nor fighting.
+local RATING_DELAY_MS = 2000
+local rating_timer = nil
+function M.maybe_ask_rating()
+  local m = mapper()
+  local cur = m and m.current_room and m.current_room()
+  rating.tick(lera.time())
+  if not cur or not cur.area or rating_timer then return end
+  if not rating.wants(cur.area, lera.time()) then return end
+  local area = cur.area
+  local function try()
+    rating_timer = nil
+    local now_room = m.current_room and m.current_room()
+    if not now_room or now_room.area ~= area then return end
+    if route.is_walking() or route.fighting() then return end
+    local sw = plugin.get("speedwalk")
+    if sw and sw.is_walking and sw.is_walking() then return end
+    if rating.wants(area, lera.time()) then rating.ask(area, lera.time()) end
+  end
+  if timer and timer.after then rating_timer = timer.after(RATING_DELAY_MS, try) else try() end
+end
+
+-- Lines from the MUD: the answer to a 'rating' the atlas sent is read and
+-- kept out of your output; every other line goes through unchanged.
+function M.on_line(line)
+  if type(line) ~= "string" or not rating.is_asking() then return line end
+  local p = line:gsub("\27%[[0-9;?]*[ -/]*[@-~]", ""):gsub("\r", "")
+  if rating.on_line(p, lera.time()) then return nil end
+  return line
+end
+
 -- Room changes drive a walk in progress.
 local function watch_rooms()
   if roominfo_cb then return end
@@ -784,6 +920,7 @@ local function watch_rooms()
         route.on_room(rid)
         tree.on_room(rid)
         tree.maybe_tie()
+        M.maybe_ask_rating()
       end
       redraw()
     end)

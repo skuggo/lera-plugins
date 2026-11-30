@@ -7,6 +7,7 @@
 -- a parser that accepts only tables, strings, numbers and booleans, so a
 -- map file can never run code.
 local layout = require("atlas_layout")
+local rating = require("atlas_rating")
 
 local M = {}
 
@@ -15,11 +16,17 @@ local function mapper()
 end
 
 local query = nil   -- the library popup's search
+local ROOMS_SHOWN = 40   -- room matches listed under a search
+-- How the areas are ordered: "visit" (last visited first), "rating" (easy
+-- to deadly, unrated last) or "name".
+local sort_by = "visit"
+local SORTS = { visit = true, rating = true, name = true }
 local shown_rows = {}
 local offset = 0     -- rows scrolled off the top
 local visible = 1    -- rows the popup has room for
 
--- Visited rooms against visited plus seen-through-an-exit.
+-- Visited rooms against visited plus seen-through-an-exit, and how many
+-- exits lead to a room never visited.
 local function explored(m, a)
   local visited, seen = 0, {}
   for id in pairs(a.rooms) do
@@ -31,8 +38,8 @@ local function explored(m, a)
   end
   local unvisited = 0
   for _ in pairs(seen) do unvisited = unvisited + 1 end
-  if visited + unvisited == 0 then return 0 end
-  return visited / (visited + unvisited)
+  if visited + unvisited == 0 then return 0, 0 end
+  return visited / (visited + unvisited), unvisited
 end
 
 local function matches(a, q)
@@ -65,15 +72,49 @@ function M.entries(q)
       end
       table.sort(subs)
       for i, label in ipairs(subs) do keys[i] = by_label[label] end
+      local share, left = explored(m, a)
       out[#out + 1] = { name = name, display = a.display, rooms = count,
-        explored = explored(m, a), last_seen = a.last_seen or 0, mode = a.mode,
-        notes = a.notes, submaps = subs, submap_keys = keys }
+        explored = share, left = left, last_seen = a.last_seen or 0, mode = a.mode,
+        notes = a.notes, submaps = subs, submap_keys = keys, rating = a.rating }
     end
   end
   table.sort(out, function(x, y)
-    if x.last_seen ~= y.last_seen then return x.last_seen > y.last_seen end
+    if sort_by == "rating" then
+      local rx, ry = rating.rank(x.rating) or math.huge, rating.rank(y.rating) or math.huge
+      if rx ~= ry then return rx < ry end
+    elseif sort_by == "visit" and x.last_seen ~= y.last_seen then
+      return x.last_seen > y.last_seen
+    end
     return x.name < y.name
   end)
+  return out
+end
+
+-- Order the list by `how` ("visit", "rating", "name"); false for another.
+function M.set_sort(how)
+  if not SORTS[how] then return false end
+  sort_by = how
+  offset = 0
+  return true
+end
+
+function M.sort()
+  return sort_by
+end
+
+-- "42 rooms, 85% explored, 3 exits left, Easy as Pie": area `name` in one
+-- line, for the map's title; nil for an area not mapped.
+function M.summary(name)
+  local m = mapper()
+  local a = m and m.get_area and m.get_area(name)
+  if not a then return nil end
+  local count = 0
+  for _ in pairs(a.rooms) do count = count + 1 end
+  local share, left = explored(m, a)
+  local out = count .. " rooms, " .. math.floor(share * 100 + 0.5) .. "% explored"
+  if left > 0 then out = out .. ", " .. left .. (left == 1 and " exit" or " exits") .. " left" end
+  local r = a.rating and a.rating.words
+  if r then out = out .. ", " .. r end
   return out
 end
 
@@ -82,6 +123,13 @@ function M.pick(name, submap)
   local atlas = plugin.get("atlas") or package.loaded["init"]
   if atlas and atlas.pin then atlas.pin(name, submap) end
   -- The library popup is in the map's place: bring the map back.
+  if atlas and atlas.open then atlas.open() end
+end
+
+-- Bring room `id` up in the atlas panel, centred, its box showing.
+function M.pick_room(id)
+  local atlas = plugin.get("atlas") or package.loaded["init"]
+  if atlas and atlas.focus then atlas.focus(id) end
   if atlas and atlas.open then atlas.open() end
 end
 
@@ -279,8 +327,9 @@ local function age(seconds)
   return math.floor(seconds / 86400) .. "d"
 end
 
--- One line per area: name, rooms, explored, last visit, mode; submaps
--- indented under their area.
+-- One line per area: name, rooms, explored and exits left, last visit,
+-- mode and rating; submaps indented under their area. With a search, the
+-- rooms whose name, note, description or monsters seen match follow.
 function M.render(rect)
   local x, y, w, h
   if type(rect.x) == "function" then x, y, w, h = rect:x(), rect:y(), rect:w(), rect:h()
@@ -290,15 +339,30 @@ function M.render(rect)
   local now = lera.time()
   for _, e in ipairs(M.entries(query)) do
     shown_rows[#shown_rows + 1] = { name = e.name }
-    local line = string.format("%-24s %5d rooms %3d%%  %4s  %s",
+    local line = string.format("%-24s %5d rooms %3d%% %3d left  %4s  %s",
       (e.display or e.name):sub(1, 24), e.rooms, math.floor(e.explored * 100 + 0.5),
-      age(now - e.last_seen), e.mode)
+      e.left, age(now - e.last_seen), e.mode)
+    local rated = rating.text(e.rating)
+    if rated then line = line .. "  " .. rated end
     if e.notes then line = line .. "  " .. e.notes end
     for i, sub in ipairs(e.submaps) do
       shown_rows[#shown_rows + 1] = { name = e.name, submap = e.submap_keys[i],
         text = "    > " .. sub }
     end
     shown_rows[#shown_rows - #e.submaps].text = line
+  end
+  local m = mapper()
+  local found = query and m and m.search_rooms and m.search_rooms(query) or {}
+  if #found > 0 then
+    shown_rows[#shown_rows + 1] = { text = "Rooms matching '" .. query .. "':" }
+    for i = 1, math.min(#found, ROOMS_SHOWN) do
+      local f = found[i]
+      shown_rows[#shown_rows + 1] = { room = f.id,
+        text = string.format("  %s (%s): %s", f.name or "?", f.area or "Ungrouped", f.why) }
+    end
+    if #found > ROOMS_SHOWN then
+      shown_rows[#shown_rows + 1] = { text = "  ... " .. (#found - ROOMS_SHOWN) .. " more" }
+    end
   end
   visible = math.max(1, h - 2)
   offset = math.max(0, math.min(offset, #shown_rows - visible))
@@ -313,7 +377,11 @@ end
 function M.on_pointer(event)
   if event.kind ~= "up" or event.button ~= "left" then return event.kind == "down" end
   local row = event.y >= 1 and event.y <= visible and shown_rows[offset + event.y]
-  if row then M.pick(row.name, row.submap) end
+  if row and row.room then
+    M.pick_room(row.room)
+  elseif row and row.name then
+    M.pick(row.name, row.submap)
+  end
   return true
 end
 
