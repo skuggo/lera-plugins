@@ -1,0 +1,1 @@
+return {["areas"]={["Town"]={["file"]="town",["rooms"]=2,["sha256"]="x",},["Wood"]={["file"]="wood",["rooms"]=1,["sha256"]="x",},["Ruin"]={["file"]="ruin",["rooms"]=3,["sha256"]="x",},},["format"]="mudmap-index",["rooms"]={[101]="Town",[102]="Town",[201]="Wood",[301]="Ruin",},["version"]=1,}
