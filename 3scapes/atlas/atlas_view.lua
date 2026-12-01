@@ -197,10 +197,44 @@ end
 
 -- Link lines between shown rooms; a link into another submap is drawn as
 -- that submap's marker instead.
-local function draw_links(rect, cam, l, submap, hover)
+-- Whether room `from` really leads to `to` (an exit or a learned link), by
+-- the map's own data, not the layout's inferred ways back.
+local function leads(m, from, to)
+  local r = m.get_room(from)
+  for _, dest in pairs(r and r.connections or {}) do
+    if dest == to then return true end
+  end
+  for _, link in ipairs(m.links and m.links(from) or {}) do
+    if link.to == to then return true end
+  end
+  return false
+end
+
+-- A small arrowhead 70% along a -> b, pointing at b: a one-way exit.
+local function arrowhead(rect, ax, ay, bx, by, color, key)
+  local dx, dy = bx - ax, by - ay
+  local len = math.sqrt(dx * dx + dy * dy)
+  if len < 0.5 then return end
+  dx, dy = dx / len, dy / len
+  local px, py = ax + (bx - ax) * 0.7, ay + (by - ay) * 0.7
+  local s = 0.55
+  ui.polygon(rect, { px + dx * s, py + dy * s, px - dx * s - dy * s * 0.8,
+    py - dy * s + dx * s * 0.8, px - dx * s + dy * s * 0.8, py - dy * s - dx * s * 0.8 },
+    { color = color, oneway = key })
+end
+
+local function draw_links(rect, cam, l, submap, hover, m)
   -- An exit and its way back are one line; learned links each draw.
   local drawn = {}
   for _, c in ipairs(l.connectors) do
+    local fa, fb = l.rooms[c.from], l.rooms[c.to]
+    -- A real exit with no way back: an arrowhead the way it goes.
+    if m and c.kind == "exit" and not c.cross and fa and fb and shown(cam, fa, submap)
+        and shown(cam, fb, submap) and leads(m, c.from, c.to) and not leads(m, c.to, c.from) then
+      local ax, ay = M.project(cam, fa.x, fa.y, fa.z)
+      local bx, by = M.project(cam, fb.x, fb.y, fb.z)
+      arrowhead(rect, ax, ay, bx, by, COLOR.edge, c.from .. ":" .. c.to)
+    end
     local a, b = l.rooms[c.from], l.rooms[c.to]
     local pair = math.min(c.from, c.to) .. ":" .. math.max(c.from, c.to)
     local twice = c.kind == "exit" and drawn[pair]
@@ -547,7 +581,7 @@ function M.draw(rect, area, submap, cam, opts)
   cam.w, cam.h = rw, rh
 
   if want("stubs") then draw_unvisited(rect, cam, l, m, submap) end
-  draw_links(rect, cam, l, submap, opts.hover)
+  draw_links(rect, cam, l, submap, opts.hover, m)
   if opts.path then draw_path(rect, cam, l, submap, opts.path) end
   local border = want("borders") and draw_borders(rect, cam, l, m, area, submap, opts.hover)
     or {}
