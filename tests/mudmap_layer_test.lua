@@ -2,8 +2,9 @@
 package.path = "3scapes/?.lua;3scapes/atlas/?.lua;generic/?.lua;tests/?.lua;" .. package.path
 
 local failures = 0
+local out = print   -- results print even while a test captures print
 local function check(name, ok, detail)
-  print("CASE " .. name .. ": " .. (ok and "PASS" or ("FAIL" .. (detail and (" - " .. tostring(detail)) or ""))))
+  out("CASE " .. name .. ": " .. (ok and "PASS" or ("FAIL" .. (detail and (" - " .. tostring(detail)) or ""))))
   if not ok then failures = failures + 1 end
 end
 

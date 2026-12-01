@@ -89,6 +89,34 @@ function M.new(prefix)
     return a and a.links[id] or {}
   end
 
+  -- Area `name` in the atlas export format, for mapper.import_area.
+  function L.export(name)
+    local a = L.area(name)
+    if not a then return nil end
+    -- Copies: the import keeps these tables in your map, and later walking
+    -- must not change the shipped data.
+    local function copy(t)
+      local c = {}
+      for k, v in pairs(t or {}) do c[k] = type(v) == "table" and copy(v) or v end
+      return c
+    end
+    local rooms = {}
+    for id, r in pairs(a.rooms) do
+      rooms[id] = { name = r.name, exits = copy(r.exits), connections = copy(r.connections),
+        desc = r.desc, x = r.x, y = r.y, layer = r.layer }
+    end
+    return { format = "atlas-area", version = 1, area = { name = name, mode = a.mode },
+      rooms = rooms, links = copy(a.links) }
+  end
+
+  -- How much data there is: areas, rooms (from the index, nothing loaded).
+  function L.summary()
+    local areas, rooms = 0, 0
+    for _ in pairs(index and index.areas or {}) do areas = areas + 1 end
+    for _ in pairs(index and index.rooms or {}) do rooms = rooms + 1 end
+    return areas, rooms
+  end
+
   return L
 end
 
