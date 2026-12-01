@@ -1036,13 +1036,99 @@ end
 -- /atlas [library [search]|pin <area>|follow|top|forget <area>|export <area>|
 -- import <file>|mode|note|name|submap|merge|links|relink|unlink]; returns
 -- what it reports.
+-- '/atlas mudmap check': differences between the shipped map and what the
+-- game reports, newest first.
+local mudmap_check = nil
+
+-- Compare the room you just entered with the shipped map; note what differs.
+local function check_room()
+  if not (mudmap_check and mudmap) then return end
+  local ri = plugin.get("roominfo")
+  local rid = ri and ri.room_id and ri.room_id()
+  if not rid or rid <= 0 then return end
+  local r = mudmap.room(rid)
+  local name = ri.room and ri.room() or "?"
+  local diffs = {}
+  if not r then
+    diffs[1] = "not in the map data"
+  else
+    if r.name ~= name then diffs[#diffs + 1] = "named \"" .. tostring(r.name) .. "\" in the data" end
+    local game, data = {}, {}
+    for _, e in ipairs(ri.exits and ri.exits() or {}) do game[e] = true end
+    for _, e in ipairs(r.exits or {}) do data[e] = true end
+    local missing, extra = {}, {}
+    for e in pairs(game) do if not data[e] then missing[#missing + 1] = e end end
+    for e in pairs(data) do if not game[e] then extra[#extra + 1] = e end end
+    table.sort(missing)
+    table.sort(extra)
+    if #missing > 0 then diffs[#diffs + 1] = "exits not in the data: " .. table.concat(missing, ", ") end
+    if #extra > 0 then diffs[#diffs + 1] = "exits the game lacks: " .. table.concat(extra, ", ") end
+    for dir, dest in pairs(ri.exit_destinations and ri.exit_destinations() or {}) do
+      local want = r.connections and r.connections[dir]
+      if dest and dest > 0 and want and want ~= dest then
+        diffs[#diffs + 1] = dir .. " leads to " .. dest .. ", the data says " .. want
+      end
+    end
+  end
+  if #diffs > 0 then
+    table.insert(mudmap_check, 1, name .. " [" .. rid .. "]: " .. table.concat(diffs, "; "))
+  end
+end
+
+-- '/atlas mudmap [import <area>|all | check]'.
+local function mudmap_command(words)
+  local sub = words[2]
+  if not (mudmap and mudmap.available()) then
+    return "[atlas] there is no map data in this atlas"
+  end
+  if not sub then
+    local areas, rooms = mudmap.summary()
+    return "[atlas] map data from the mudlib: " .. areas .. " areas, " .. rooms .. " rooms; "
+      .. "'/atlas mudmap import <area>|all' copies areas into your map, '/atlas mudmap check' "
+      .. "compares it with the game as you walk"
+  end
+  if sub == "import" and words[3] then
+    local m = mapper()
+    local which = table.concat(words, " ", 3)
+    local names = which == "all" and mudmap.area_names() or { which }
+    local n, added, merged = 0, 0, 0
+    for _, name in ipairs(names) do
+      local data = mudmap.export(name)
+      local ok, a, mg = false, 0, 0
+      if data and m and m.import_area then ok, a, mg = m.import_area(data) end
+      if ok then n, added, merged = n + 1, added + (a or 0), merged + (mg or 0) end
+    end
+    if n == 0 then return "[atlas] no such area in the map data: " .. which end
+    redraw()
+    return "[atlas] " .. n .. (n == 1 and " area" or " areas") .. " imported: " .. added
+      .. " new rooms, " .. merged .. " joined yours"
+  end
+  if sub == "check" then
+    if not mudmap_check then
+      mudmap_check = {}
+      return "[atlas] checking the map data against the game as you walk; "
+        .. "'/atlas mudmap check' again lists what differs"
+    end
+    local list = mudmap_check
+    mudmap_check = nil
+    if #list == 0 then return "[atlas] the map data matched every room you walked" end
+    local out = { "[atlas] " .. #list .. " rooms differ from the map data (newest first):" }
+    for i = 1, math.min(20, #list) do out[#out + 1] = "  " .. list[i] end
+    if #list > 20 then out[#out + 1] = "  ... and " .. (#list - 20) .. " more" end
+    return table.concat(out, "\n")
+  end
+  return "[atlas] /atlas mudmap [import <area>|all | check]"
+end
+
 local function handle_command(args)
   local words = {}
   for word in tostring(args or ""):gmatch("%S+") do words[#words + 1] = word end
   local cmd = words[1]
   local rest = #words > 1 and table.concat(words, " ", 2) or nil
   local said = nil
-  if cmd == "perf" then
+  if cmd == "mudmap" then
+    said = mudmap_command(words)
+  elseif cmd == "perf" then
     if perf.running() then
       said = table.concat(perf.stop(), "\n")
     else
@@ -1217,7 +1303,7 @@ local function register_command()
   local id = command.register({
     name = "/atlas",
     usage = "/atlas [library [search]|go <waypoint|.place>|place <name> [waypoint]|pin <area>|"
-      .. "follow|top|perf|mode [mode]|note <text>|name <text>|roomnote [text]|rating|"
+      .. "follow|top|perf|mudmap|mode [mode]|note <text>|name <text>|roomnote [text]|rating|"
       .. "sort <visit|rating|name>|room forget|room move <area> [group]|"
       .. "room exit <dir> forget|relayout [hand]|check [fix]|undo|backups|restore <day>|"
       .. "submap <name|main>|merge <a> <b>|"
@@ -1316,6 +1402,7 @@ local function watch_rooms()
     roominfo_cb = roominfo.on_room_change(function()
       local rid = roominfo.room_id and roominfo.room_id()
       if rid and rid > 0 then
+        check_room()
         route.on_room(rid)
         tree.on_room(rid)
         tree.maybe_tie()
