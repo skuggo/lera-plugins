@@ -327,5 +327,26 @@ check("clicking_the_stub_picks_the_jump", type(jump_hit) == "table" and jump_hit
 rooms[6], town.rooms[6], rooms[5].connections.e = nil, nil, nil
 links[3] = old_links3
 
+-- A one-way exit (a slide north of the square leads back down to it, but
+-- the square has no way up to it) gets an arrowhead pointing the way it
+-- goes; a two-way pair (square and market) has none.
+rooms[7] = { id = 7, name = "Slide", area = "Town", connections = { s = 1 }, exits = { "s" } }
+town.rooms[7] = true
+rooms[1].connections.n = nil
+local c4 = view.camera()
+c4.pitch = view.TILT
+stubs.clear()
+view.draw(rect, "Town", nil, c4, { current = 1 })
+local heads, two_way_head = 0, false
+for _, d in ipairs(stubs.drawn("polygon")) do
+  if d.opts.oneway then heads = heads + 1 end
+end
+for _, d in ipairs(stubs.drawn("line")) do
+  if d.opts.oneway and d.opts.oneway ~= "7:1" then two_way_head = true end
+end
+check("a_one_way_exit_has_an_arrowhead", heads == 1, heads)
+check("a_two_way_pair_has_none", not two_way_head)
+rooms[7], town.rooms[7] = nil, nil
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
