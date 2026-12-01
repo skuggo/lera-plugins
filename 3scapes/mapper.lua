@@ -1437,8 +1437,33 @@ function M.current_room()
   return nil
 end
 
+-- The shipped map (atlas_mudmap): rooms built from the mudlib, answering
+-- for rooms you have not walked. Never saved; your walked map wins.
+local shipped = nil
+local shipped_loaded = {}   -- area name -> true once its data has loaded
+local shipped_views = {}    -- area name -> {gen, view}
+
+-- Note that a shipped area's data has just loaded: layouts redraw.
+local function shipped_seen(name)
+  if name and not shipped_loaded[name] then
+    shipped_loaded[name] = true
+    changed(name)
+  end
+end
+
+-- Use `layer` (atlas_mudmap.new()) for rooms not walked; nil turns it off.
+function M.set_shipped(layer)
+  shipped = (layer and layer.available and layer.available()) and layer or nil
+  shipped_loaded, shipped_views = {}, {}
+  changed()
+end
+
 function M.get_room(id)
-  return map.rooms[id]
+  local room = map.rooms[id]
+  if room or not shipped then return room end
+  room = shipped.room(id)
+  if room then shipped_seen(room.area) end
+  return room
 end
 
 function M.get_rooms()
@@ -1578,13 +1603,43 @@ end
 
 -- The area named `name`, or nil.
 function M.get_area(name)
-  return map.areas[name]
+  local s = shipped and shipped.area(name)
+  if not s then return map.areas[name] end
+  shipped_seen(name)
+  -- A view: its rooms are yours and the shipped ones; every other field is
+  -- read from your area and written to it (made on the first write).
+  local gen = area_generation[name] or 0
+  local cached = shipped_views[name]
+  if cached and cached.gen == gen then return cached.view end
+  local rooms = {}
+  for id in pairs(s.rooms) do rooms[id] = true end
+  local real = map.areas[name]
+  for id in pairs(real and real.rooms or {}) do rooms[id] = true end
+  local view = setmetatable({ rooms = rooms }, {
+    __index = function(_, k)
+      local r = map.areas[name]
+      if r then return r[k] end
+      if k == "name" then return name end
+      if k == "mode" then return s.mode end
+      return nil
+    end,
+    __newindex = function(_, k, v)
+      local r = ensure_area(name)
+      if r.mode == "fixed" and s.mode ~= "fixed" and k ~= "mode" then r.mode = s.mode end
+      r[k] = v
+    end,
+  })
+  shipped_views[name] = { gen = gen, view = view }
+  return view
 end
 
--- Every known area name, sorted.
+-- Every known area name, sorted: walked and shipped.
 function M.areas()
-  local names = {}
-  for name in pairs(map.areas) do names[#names + 1] = name end
+  local names, seen = {}, {}
+  for name in pairs(map.areas) do names[#names + 1] = name; seen[name] = true end
+  for _, name in ipairs(shipped and shipped.area_names() or {}) do
+    if not seen[name] then names[#names + 1] = name end
+  end
   table.sort(names)
   return names
 end
@@ -1651,12 +1706,21 @@ function M.links(room_id)
   local room = map.rooms[room_id]
   local area = room and map.areas[room.area or UNGROUPED]
   local boot = current_boot()
+  local have = {}
   for _, link in ipairs(map.links[room_id] or {}) do
     local copy = {}
     for k, v in pairs(link) do copy[k] = v end
     copy.usable = link.fails < MAX_FAILS
       and not (area and area.mode == "per_boot" and link.boot ~= boot)
     out[#out + 1] = copy
+    have[tostring(link.to) .. "|" .. tostring(link.command)] = true
+  end
+  -- Shipped links you have not learned yourself join them.
+  for _, link in ipairs(shipped and shipped.links(room_id) or {}) do
+    if not have[tostring(link.to) .. "|" .. tostring(link.command)] then
+      out[#out + 1] = { to = link.to, command = link.command, kind = link.kind or "special",
+        boot = 0, learned_at = 0, fails = 0, usable = true, shipped = true }
+    end
   end
   return out
 end
