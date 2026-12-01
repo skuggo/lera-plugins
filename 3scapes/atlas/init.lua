@@ -70,6 +70,27 @@ local function mapper()
   return plugin.get("mapper")
 end
 
+-- The map data built from the mudlib, handed to the mapper once both are
+-- loaded (the mapper may load after the atlas: also tried on each draw
+-- until it takes).
+local mudmap = nil
+local mudmap_given = false
+local function give_mudmap()
+  if mudmap_given then return end
+  local m = mapper()
+  if not (m and m.set_shipped) then return end
+  if mudmap == nil then
+    local ok, mod = pcall(require, "atlas_mudmap")
+    mudmap = ok and mod.new() or false
+  end
+  if mudmap and mudmap.available() then m.set_shipped(mudmap) end
+  mudmap_given = true
+end
+
+function M.mudmap()
+  return mudmap or nil
+end
+
 local function redraw()
   if ui.dirty then ui.dirty() end
 end
@@ -1308,27 +1329,6 @@ end
 
 function M.on_setup()
   watch_rooms()
-end
-
--- The map data built from the mudlib, handed to the mapper once both are
--- loaded (the mapper may load after the atlas: also tried on each draw
--- until it takes).
-local mudmap = nil
-local mudmap_given = false
-local function give_mudmap()
-  if mudmap_given then return end
-  local m = mapper()
-  if not (m and m.set_shipped) then return end
-  if mudmap == nil then
-    local ok, mod = pcall(require, "atlas_mudmap")
-    mudmap = ok and mod.new() or false
-  end
-  if mudmap and mudmap.available() then m.set_shipped(mudmap) end
-  mudmap_given = true
-end
-
-function M.mudmap()
-  return mudmap or nil
 end
 
 function M.on_load()
