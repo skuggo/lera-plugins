@@ -541,6 +541,9 @@ local function click(fx, fy)
     M.pin(hit.area, nil)
   elseif type(hit) == "table" and hit.explore then
     M.explore(hit.explore.room, hit.explore.dir)
+  elseif type(hit) == "table" and hit.jump then
+    -- A link into another map: show where it lands.
+    M.focus(hit.jump)
   elseif type(hit) == "table" and hit.up then
     -- A submap's way in: show the room it is entered from.
     M.focus(hit.up.room)

@@ -203,15 +203,20 @@ local function connect(l, id, e)
     cross = placed.submap ~= here.submap, usable = e.usable ~= false }
 end
 
--- Place the rooms reachable from `start` inside `area`, breadth first. A
--- room whose spot is taken waits in `waiting` until everything that fits
--- has been placed, so it moves aside only as far as it really must. Up and
--- down are followed only once no compass step is left: a room that compass
--- steps also reach stays on that floor (an "up" a slope, not a stair), and
--- only rooms reached by stairs alone start a new floor.
-local VERTICAL = { u = true, up = true, d = true, down = true }
+-- Place the rooms reachable from `start` (a room, or a list of rooms) inside
+-- `area`, breadth first. A room whose spot is taken waits in `waiting` until
+-- everything that fits has been placed, so it moves aside only as far as it
+-- really must. Compass steps go first; stairs, "enter" and magic links are
+-- followed only once no compass step is left. So a room that compass steps
+-- also reach stays on that floor and in that map (an "up" a slope, a portal
+-- into a room you can also walk to), and only rooms reached by stairs alone
+-- start a new floor, by enter or magic alone a new submap.
+local function level(e)
+  local step = STEP[e.dir]
+  return step and step[3] == 0 and not INTO[e.dir]
+end
 local function flood(l, occ, area, m, start, grid, waiting)
-  local queue = { start }
+  local queue = type(start) == "table" and { unpack(start) } or { start }
   local head = 1
   local stairs = {}
   local function take(id, e)
@@ -231,7 +236,7 @@ local function flood(l, occ, area, m, start, grid, waiting)
       for _, e in ipairs(edges_of(m, id)) do
         if area.rooms[e.to] and e.to ~= id then
           if not l.rooms[e.to] then
-            if VERTICAL[e.dir] then
+            if not level(e) then
               stairs[#stairs + 1] = { id = id, e = e }
             else
               take(id, e)
@@ -341,7 +346,9 @@ function M.compute(name, m, area)
     end
     table.sort(seeds)
     local waiting = {}
-    for _, id in ipairs(seeds) do flood(l, occ, area, m, id, grid, waiting) end
+    -- One flood from every kept room, so compass steps from any of them
+    -- come before stairs and magic links from the others.
+    if #seeds > 0 then flood(l, occ, area, m, seeds, grid, waiting) end
     place_waiting(l, occ, area, m, grid, waiting)
   end
   local ids = {}
