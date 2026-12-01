@@ -222,5 +222,19 @@ check("from_above_north_is_up_and_east_is_right", arms.N and arms.E
   and arms.N.y < cy and math.abs(arms.N.x - cx) < 1.5 and arms.E.x > cx,
   arms.N and (arms.N.x .. "," .. arms.N.y .. " c " .. cx .. "," .. cy))
 
+-- Lera keeps at most 63 bytes of one label, so a longer line is drawn as
+-- pieces side by side: every piece fits and together they are the line.
+stubs.clear()
+local long = string.rep("Skuggis Pickled Herring Packing Facility, ", 3) .. "\u{00e5}\u{00e4}\u{00f6} end"
+view.draw_label(rect, 2, 4, long, { color = "x" })
+local pieces, joined, ok_x, at = stubs.drawn("label"), "", true, 2
+for _, d in ipairs(pieces) do
+  if d.x ~= at or d.y ~= 4 or #d.text > 63 then ok_x = false end
+  joined = joined .. d.text
+  at = at + #d.text:gsub("[\128-\191]", "")
+end
+check("a_long_label_is_drawn_whole_in_pieces", #pieces > 1 and joined == long and ok_x,
+  #pieces .. " pieces")
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

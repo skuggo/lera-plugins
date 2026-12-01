@@ -302,6 +302,24 @@ function M.room_marks(m, id, marks)
 end
 
 -- The colour for details line kind `key` (atlas_hover's colour keys).
+-- Lera keeps at most 63 bytes of one label and cuts the rest, so a longer
+-- `text` is drawn as pieces side by side, each cut on a character boundary
+-- and placed one cell per character after the last.
+local LABEL_BYTES = 60
+function M.draw_label(rect, x, y, text, opts)
+  text = tostring(text or "")
+  local i, at = 1, x
+  while i <= #text do
+    local j = math.min(#text, i + LABEL_BYTES - 1)
+    -- Do not end inside a character: back off while the next byte continues one.
+    while j < #text and text:byte(j + 1) >= 128 and text:byte(j + 1) < 192 do j = j - 1 end
+    local piece = text:sub(i, j)
+    ui.label(rect, at, y, piece, opts)
+    at = at + #piece:gsub("[\128-\191]", "")
+    i = j + 1
+  end
+end
+
 function M.colour(key)
   return HOVER_COLOUR[key] or HOVER_COLOUR.text
 end
@@ -471,7 +489,7 @@ function M.draw(rect, area, submap, cam, opts)
   end
   draw_markers(rect, cam, l, submap)
   draw_compass(rect, cam)
-  for _, a in ipairs(labels) do ui.label(a[1], a[2], a[3], a[4], a[5]) end
+  for _, a in ipairs(labels) do M.draw_label(a[1], a[2], a[3], a[4], a[5]) end
   labels = {}
   return true
 end
