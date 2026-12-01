@@ -23,6 +23,7 @@ local settings_panel = require("atlas_settings_panel")
 local hover = require("atlas_hover")
 local rating = require("atlas_rating")
 local repair = require("atlas_repair")
+local perf = require("atlas_perf")
 
 local M = {}
 M.name = "atlas"
@@ -1016,7 +1017,23 @@ local function handle_command(args)
   local cmd = words[1]
   local rest = #words > 1 and table.concat(words, " ", 2) or nil
   local said = nil
-  if cmd == "follow" or cmd == "unpin" then
+  if cmd == "perf" then
+    if perf.running() then
+      said = table.concat(perf.stop(), "\n")
+    else
+      local m = mapper()
+      perf.start({
+        { M, "render", "panel draw" }, { view, "draw", "  map" },
+        { M, "draw_strip", "  details strip" }, { tree, "render", "  tree column" },
+        { tree, "maybe_tie", "  place check" }, { tree, "tie_places", "  place tying" },
+        { library, "summary", "  title summary" }, { M, "on_line", "line hook (atlas)" },
+        { m or {}, "on_line", "line hook (mapper)" }, { route, "find", "route finding" },
+        { layout, "compute", "layout rebuild" },
+      })
+      said = "[atlas] timing; play a while (walk, open the map, explore), then '/atlas perf' "
+        .. "again for the report"
+    end
+  elseif cmd == "follow" or cmd == "unpin" then
     M.unpin()
   elseif cmd == "top" then
     KEYS["alt-t"]()
@@ -1175,7 +1192,7 @@ local function register_command()
   local id = command.register({
     name = "/atlas",
     usage = "/atlas [library [search]|go <waypoint|.place>|place <name> [waypoint]|pin <area>|"
-      .. "follow|top|mode [mode]|note <text>|name <text>|roomnote [text]|rating|"
+      .. "follow|top|perf|mode [mode]|note <text>|name <text>|roomnote [text]|rating|"
       .. "sort <visit|rating|name>|room forget|room move <area> [group]|"
       .. "room exit <dir> forget|relayout [hand]|check [fix]|undo|backups|restore <day>|"
       .. "submap <name|main>|merge <a> <b>|"

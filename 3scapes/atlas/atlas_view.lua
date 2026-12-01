@@ -537,6 +537,9 @@ function M.draw(rect, area, submap, cam, opts)
   local stairs = {}
   for _, c in ipairs(l.connectors) do
     local mark = UP[c.dir] and "^" or DOWN[c.dir] and "v" or nil
+    -- Only stairs that really change floor: an "up" a slope stays level.
+    local a, b = l.rooms[c.from], l.rooms[c.to]
+    if mark and a and b and a.z == b.z then mark = nil end
     if mark then
       local have = stairs[c.from] or ""
       if not have:find(mark, 1, true) then
@@ -555,7 +558,9 @@ function M.draw(rect, area, submap, cam, opts)
         border[o.id] and rim or nil)
       hits[#hits + 1] = { x = cx, y = cy, room = o.id }
       local pointed = o.id == opts.hover
-      if want("stairs") and stairs[o.id] and pointed then
+      -- One floor shown: every stair is marked, the floors it leads to are
+      -- hidden. In 3D only the pointed room's.
+      if want("stairs") and stairs[o.id] and (pointed or M.one_floor(cam)) then
         label(rect, cx + BOX * cam.zoom, cy - 1, stairs[o.id], { color = COLOR.label })
       end
       -- Names: "hover" where you stand and point; "all" every room once

@@ -198,6 +198,7 @@ check("unvisited_exits_lead_to_a_ghost_box", ghost_n and boxes() == 4, boxes())
 stubs.clear()
 local far = view.camera()
 far.zoom = 2
+far.pitch = view.TILT   -- 3D: marks wait for the pointer
 view.draw(rect, "Town", nil, far, { current = 1 })
 local marks = 0
 for _, d in ipairs(stubs.drawn("label")) do
@@ -284,6 +285,14 @@ tilted.pitch = view.TILT
 stubs.clear()
 view.draw(rect, "Town", nil, tilted, { current = 1 })
 check("the_3d_view_shows_every_floor", boxes() == 4, boxes())
+
+-- In the Top view a room with stairs to another floor always shows ^ / v.
+local flat2 = view.camera()
+stubs.clear()
+view.draw(rect, "Town", nil, flat2, { current = 2 })
+local square_up = false
+for _, d in ipairs(stubs.drawn("label")) do if d.text == "^" then square_up = true end end
+check("the_top_view_marks_stairs_without_pointing", square_up)
 
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
