@@ -302,7 +302,7 @@ function M.draw_strip(sx, sy, sw, sh, cur, marks)
   local m = mapper()
   local id = hovered or (cur and cur.id)
   if not id or not (m and m.get_room(id)) then
-    ui.label(rect, 1, 1, "Point at a room to see its details here.", { color = view.colour("muted") })
+    view.draw_label(rect, 1, 1, "Point at a room to see its details here.", { color = view.colour("muted") })
     return
   end
   local l = shown.area and layout.build(shown.area)
@@ -316,7 +316,7 @@ function M.draw_strip(sx, sy, sw, sh, cur, marks)
     width = math.max(10, sw - 2), desc_lines = math.max(1, rows - 2 - (marked and 1 or 0)),
     marks = marked })
   for i = 1, math.min(rows, #lines) do
-    ui.label(rect, 1, i, lines[i].text, { color = view.colour(lines[i].colour) })
+    view.draw_label(rect, 1, i, lines[i].text, { color = view.colour(lines[i].colour) })
   end
   if links_row then
     strip_sub_row = sh - 1
@@ -324,12 +324,12 @@ function M.draw_strip(sx, sy, sw, sh, cur, marks)
     -- One clickable row: the submaps entered here, then the areas its
     -- exits lead into.
     local function heading(text)
-      ui.label(rect, at, strip_sub_row, text, { color = view.colour("muted") })
+      view.draw_label(rect, at, strip_sub_row, text, { color = view.colour("muted") })
       at = at + #text + 2
     end
     local function segment(text, hit)
       if at + #text > sw - 1 then return false end
-      ui.label(rect, at, strip_sub_row, text, { color = view.colour("title") })
+      view.draw_label(rect, at, strip_sub_row, text, { color = view.colour("title") })
       hit.x0, hit.x1 = at, at + #text
       strip_hits[#strip_hits + 1] = hit
       at = at + #text + 3
