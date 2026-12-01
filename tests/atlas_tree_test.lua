@@ -341,5 +341,26 @@ quiet(function()
 end)
 check("right_clicking_a_tree_place_sets_it_here", current_place == "guild", tostring(guild_y))
 
+-- Every submap is listed under its area, nested under the one it opens
+-- from, whether or not a waypoint is in it; clicking one shows it.
+rooms[3].connections.trapdoor = 4
+room(4, "Cellar", "Town", { out = 3 })
+current = 1
+local srows = tree.rows()
+local inn_i, cellar_i, inn_row, cellar_row
+for i, r in ipairs(srows) do
+  if r.kind == "submap" and r.submap == "Inn" then inn_i, inn_row = i, r end
+  if r.kind == "submap" and r.submap == "Cellar" then cellar_i, cellar_row = i, r end
+end
+check("every_submap_is_listed_nested", inn_row and cellar_row and cellar_i > inn_i
+  and cellar_row.depth > inn_row.depth and cellar_row.text:find("Cellar", 1, true) ~= nil,
+  tostring(inn_i) .. " " .. tostring(cellar_i))
+tree.render(0, 0, tree.WIDTH, 80)
+if cellar_i then tree.click(6, cellar_i - 1) end
+-- The atlas the tree talks to is the one loaded last (the panel above).
+local shown_area, shown_sub = package.loaded["init"].showing()
+check("clicking_a_submap_in_the_tree_shows_it", shown_area == "Town" and shown_sub == "Cellar",
+  tostring(shown_sub))
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
