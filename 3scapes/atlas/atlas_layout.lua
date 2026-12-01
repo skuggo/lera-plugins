@@ -56,12 +56,33 @@ local function key(sub, x, y, z)
   return (sub or "") .. ":" .. x .. "," .. y .. "," .. z
 end
 
--- Every way out of room `id`: listed exits, then learned links.
+local BACK = { n = "s", s = "n", e = "w", w = "e", ne = "sw", sw = "ne", nw = "se", se = "nw",
+  north = "s", south = "n", east = "w", west = "e", northeast = "sw", southwest = "ne",
+  northwest = "se", southeast = "nw", u = "d", up = "d", d = "u", down = "u" }
+-- While an area is laid out: room id -> the compass links other rooms
+-- record into it ({dir back, from}). The mapper keeps a link only on the
+-- room walked from, so a room entered from the far side would otherwise
+-- know nothing of its neighbour.
+local incoming = {}
+
+-- Every way out of room `id`: listed exits, the way back along compass links
+-- recorded only on the other room, then learned links.
 local function edges_of(m, id)
   local out = {}
   local room = m.get_room(id)
-  for dir, dest in pairs(room and room.connections or {}) do
+  local conn = room and room.connections or {}
+  local taken = {}
+  for dir, dest in pairs(conn) do
     out[#out + 1] = { dir = dir, to = dest, kind = "exit" }
+    -- BACK twice turns "north" into "n", the form the way back uses.
+    taken[BACK[dir] and BACK[BACK[dir]] or dir] = true
+    taken[dest] = true
+  end
+  for _, b in ipairs(incoming[id] or {}) do
+    if not taken[b.dir] and not taken[b.to] then
+      out[#out + 1] = { dir = b.dir, to = b.to, kind = "exit" }
+      taken[b.dir] = true
+    end
   end
   for _, link in ipairs(m.links and m.links(id) or {}) do
     out[#out + 1] = { dir = link.command, to = link.to, kind = link.kind, command = link.command,
@@ -253,7 +274,27 @@ function M.build(name)
 end
 
 -- Lay area `name` out afresh.
+-- Room id -> the compass links other rooms of `area` record into it.
+local function incoming_of(m, area)
+  local back = {}
+  for id in pairs(area.rooms) do
+    local room = m.get_room(id)
+    for dir, dest in pairs(room and room.connections or {}) do
+      if BACK[dir] and area.rooms[dest] and dest ~= id then
+        back[dest] = back[dest] or {}
+        table.insert(back[dest], { dir = BACK[dir], to = id })
+      end
+    end
+  end
+  -- A fixed order, so the layout is the same from one build to the next.
+  for _, list in pairs(back) do
+    table.sort(list, function(a, b) return a.to < b.to end)
+  end
+  return back
+end
+
 function M.compute(name, m, area)
+  incoming = incoming_of(m, area)
   local l = { rooms = {}, submaps = {}, connectors = {} }
   local occ = {}
   local grid = area.mode == "grid"

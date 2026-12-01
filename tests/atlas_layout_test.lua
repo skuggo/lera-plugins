@@ -168,5 +168,22 @@ check("their_links_are_still_drawn", (function()
   return n >= 2
 end)())
 
+-- The mapper records a link only on the room walked from. A walk east from
+-- 71 into 70 (the first room, already known) and on from 72 into 71 leaves
+-- 70 knowing nothing of 71: the rooms still sit one step apart, joined
+-- by plain links, and a walk south out of 72 into 73 lands south of it.
+local tunnel = area("Tunnel")
+room(tunnel, 70, "Tunnel end", {})
+room(tunnel, 71, "Tunnel", { e = 70 })
+room(tunnel, 72, "Damp cavern", { e = 71 })
+room(tunnel, 73, "Cavern", { n = 72 })
+l = layout.build("Tunnel")
+check("links_known_only_one_way_still_place_rooms_side_by_side",
+  at(l, 71) == "-1,0,0" and at(l, 72) == "-2,0,0" and at(l, 73) == "-2,1,0",
+  tostring(at(l, 71)) .. " " .. tostring(at(l, 72)) .. " " .. tostring(at(l, 73)))
+local long_links = 0
+for _, c in ipairs(l.connectors) do if c.long then long_links = long_links + 1 end end
+check("one_way_links_are_not_long", long_links == 0, long_links)
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
