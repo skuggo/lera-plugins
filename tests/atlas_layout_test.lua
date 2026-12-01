@@ -185,5 +185,26 @@ local long_links = 0
 for _, c in ipairs(l.connectors) do if c.long then long_links = long_links + 1 end end
 check("one_way_links_are_not_long", long_links == 0, long_links)
 
+-- An up that stays on this level: the loft (82) is also reached by walking
+-- north from the yard (81), so it sits beside the yard on the same floor;
+-- the cellar (83), reached only by down, is a floor below.
+local farm = area("Farm")
+room(farm, 80, "Farmhouse", { e = 81, u = 82, d = 83 })
+room(farm, 81, "Yard", { w = 80, n = 82 })
+room(farm, 82, "Loft", { s = 81, d = 80 })
+room(farm, 83, "Cellar", { u = 80 })
+l = layout.build("Farm")
+check("an_up_that_compass_steps_also_reach_stays_on_the_floor", at(l, 82) == "1,-1,0",
+  tostring(at(l, 82)))
+check("a_down_only_reached_by_stairs_is_a_floor_below", at(l, 83) == "0,0,-1",
+  tostring(at(l, 83)))
+-- Two ways up from different rooms into one hall: one hall, one floor up.
+local keep = area("Keep")
+room(keep, 90, "Gate", { e = 91, u = 92 })
+room(keep, 91, "Court", { w = 90, u = 92 })
+room(keep, 92, "Hall", { d = 90 })
+l = layout.build("Keep")
+check("two_stairs_into_one_room_place_it_once", at(l, 92) == "0,0,1", tostring(at(l, 92)))
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

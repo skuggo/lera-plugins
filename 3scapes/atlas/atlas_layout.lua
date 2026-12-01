@@ -205,29 +205,50 @@ end
 
 -- Place the rooms reachable from `start` inside `area`, breadth first. A
 -- room whose spot is taken waits in `waiting` until everything that fits
--- has been placed, so it moves aside only as far as it really must.
+-- has been placed, so it moves aside only as far as it really must. Up and
+-- down are followed only once no compass step is left: a room that compass
+-- steps also reach stays on that floor (an "up" a slope, not a stair), and
+-- only rooms reached by stairs alone start a new floor.
+local VERTICAL = { u = true, up = true, d = true, down = true }
 local function flood(l, occ, area, m, start, grid, waiting)
   local queue = { start }
   local head = 1
-  while queue[head] do
-    local id = queue[head]
-    head = head + 1
-    for _, e in ipairs(edges_of(m, id)) do
-      if area.rooms[e.to] and e.to ~= id then
-        if not l.rooms[e.to] then
-          local sub, x, y, z, starts = aim(l, occ, area, m, id, e, grid)
-          if starts then new_submap(l, area, sub, e.to, l.rooms[id].submap) end
-          if starts or grid or not occ[key(sub, x, y, z)] then
-            place(l, occ, e.to, sub, x, y, z)
-            queue[#queue + 1] = e.to
-          else
-            waiting[#waiting + 1] = { from = id, edge = e }
-          end
-        end
-        if l.rooms[e.to] then connect(l, id, e) end
-      end
+  local stairs = {}
+  local function take(id, e)
+    local sub, x, y, z, starts = aim(l, occ, area, m, id, e, grid)
+    if starts then new_submap(l, area, sub, e.to, l.rooms[id].submap) end
+    if starts or grid or not occ[key(sub, x, y, z)] then
+      place(l, occ, e.to, sub, x, y, z)
+      queue[#queue + 1] = e.to
+    else
+      waiting[#waiting + 1] = { from = id, edge = e }
     end
   end
+  repeat
+    while queue[head] do
+      local id = queue[head]
+      head = head + 1
+      for _, e in ipairs(edges_of(m, id)) do
+        if area.rooms[e.to] and e.to ~= id then
+          if not l.rooms[e.to] then
+            if VERTICAL[e.dir] then
+              stairs[#stairs + 1] = { id = id, e = e }
+            else
+              take(id, e)
+            end
+          end
+          if l.rooms[e.to] then connect(l, id, e) end
+        end
+      end
+    end
+    -- No compass step left: climb the stairs whose room is still unplaced.
+    local pending = stairs
+    stairs = {}
+    for _, s in ipairs(pending) do
+      if not l.rooms[s.e.to] then take(s.id, s.e) end
+      if l.rooms[s.e.to] then connect(l, s.id, s.e) end
+    end
+  until not queue[head]
 end
 
 -- Place the rooms that waited: the nearest free spot, or a submap of their
