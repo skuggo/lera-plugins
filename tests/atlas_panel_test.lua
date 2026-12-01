@@ -89,6 +89,7 @@ atlas.on_pointer({ kind = "up", button = "left", x = 14, y = 5, fx = 14.5, fy = 
 check("dragging_turns_the_map", cam.yaw ~= yaw)
 atlas.on_wheel({ x = 10, y = 5, lines = -1 })
 check("the_wheel_zooms_in", cam.zoom > zoom)
+cam.pitch = 0.4   -- tilted, so Alt-T has something to undo
 local pitch = cam.pitch
 binds["alt-t"]()
 check("alt_t_gives_the_top_view", cam.pitch == 0 and cam.yaw == 0 and pitch ~= 0)
@@ -223,7 +224,7 @@ local dx = atlas.view_button_x("3d")
 atlas.on_pointer({ kind = "down", button = "left", x = dx, y = 0, fx = dx + 0.5, fy = 0.5 })
 atlas.on_pointer({ kind = "up", button = "left", x = dx, y = 0, fx = dx + 0.5, fy = 0.5 })
 check("the_3d_button_gives_the_standard_view", cam.yaw == 0
-  and math.abs(cam.pitch - require("atlas_view").camera().pitch) < 1e-9, cam.pitch)
+  and math.abs(cam.pitch - require("atlas_view").TILT) < 1e-9, cam.pitch)
 
 -- [Settings]: opens the column, a row click changes its setting.
 local function tap(fx, fy)
