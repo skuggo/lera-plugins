@@ -294,5 +294,38 @@ local square_up = false
 for _, d in ipairs(stubs.drawn("label")) do if d.text == "^" then square_up = true end end
 check("the_top_view_marks_stairs_without_pointing", square_up)
 
+-- A magic link into a room deep in a submap (not its entrance) shows as a
+-- purple arrow stub on the room it starts from: "touch rune" from the hall
+-- upstairs into the inn's loft. Pointing names the command, a click is
+-- {jump = room}. The square's plain "enter" into the inn's entrance keeps
+-- its diamond and gets no stub.
+rooms[6] = { id = 6, name = "Inn Loft", area = "Town", connections = { w = 5 }, exits = {} }
+town.rooms[6] = true
+rooms[5].connections.e = 6
+local old_links3 = links[3]
+links[3] = { { to = 4, command = "jump", kind = "hidden", usable = false },
+  { to = 6, command = "touch rune", kind = "special", usable = true } }
+local c3 = view.camera()
+c3.pitch = view.TILT
+stubs.clear()
+view.draw(rect, "Town", nil, c3, { current = 1 })
+local stub_to, stub_from_square = {}, false
+for _, d in ipairs(stubs.drawn("line")) do
+  if d.opts.jump then stub_to[d.opts.jump] = true end
+end
+check("a_jump_into_a_submaps_inner_room_draws_a_stub", stub_to[6] == true)
+check("an_entrance_with_a_diamond_gets_no_stub", stub_to[5] == nil)
+local named = false
+stubs.clear()
+view.draw(rect, "Town", nil, c3, { current = 1, hover = 3 })
+for _, d in ipairs(stubs.drawn("label")) do if d.text:find("touch rune", 1, true) then named = true end end
+check("pointing_at_the_room_names_the_jump", named)
+local tip
+for _, d in ipairs(stubs.drawn("line")) do if d.opts.jump == 6 then tip = d end end
+local jump_hit = tip and view.pick(tip.x1, tip.y1)
+check("clicking_the_stub_picks_the_jump", type(jump_hit) == "table" and jump_hit.jump == 6)
+rooms[6], town.rooms[6], rooms[5].connections.e = nil, nil, nil
+links[3] = old_links3
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

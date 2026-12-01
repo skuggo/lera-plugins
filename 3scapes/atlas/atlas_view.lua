@@ -435,6 +435,49 @@ local function draw_markers(rect, cam, l, submap)
   end
 end
 
+-- Links into another map that no diamond covers: a magic link into a room
+-- deep inside a submap, out of a submap other than by its way out, into a
+-- sibling submap. Each draws a short purple arrow off its room (stacked
+-- round it when there are several), the command named when the room is
+-- pointed at; a click is {jump = room}, shown on its own map.
+local OUT_OF = { out = true, leave = true, exit = true }
+local function draw_jumps(rect, cam, l, m, submap, hover)
+  local per_room = {}
+  for _, c in ipairs(l.connectors) do
+    local a, b = l.rooms[c.from], l.rooms[c.to]
+    if c.cross and a and b and shown(cam, a, submap) and not OUT_OF[c.dir] then
+      local sub = b.submap and l.submaps[b.submap]
+      local diamond = sub and sub.parent == submap and sub.entrance == c.to
+      if not diamond then
+        per_room[c.from] = per_room[c.from] or {}
+        table.insert(per_room[c.from], c)
+      end
+    end
+  end
+  local froms = {}
+  for id in pairs(per_room) do froms[#froms + 1] = id end
+  table.sort(froms)
+  for _, from in ipairs(froms) do
+    local a = l.rooms[from]
+    local x, y = M.project(cam, a.x, a.y, a.z)
+    for i, c in ipairs(per_room[from]) do
+      -- Up and to the right, fanning round for each further jump.
+      local ang = -0.6 - (i - 1) * 0.7
+      local tx = x + math.cos(ang) * (BOX * cam.zoom + 2.2)
+      local ty = y + math.sin(ang) * (BOX * cam.zoom + 1.1)
+      ui.line(rect, x, y, tx, ty, { color = COLOR.special, width = 1.5, jump = c.to })
+      ui.polygon(rect, { tx - 0.35, ty - 0.35, tx + 0.35, ty - 0.35, tx + 0.35, ty + 0.35,
+        tx - 0.35, ty + 0.35 }, { color = COLOR.special, jump = c.to })
+      hits[#hits + 1] = { x = tx, y = ty, jump = c.to }
+      if hover == from then
+        local to_room = m.get_room(c.to)
+        label(rect, tx + 0.8, ty - 0.5, tostring(c.command or c.dir) .. " \u{2192} "
+          .. tostring(to_room and to_room.name or c.to), { color = COLOR.special })
+      end
+    end
+  end
+end
+
 -- Inside a submap: above its entrance, an arrow and the way in ("climb
 -- tree from Forest Path"), clickable to show that room on its own map
 -- ({up = {room, submap}}).
@@ -574,6 +617,7 @@ function M.draw(rect, area, submap, cam, opts)
     end
   end
   draw_markers(rect, cam, l, submap)
+  draw_jumps(rect, cam, l, m, submap, opts.hover)
   if submap then draw_way_in(rect, cam, l, m, submap) end
   draw_compass(rect, cam)
   for _, a in ipairs(labels) do M.draw_label(a[1], a[2], a[3], a[4], a[5]) end
@@ -598,7 +642,7 @@ function M.pick(px, py)
     if d <= best_d then
       best, best_d = h.room or h.submap or (h.area and { area = h.area })
         or (h.entry and { entry = h.entry }) or (h.explore and { explore = h.explore })
-        or (h.up and { up = h.up }), d
+        or (h.up and { up = h.up }) or (h.jump and { jump = h.jump }), d
     end
   end
   return best
