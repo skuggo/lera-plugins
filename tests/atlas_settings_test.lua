@@ -93,6 +93,7 @@ view.set_settings(settings)
 
 local rect = ui.rect(0, 0, 60, 30)
 local cam = view.camera()
+cam.pitch = view.TILT   -- 3D: the Hall upstairs shows too
 cam.zoom = 8
 
 local function labels()

@@ -63,6 +63,7 @@ local function boxes()
 end
 
 cam = view.camera()
+cam.pitch = view.TILT   -- the 3D view: every floor
 stubs.clear()
 view.draw(rect, "Town", nil, cam, { current = 1 })
 -- Rooms 1, 2, 3, 4 are on the main map; 5 is inside the Inn.
@@ -188,7 +189,7 @@ check("from_below_the_box_shows_its_floor", #fb == 1 and fb[1].opts.face == "bot
 -- an empty box; zoomed out, stair marks and waypoint names wait for the
 -- pointer.
 stubs.clear()
-view.draw(rect, "Town", nil, view.camera(), { current = 1 })
+view.draw(rect, "Town", nil, (function() local c = view.camera(); c.pitch = view.TILT; return c end)(), { current = 1 })
 local ghost_n = false
 for _, d in ipairs(stubs.drawn("polygon")) do
   if d.opts.unwalked == "2:n" then ghost_n = true end
@@ -239,6 +240,7 @@ check("a_long_label_is_drawn_whole_in_pieces", #pieces > 1 and joined == long an
 -- (never visited) and its listed s was never taken.
 rooms[2].exits = { "w", "n", "s", "enter" }
 cam = view.camera()
+cam.pitch = view.TILT   -- the 3D view: every floor
 stubs.clear()
 view.draw(rect, "Town", nil, cam, { current = 1 })
 local ghosts, qmarks = {}, 0
@@ -267,6 +269,21 @@ check("a_submap_names_its_way_in", way_in ~= nil)
 local up_hit = way_in and view.pick(way_in.x + 2, way_in.y)
 check("clicking_the_way_in_leads_out", type(up_hit) == "table" and up_hit.up
   and up_hit.up.room == 1 and up_hit.up.submap == nil)
+
+-- The Top view (the default) shows only your floor; 3D shows them all.
+local flat = view.camera()
+stubs.clear()
+view.draw(rect, "Town", nil, flat, { current = 1 })
+check("the_top_view_shows_only_your_floor", boxes() == 3, boxes())
+flat.floor = 1
+stubs.clear()
+view.draw(rect, "Town", nil, flat, { current = 1 })
+check("on_the_floor_above_only_the_hall_shows", boxes() == 1, boxes())
+local tilted = view.camera()
+tilted.pitch = view.TILT
+stubs.clear()
+view.draw(rect, "Town", nil, tilted, { current = 1 })
+check("the_3d_view_shows_every_floor", boxes() == 4, boxes())
 
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

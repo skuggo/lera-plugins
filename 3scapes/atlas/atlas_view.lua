@@ -96,9 +96,20 @@ local HOVER_COLOUR = {
 }
 
 -- A fresh camera: centred, tilted a little, all floors.
+-- The 3D view's tilt; a camera looking straight down (pitch near 0) is the
+-- Top view, which shows one floor.
+M.TILT = 0.55
+
+-- A new camera: the Top view, straight down on your floor.
 function M.camera()
-  return { yaw = 0, pitch = 0.55, zoom = 5, pan_x = 0, pan_y = 0, floor = 0, solo = false,
+  return { yaw = 0, pitch = 0, zoom = 5, pan_x = 0, pan_y = 0, floor = 0, solo = false,
     w = 0, h = 0 }
+end
+
+-- Whether `cam` shows only its own floor: the Top view, or 3D with the
+-- floor kept on its own (Alt-F).
+function M.one_floor(cam)
+  return cam.solo or math.abs(cam.pitch or 0) < 0.05
 end
 
 -- Where world point (x, y, z) lands in the pane: px, py in cells from the
@@ -181,7 +192,7 @@ local function draw_box(rect, cam, id, x, y, z, color, rim, extra)
 end
 
 local function shown(cam, r, submap)
-  return r.submap == submap and (not cam.solo or r.z == cam.floor)
+  return r.submap == submap and (not M.one_floor(cam) or r.z == cam.floor)
 end
 
 -- Link lines between shown rooms; a link into another submap is drawn as
