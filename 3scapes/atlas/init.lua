@@ -89,7 +89,7 @@ local TREE_BUTTON = "[Tree]"
 -- The standard views, as buttons beside [Tree]: label, camera yaw/pitch.
 local VIEW_BUTTONS = {
   { key = "top", text = "[Top]", yaw = 0, pitch = 0 },
-  { key = "3d", text = "[3D]", yaw = 0, pitch = view.camera().pitch },
+  { key = "3d", text = "[3D]", yaw = 0, pitch = view.TILT },
 }
 local view_x = {}   -- button key -> its column on the top border
 -- The settings column (right of the map): open or not, where its button
