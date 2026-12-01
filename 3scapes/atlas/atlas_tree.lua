@@ -190,15 +190,12 @@ function M.rows()
       text = (open and "v " or "> ") .. name .. " (" .. #list .. ")" }
     if open then
       local l = layout.build(name)
-      local main, subs, sub_names = {}, {}, {}
+      local main, in_sub = {}, {}
       for _, e in ipairs(list) do
-        local label = submap_label(l, e.room)
-        if label then
-          if not subs[label] then
-            subs[label] = {}
-            sub_names[#sub_names + 1] = label
-          end
-          table.insert(subs[label], e)
+        local r = l and l.rooms[e.room]
+        if r and r.submap then
+          in_sub[r.submap] = in_sub[r.submap] or {}
+          table.insert(in_sub[r.submap], e)
         else
           main[#main + 1] = e
         end
@@ -208,12 +205,27 @@ function M.rows()
           room = e.room, text = (e.kind == "place" and "." or "*") .. e.name }
       end
       for _, e in ipairs(main) do leaf(e, 1) end
-      table.sort(sub_names)
-      for _, label in ipairs(sub_names) do
-        rows[#rows + 1] = { kind = "submap", depth = 1, area = name, name = label,
-          text = "[" .. label .. "]" }
-        for _, e in ipairs(subs[label]) do leaf(e, 2) end
+      -- Every submap, nested under the one it opens from, with its own
+      -- waypoints and places under it.
+      local function submaps_of(parent, depth)
+        local keys = {}
+        for key, info in pairs(l and l.submaps or {}) do
+          if info.parent == parent then keys[#keys + 1] = key end
+        end
+        table.sort(keys, function(a, b)
+          local la, lb = l.submaps[a].label, l.submaps[b].label
+          if la ~= lb then return la < lb end
+          return a < b
+        end)
+        for _, key in ipairs(keys) do
+          rows[#rows + 1] = { kind = "submap", depth = depth, area = name, submap = key,
+            name = submap_label(l, l.submaps[key].entrance) or l.submaps[key].label,
+            text = "[" .. l.submaps[key].label .. "]" }
+          for _, e in ipairs(in_sub[key] or {}) do leaf(e, depth + 1) end
+          submaps_of(key, depth + 1)
+        end
       end
+      submaps_of(nil, 1)
     end
   end
   local roots, total = M.speed_tree()
@@ -669,6 +681,9 @@ function M.click(cx, cy)
     M.toggle(r.area)
   elseif r.speedwalk and r.children > 0 and cx < r.depth * 2 + 2 then
     M.toggle_place(r.name)
+  elseif r.kind == "submap" then
+    local a = atlas()
+    if a and a.pin then a.pin(r.area, r.submap) end
   elseif r.kind == "waypoint" or r.kind == "place" then
     M.go(r)
   end

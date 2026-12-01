@@ -106,7 +106,8 @@ for _, d in ipairs(stubs.drawn("line")) do
   if d.opts.width == 2.5 then path_lines = path_lines + 1 end
 end
 for _, d in ipairs(stubs.drawn("polygon")) do
-  if not d.opts.room then floating = floating + 1 end
+  -- Ghost boxes for exits never walked are drawn on purpose.
+  if not d.opts.room and not d.opts.unwalked then floating = floating + 1 end
 end
 check("the_route_preview_draws_its_line", path_lines == 1, path_lines)
 check("nothing_but_rooms_is_filled_on_the_map", floating == 0, floating)
@@ -236,7 +237,7 @@ cam = view.camera()
 view.draw(ui.rect(0, 0, 80, 30), "Town", nil, cam, { current = 1 })
 local tags, texts = {}, 0
 for _, d in ipairs(stubs.drawn("polygon")) do
-  if not d.opts.room and #d.pts == 8 then tags[#tags + 1] = d end
+  if not d.opts.room and not d.opts.unwalked and #d.pts == 8 then tags[#tags + 1] = d end
 end
 for _, d in ipairs(stubs.drawn("label")) do
   if d.text:find("Inn", 1, true) or d.text:find("Stable", 1, true) then texts = texts + 1 end

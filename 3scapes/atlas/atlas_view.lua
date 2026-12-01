@@ -68,6 +68,9 @@ local COLOR = {
   special = { r = 220, g = 140, b = 230, a = 255 },
   faded = { r = 150, g = 150, b = 150, a = 80 },
   unvisited = { r = 120, g = 120, b = 120, a = 90 },
+  -- A compass exit never walked: a ghost box with a "?" where it leads.
+  unwalked = { r = 215, g = 150, b = 70, a = 110 },
+  unwalked_line = { r = 215, g = 150, b = 70, a = 150 },
   jump = { r = 150, g = 160, b = 180, a = 55 },
   marker = { r = 240, g = 200, b = 120, a = 255 },
   label = { r = 230, g = 230, b = 230, a = 255 },
@@ -154,7 +157,7 @@ end
 -- Draw room `id`'s box at (x, y, z) in `color`: the faces turned to the
 -- viewer, each shaded by the light it catches, the lid rimmed (in `rim`
 -- when given: a border room's area colour).
-local function draw_box(rect, cam, id, x, y, z, color, rim)
+local function draw_box(rect, cam, id, x, y, z, color, rim, extra)
   for _, f in ipairs(FACES) do
     if facing(cam, f.n) then
       local pts = {}
@@ -163,7 +166,9 @@ local function draw_box(rect, cam, id, x, y, z, color, rim)
         pts[#pts + 1] = px
         pts[#pts + 1] = py
       end
-      ui.polygon(rect, pts, { color = shaded(color, f.shade), room = id, face = f.name })
+      local o = { color = shaded(color, f.shade), room = id, face = f.name }
+      for k, v in pairs(extra or {}) do o[k] = v end
+      ui.polygon(rect, pts, o)
       if f.name == "top" or f.name == "bottom" then
         for i = 1, 7, 2 do
           local j = i + 2 > 8 and 1 or i + 2
@@ -215,20 +220,57 @@ end
 local UP = { u = true, up = true }
 local DOWN = { d = true, down = true }
 
--- A faint outline where an exit leads to a room never visited.
+-- Exits never walked: a compass exit whose room was never visited, or a
+-- listed compass exit with no known room. Each gets a line out to a ghost
+-- box with a "?" in the next cell (only a half-step stub when that cell
+-- holds a room); the ghost is clickable ({explore = {room, dir}}).
 local STEP = { n = { 0, -1 }, s = { 0, 1 }, e = { 1, 0 }, w = { -1, 0 },
   ne = { 1, -1 }, nw = { -1, -1 }, se = { 1, 1 }, sw = { -1, 1 } }
+
+-- Room `room`'s compass exits that lead nowhere known, sorted.
+local function unwalked_dirs(m, room)
+  local out, seen = {}, {}
+  for dir, dest in pairs(room.connections or {}) do
+    if STEP[dir] and not m.get_room(dest) then out[#out + 1] = dir; seen[dir] = true end
+  end
+  for _, dir in ipairs(room.exits or {}) do
+    if STEP[dir] and not seen[dir] and not (room.connections or {})[dir] then
+      out[#out + 1] = dir
+      seen[dir] = true
+    end
+  end
+  table.sort(out)
+  return out
+end
+
 local function draw_unvisited(rect, cam, l, m, submap)
-  for id, r in pairs(l.rooms) do
-    local room = m.get_room(id)
+  local taken = {}
+  for _, r in pairs(l.rooms) do
+    taken[(r.submap or "") .. ":" .. r.x .. "," .. r.y .. "," .. r.z] = true
+  end
+  local ids = {}
+  for id in pairs(l.rooms) do ids[#ids + 1] = id end
+  table.sort(ids)
+  for _, id in ipairs(ids) do
+    local r, room = l.rooms[id], m.get_room(id)
     if shown(cam, r, submap) and room then
-      for dir, dest in pairs(room.connections or {}) do
+      for _, dir in ipairs(unwalked_dirs(m, room)) do
         local step = STEP[dir]
-        if step and not m.get_room(dest) then
+        local gx, gy = r.x + step[1], r.y + step[2]
+        local spot = (r.submap or "") .. ":" .. gx .. "," .. gy .. "," .. r.z
+        local ax, ay = M.project(cam, r.x, r.y, r.z)
+        if taken[spot] then
           -- Half a step out of the room: enough to say "an exit goes on".
-          local ax, ay = M.project(cam, r.x, r.y, r.z)
           local bx, by = M.project(cam, r.x + step[1] * 0.5, r.y + step[2] * 0.5, r.z)
           ui.line(rect, ax, ay, bx, by, { color = COLOR.unvisited })
+        else
+          taken[spot] = true
+          local bx, by = M.project(cam, gx, gy, r.z)
+          ui.line(rect, ax, ay, bx, by, { color = COLOR.unwalked_line, dash = 0.4 })
+          draw_box(rect, cam, nil, gx, gy, r.z, COLOR.unwalked, COLOR.unwalked_line,
+            { unwalked = id .. ":" .. dir })
+          label(rect, bx - 0.5, by - 0.5, "?", { color = COLOR.label })
+          hits[#hits + 1] = { x = bx, y = by, explore = { room = id, dir = dir } }
         end
       end
     end
@@ -382,6 +424,34 @@ local function draw_markers(rect, cam, l, submap)
   end
 end
 
+-- Inside a submap: above its entrance, an arrow and the way in ("climb
+-- tree from Forest Path"), clickable to show that room on its own map
+-- ({up = {room, submap}}).
+local function draw_way_in(rect, cam, l, m, submap)
+  local info = l.submaps[submap]
+  local entrance = info and info.entrance
+  local r = entrance and l.rooms[entrance]
+  if not (r and shown(cam, r, submap)) then return end
+  local via = nil
+  for _, c in ipairs(l.connectors) do
+    local from = l.rooms[c.from]
+    if c.to == entrance and from and from.submap ~= submap
+        and (not via or c.from < via.from) then
+      via = c
+    end
+  end
+  if not via then return end
+  local from_room = m.get_room(via.from)
+  local text = "\u{2191} " .. tostring(via.command or via.dir) .. " from "
+    .. tostring(from_room and from_room.name or via.from)
+  local cx, cy = M.project(cam, r.x, r.y, r.z)
+  local lx, ly = cx - 1, cy - BOX * cam.zoom - 2
+  label(rect, lx, ly, text, { color = COLOR.marker })
+  local cells = #text:gsub("[\128-\191]", "")
+  hits[#hits + 1] = { x = lx + cells / 2, y = ly, wide = cells / 2,
+    up = { room = via.from, submap = l.rooms[via.from].submap } }
+end
+
 -- The compass in the pane's top-left corner: where its arms meet, in pane
 -- cells, and how long they are.
 local COMPASS_X, COMPASS_Y, COMPASS_LEN = 5, 3, 3
@@ -488,6 +558,7 @@ function M.draw(rect, area, submap, cam, opts)
     end
   end
   draw_markers(rect, cam, l, submap)
+  if submap then draw_way_in(rect, cam, l, m, submap) end
   draw_compass(rect, cam)
   for _, a in ipairs(labels) do M.draw_label(a[1], a[2], a[3], a[4], a[5]) end
   labels = {}
@@ -510,7 +581,8 @@ function M.pick(px, py)
     local d = math.sqrt(dx * dx + dy * dy)
     if d <= best_d then
       best, best_d = h.room or h.submap or (h.area and { area = h.area })
-        or (h.entry and { entry = h.entry }), d
+        or (h.entry and { entry = h.entry }) or (h.explore and { explore = h.explore })
+        or (h.up and { up = h.up }), d
     end
   end
   return best

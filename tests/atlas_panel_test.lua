@@ -162,12 +162,17 @@ atlas.render(rect, {})
 area, sub = atlas.showing()
 check("the_panel_follows_you_into_a_submap", sub == "Inn")
 atlas.pin("Town", nil)
+atlas.render(rect, {})
+atlas.render(rect, {})
+area, sub = atlas.showing()
+check("a_pinned_map_stays_while_you_stand_still", sub == nil and atlas.is_pinned())
+-- Moving on lets the map follow you again.
 current = 1
 atlas.render(rect, {})
 current = 3
 atlas.render(rect, {})
 area, sub = atlas.showing()
-check("a_pinned_map_stays", sub == nil and atlas.is_pinned())
+check("moving_lets_the_map_follow_you_again", sub == "Inn" and not atlas.is_pinned())
 
 -- Pinned speedwalk places show on the map; clicking a room walks there.
 atlas.unpin()
@@ -366,6 +371,51 @@ for _, d in ipairs(stubs.drawn("label")) do
   if d.text == "Marked: place .bank" then marked_line = true end
 end
 check("pointing_at_a_place_names_it_in_the_strip", marked_line)
+
+-- The title's path is clickable: each part shows that level.
+local texts_drawn = {}
+ui.text = function(r, t) texts_drawn[#texts_drawn + 1] = { rect = r, text = t } end
+rooms[3].connections.trapdoor = 4
+rooms[4] = { id = 4, name = "Cellar", area = "Town", connections = { out = 3 }, exits = {} }
+town.rooms[4] = true
+fake_mapper.generation = function() return 2 end   -- the map changed
+current = 1
+atlas.pin("Town", "Cellar")
+stubs.clear()
+atlas.render(big, {})
+local title
+for _, d in ipairs(texts_drawn) do
+  if d.text:find("Town > Inn > Cellar", 1, true) then title = d end
+end
+check("the_title_shows_the_whole_path", title ~= nil)
+if title then
+  local col = title.rect.x + title.text:find("Inn", 1, true) - 1 + 0.5
+  atlas.on_pointer({ kind = "down", button = "left", x = 0, y = 0, fx = col, fy = 0.5 })
+  atlas.on_pointer({ kind = "up", button = "left", x = 0, y = 0, fx = col, fy = 0.5 })
+end
+local _, crumb_sub = atlas.showing()
+check("clicking_a_part_of_the_path_shows_that_level", crumb_sub == "Inn", tostring(crumb_sub))
+
+-- The strip lists exits never taken that are not compass steps; clicking
+-- one sends it.
+rooms[1].exits = { "e", "enter", "shop" }
+current = 1
+atlas.focus(1)   -- point at the square
+stubs.clear()
+atlas.render(big, {})
+local shop
+for _, d in ipairs(stubs.drawn("label")) do if d.text == "> shop" then shop = d end end
+check("the_strip_lists_unwalked_special_exits", shop ~= nil)
+sent = {}
+mud.send = function(c) sent[#sent + 1] = c end
+if shop then
+  local fx, fy = shop.rect.x + shop.x + 1.5, shop.rect.y + shop.y + 0.5
+  atlas.on_pointer({ kind = "move", x = 0, y = 0, fx = fx, fy = fy })
+  atlas.on_pointer({ kind = "down", button = "left", x = 0, y = 0, fx = fx, fy = fy })
+  atlas.on_pointer({ kind = "up", button = "left", x = 0, y = 0, fx = fx, fy = fy })
+end
+check("clicking_an_unwalked_exit_sends_it", sent[#sent] == "shop", tostring(sent[#sent]))
+rooms[1].exits = {}
 
 -- The daily backup goes into the atlas's own store (no file access).
 fake_mapper.save_data = function() return { rooms = { ["1"] = { name = "Square" } } } end

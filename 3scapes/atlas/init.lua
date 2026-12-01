@@ -148,10 +148,27 @@ local function centre_on(area, submap)
   if n > 0 then cam.pan_x, cam.pan_y = sx / n, sy / n end
 end
 
-local function follow()
-  if shown.pinned then return end
+-- The room you stand in, or nil off the map.
+local function current_id()
   local m = mapper()
   local cur = m and m.current_room and m.current_room()
+  return cur and cur.id or nil
+end
+
+-- Show `area`/`submap` and keep it there until you move.
+local function hold(area, submap)
+  shown.area, shown.submap, shown.pinned = area, submap, true
+  shown.pin_room = current_id()
+end
+
+local function follow()
+  local m = mapper()
+  local cur = m and m.current_room and m.current_room()
+  if shown.pinned then
+    -- What you browsed to stays until you move; then the map follows you.
+    if not (cur and cur.id ~= shown.pin_room) then return end
+    shown.pinned = false
+  end
   if not cur then
     -- Somewhere the map does not know (an unmapped area, the Chaos Sea):
     -- with nothing shown yet, show the area you were in last.
@@ -176,21 +193,55 @@ local function follow()
   end
 end
 
--- "Town > Hall > Cellar": the way from the area's main map to this one.
-function M.breadcrumb()
-  if not shown.area then return "" end
+-- The way from the area's main map to the one shown: {text, submap} each,
+-- the main map's submap false.
+local function crumb_parts()
+  if not shown.area then return {} end
   local parts = {}
   local l = shown.submap and layout.build(shown.area)
   local sub = shown.submap
   while sub and l and l.submaps[sub] do
-    table.insert(parts, 1, l.submaps[sub].label)
+    table.insert(parts, 1, { text = l.submaps[sub].label, submap = sub })
     sub = l.submaps[sub].parent
   end
   -- Your own name for the area ('/atlas name') when it has one.
   local m = mapper()
   local a = m and m.get_area and m.get_area(shown.area)
-  table.insert(parts, 1, a and a.display or shown.area)
-  return table.concat(parts, " > ")
+  table.insert(parts, 1, { text = a and a.display or shown.area, submap = false })
+  return parts
+end
+
+-- "Town > Hall > Cellar": the way from the area's main map to this one.
+function M.breadcrumb()
+  local out = {}
+  for _, p in ipairs(crumb_parts()) do out[#out + 1] = p.text end
+  return table.concat(out, " > ")
+end
+
+-- The title on the top border, drawn by hand so each part of the path can
+-- be clicked: {x0, x1, submap} per part, in pane columns.
+local crumb_hits = {}
+local function draw_title(x, y, width, opts)
+  crumb_hits = {}
+  if not shown.area then
+    ui.text(ui.rect(x + 2, y, math.max(1, width), 1), " " .. (opts.title or "Atlas") .. " ")
+    return
+  end
+  local text, at = " ", 3
+  for i, p in ipairs(crumb_parts()) do
+    if i > 1 then
+      text = text .. " > "
+      at = at + 3
+    end
+    crumb_hits[#crumb_hits + 1] = { x0 = at, x1 = at + #p.text, submap = p.submap }
+    text = text .. p.text
+    at = at + #p.text
+  end
+  local summary = library.summary(shown.area)
+  text = text .. (shown.last_visited and " (last visited)" or "")
+    .. (summary and ("  [" .. summary .. "]") or "") .. " "
+  if #text > width then text = text:sub(1, math.max(0, width)) end
+  ui.text(ui.rect(x + 2, y, math.max(1, #text), 1), text)
 end
 
 function M.render(rect, opts)
@@ -203,10 +254,7 @@ function M.render(rect, opts)
   end
   follow()
   local x, y, w, h = rect_xywh(rect)
-  local summary = shown.area and library.summary(shown.area)
-  local title = shown.area and (M.breadcrumb() .. (shown.last_visited and " (last visited)" or "")
-    .. (summary and ("  [" .. summary .. "]") or ""))
-  ui.box(rect, "single", title or opts.title or "Atlas")
+  ui.box(rect, "single")
   if w <= 2 or h <= 2 then return end
   button_x = w - #TREE_BUTTON - 2
   ui.text(ui.rect(x + button_x, y, #TREE_BUTTON, 1), TREE_BUTTON)
@@ -219,6 +267,7 @@ function M.render(rect, opts)
   end
   settings_x = bx - #SETTINGS_BUTTON - 1
   ui.text(ui.rect(x + settings_x, y, #SETTINGS_BUTTON, 1), SETTINGS_BUTTON)
+  draw_title(x, y, settings_x - 3, opts)
   map_dx = 0
   if tree_on then
     map_dx = math.min(tree.WIDTH, math.max(0, w - 12))
@@ -308,7 +357,8 @@ function M.draw_strip(sx, sy, sw, sh, cur, marks)
   local l = shown.area and layout.build(shown.area)
   local subs = l and l.rooms[id] and view.entered_from(l, id, shown.submap) or {}
   local leads = M.leads_to(id)
-  local links_row = #subs > 0 or #leads > 0
+  local untaken = M.unwalked_special(id)
+  local links_row = #subs > 0 or #leads > 0 or #untaken > 0
   local rows = sh - 1 - (links_row and 1 or 0)
   local r = (id == hovered and settings.get("route_preview")) and route_to_hovered(cur) or nil
   local marked = view.room_marks(m, id, marks)
@@ -348,7 +398,51 @@ function M.draw_strip(sx, sy, sw, sh, cur, marks)
         if not segment("> " .. lt.label .. " (" .. lt.dir .. ")", { area = lt.area }) then break end
       end
     end
+    if #untaken > 0 then
+      if #subs > 0 or #leads > 0 then at = at + 1 end
+      heading("Not walked:")
+      for _, cmd in ipairs(untaken) do
+        if not segment("> " .. cmd, { explore = { room = id, dir = cmd } }) then break end
+      end
+    end
   end
+end
+
+-- Directions the map draws itself (ghost boxes for compass steps, floors
+-- for up and down); every other listed exit is a special one.
+local MAP_DIRS = { n = true, s = true, e = true, w = true, ne = true, nw = true, se = true,
+  sw = true, u = true, d = true, up = true, down = true, north = true, south = true,
+  east = true, west = true, northeast = true, northwest = true, southeast = true,
+  southwest = true }
+
+-- Room `id`'s listed exits that are not compass steps and were never taken
+-- (no known room behind them, no learned link by that command), sorted.
+function M.unwalked_special(id)
+  local m = mapper()
+  local room = m and m.get_room(id)
+  if not room then return {} end
+  local learned = {}
+  for _, link in ipairs(m.links and m.links(id) or {}) do learned[link.command or ""] = true end
+  local out = {}
+  for _, ex in ipairs(room.exits or {}) do
+    local dest = (room.connections or {})[ex]
+    if not MAP_DIRS[ex] and not learned[ex] and not (dest and m.get_room(dest)) then
+      out[#out + 1] = ex
+    end
+  end
+  table.sort(out)
+  return out
+end
+
+-- Go through exit `dir` of room `room_id`: send it when you stand there,
+-- else walk to the room first.
+function M.explore(room_id, dir)
+  if current_id() == room_id then
+    mud.send(dir)
+    return true
+  end
+  print("[atlas] walking to the room first; then take '" .. dir .. "' from there")
+  return M.walk_to(room_id)
 end
 
 -- The areas room `id`'s exits lead into, other than its own: {area, label
@@ -400,6 +494,12 @@ local function click(fx, fy)
         return
       end
     end
+    for _, c in ipairs(crumb_hits) do
+      if fx >= c.x0 and fx < c.x1 then
+        M.pin(shown.area, c.submap or nil)
+        return
+      end
+    end
     go_back()
     return
   end
@@ -417,7 +517,9 @@ local function click(fx, fy)
     if strip_sub_row and row == strip_sub_row then
       for _, s in ipairs(strip_hits) do
         if col >= s.x0 and col < s.x1 then
-          if s.area then
+          if s.explore then
+            M.explore(s.explore.room, s.explore.dir)
+          elseif s.area then
             M.pin(s.area, nil)
           else
             shown.submap = s.key
@@ -436,6 +538,11 @@ local function click(fx, fy)
   elseif type(hit) == "table" and hit.area then
     -- A border's area name: open that area's map.
     M.pin(hit.area, nil)
+  elseif type(hit) == "table" and hit.explore then
+    M.explore(hit.explore.room, hit.explore.dir)
+  elseif type(hit) == "table" and hit.up then
+    -- A submap's way in: show the room it is entered from.
+    M.focus(hit.up.room)
   elseif type(hit) == "string" then
     shown.submap = hit
     centre_on(shown.area, hit)
@@ -585,7 +692,7 @@ function M.focus(id)
   local area = room.area or "Ungrouped"
   local l = layout.build(area)
   local r = l and l.rooms[id]
-  shown.area, shown.submap, shown.pinned = area, r and r.submap or nil, true
+  hold(area, r and r.submap or nil)
   if r then cam.pan_x, cam.pan_y, cam.floor = r.x, r.y, r.z end
   hovered = id
   redraw()
@@ -684,7 +791,7 @@ end
 
 -- Show `area` (and `submap`) and stop following.
 function M.pin(area, submap)
-  shown.area, shown.submap, shown.pinned = area, submap, true
+  hold(area, submap)
   centre_on(area, submap)
   redraw()
 end
