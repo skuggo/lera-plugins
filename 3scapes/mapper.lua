@@ -476,19 +476,12 @@ local function note_mismatch(id, area, what)
   ensure_area(area).changing = true
 end
 
--- How the exits a visit reports (`exit_set`, `destinations`) differ from
--- what the map held (`old_exits`, `old_conn`); nil when they agree.
-local function exits_differ(old_exits, old_conn, exit_set, destinations)
-  local old = {}
-  for _, d in ipairs(old_exits or {}) do old[normalize_dir(d)] = true end
-  local gone, added = {}, {}
-  for d in pairs(old) do if not exit_set[d] then gone[#gone + 1] = d end end
-  for d in pairs(exit_set) do if not old[d] then added[#added + 1] = d end end
-  table.sort(gone)
-  table.sort(added)
+-- The exits a visit names (`destinations`) that lead somewhere else than
+-- the map held (`old_conn`), as "n leads elsewhere"; nil when none do. An
+-- exit coming or going (a door, a puzzle) is no changed layout: only a
+-- known exit to a different room is.
+local function exits_differ(old_conn, destinations)
   local parts = {}
-  if #gone > 0 then parts[#parts + 1] = "gone: " .. table.concat(gone, ", ") end
-  if #added > 0 then parts[#parts + 1] = "new: " .. table.concat(added, ", ") end
   for dir, dest in pairs(destinations or {}) do
     local d = normalize_dir(dir)
     local was = old_conn and old_conn[d]
@@ -496,6 +489,7 @@ local function exits_differ(old_exits, old_conn, exit_set, destinations)
       parts[#parts + 1] = d .. " leads elsewhere"
     end
   end
+  table.sort(parts)
   return #parts > 0 and table.concat(parts, "; ") or nil
 end
 
@@ -702,10 +696,9 @@ local function process_room(rid, name, exits, destinations, area)
     local s = shipped_room_of(rid)
     if s and not s.changing then before = s end
   end
-  local old_exits, old_conn = nil, nil
+  local old_conn = nil
   if before then
-    old_exits, old_conn = {}, {}
-    for i, d in ipairs(before.exits or {}) do old_exits[i] = d end
+    old_conn = {}
     for d, to in pairs(before.connections or {}) do old_conn[normalize_dir(d)] = to end
   end
 
@@ -719,7 +712,7 @@ local function process_room(rid, name, exits, destinations, area)
     table.insert(room.exits, short)
   end
   if before then
-    local what = exits_differ(old_exits, old_conn, exit_set, destinations)
+    local what = exits_differ(old_conn, destinations)
     if what then note_mismatch(rid, area_name, what) end
   end
 
@@ -1918,12 +1911,11 @@ function M.mismatch_count(name)
 end
 
 -- Whether area `name` changes its layout: seen to (a mismatch, saved), or
--- the shipped data says so.
+-- the shipped index says so (no area file is loaded to answer).
 function M.is_changing(name)
   local a = map.areas[name]
   if a and a.changing then return true end
-  local s = shipped and shipped.area(name)
-  return s ~= nil and s.mode == "changing"
+  return shipped ~= nil and shipped.area_changing ~= nil and shipped.area_changing(name)
 end
 
 -- Drop area `a`'s walked rooms (and the links and waypoints into them) but
@@ -1968,11 +1960,12 @@ function M.reset_area(name)
   return true
 end
 
--- Reset every changing area at once (one undo); how many were reset.
+-- Reset every changing area with walked rooms at once (one undo); how many
+-- were reset.
 function M.reset_changing()
   local names = {}
-  for name in pairs(map.areas) do
-    if M.is_changing(name) then names[#names + 1] = name end
+  for name, a in pairs(map.areas) do
+    if next(a.rooms) ~= nil and M.is_changing(name) then names[#names + 1] = name end
   end
   if #names == 0 then return 0 end
   table.sort(names)

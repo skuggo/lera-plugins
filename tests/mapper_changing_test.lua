@@ -62,9 +62,14 @@ enter(2, "North", "Cave", { "s" }, { s = 1 })
 check("first_visits_are_no_mismatch", count(mp.mismatches()) == 0)
 enter(1, "Hall", "Cave", { "n", "e" }, { n = 2, e = 3 })
 check("same_exits_again_are_no_mismatch", count(mp.mismatches()) == 0)
+-- Exits that come and go (a door, a puzzle) are not a changed layout.
 enter(1, "Hall", "Cave", { "n", "w" }, { n = 2, w = 4 })
+check("an_exit_coming_or_going_is_no_mismatch", count(mp.mismatches()) == 0)
+check("nor_does_it_flag_the_area", not mp.is_changing("Cave"))
+-- An exit that now leads to another room is.
+enter(1, "Hall", "Cave", { "n", "w" }, { n = 7, w = 4 })
 local m = mp.mismatches()[1]
-check("changed_exits_are_a_mismatch", m and m.area == "Cave", m and m.what)
+check("an_exit_leading_elsewhere_is_a_mismatch", m and m.area == "Cave", m and m.what)
 check("the_area_is_flagged_changing", mp.is_changing("Cave"))
 check("the_area_counts_its_mismatches", mp.mismatch_count("Cave") == 1)
 enter(2, "North", "Cave", { "s" }, { s = 9 })
@@ -85,17 +90,26 @@ check("a_walk_somewhere_new_is_a_mismatch_on_the_room_left", mp.mismatches()[10]
 mp = fresh(nil)
 mp.set_shipped(require("atlas_mudmap").new("fixtures.mudmap_changing."))
 enter(501, "Well", "Town", { "n", "d" }, { n = 502 })
-check("a_shipped_room_that_differs_is_a_mismatch", mp.mismatches()[501] ~= nil)
+check("a_shipped_room_with_an_extra_exit_is_no_mismatch", mp.mismatches()[501] == nil)
+enter(501, "Well", "Town", { "n" }, { n = 503 })
+check("a_shipped_exit_leading_elsewhere_is_a_mismatch", mp.mismatches()[501] ~= nil)
+mp = fresh(nil)
+mp.set_shipped(require("atlas_mudmap").new("fixtures.mudmap_changing."))
 enter(401, "Twisty", "Maze", { "e", "s" }, {})
 check("a_changing_shipped_room_is_never_compared", mp.mismatches()[401] == nil)
 check("a_shipped_changing_area_is_changing", mp.is_changing("Maze"))
+package.loaded["fixtures.mudmap_changing.maze"] = nil
+local loaded_before = package.loaded["fixtures.mudmap_changing.town"]
+check("asking_loads_no_area_file", mp.is_changing("Town") == false
+  and package.loaded["fixtures.mudmap_changing.town"] == loaded_before)
+check("the_shipped_mode_is_one_the_mapper_knows", mp.get_area("Maze").mode == "fixed")
 check("a_fixed_area_with_no_mismatch_is_not", not mp.is_changing("Elsewhere"))
 
 -- Resets.
 mp = fresh(nil)
 enter(1, "Hall", "Cave", { "n" }, { n = 2 })
 enter(2, "North", "Cave", { "s" }, { s = 1 })
-enter(1, "Hall", "Cave", { "e" }, { e = 3 })
+enter(1, "Hall", "Cave", { "n" }, { n = 3 })
 enter(20, "Inn", "Village", { "out" }, {})
 check("reset_room_forgets_the_room", mp.reset_room(2) and mp.get_room(2) == nil)
 check("reset_room_keeps_the_rest", mp.get_room(1) ~= nil)
@@ -108,15 +122,17 @@ check("reset_can_be_undone", mp.undo() and mp.get_room(1) ~= nil)
 
 mp = fresh(nil)
 enter(1, "Hall", "Cave", { "n" }, { n = 2 })
-enter(1, "Hall", "Cave", { "e" }, { e = 3 })
+enter(1, "Hall", "Cave", { "n" }, { n = 3 })
 enter(20, "Inn", "Village", { "out" }, {})
 check("reset_changing_counts_areas", mp.reset_changing() == 1)
 check("reset_changing_resets_them", mp.get_room(1) == nil and mp.get_room(20) ~= nil)
+check("an_already_reset_area_is_not_counted_again", mp.reset_changing() == 0)
+check("resetting_a_room_never_walked_says_no", not mp.reset_room(999))
 
 -- The changing flag is saved.
 mp = fresh(nil)
 enter(1, "Hall", "Cave", { "n" }, { n = 2 })
-enter(1, "Hall", "Cave", { "e" }, { e = 3 })
+enter(1, "Hall", "Cave", { "n" }, { n = 3 })
 mp.save()
 local saved = stored
 mp = fresh(saved)
