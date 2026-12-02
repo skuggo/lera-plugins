@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="Bodyshop",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[21035]={["connections"]={},["exits"]={},["layer"]="default",["name"]="Unknown",["path"]="players/skeet/bodyshop/body",["x"]=0,["y"]=0,},},["version"]=1,}

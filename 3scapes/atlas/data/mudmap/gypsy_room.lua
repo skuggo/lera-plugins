@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="Gypsy Room",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[367]={["connections"]={},["exits"]={},["layer"]="default",["name"]="Unknown",["path"]="items/rooms/gypsy_room",["x"]=0,["y"]=0,},},["version"]=1,}
