@@ -3,8 +3,9 @@
 --
 -- Rooms are shaded 3D boxes at (x, y, floor), only the faces turned to the
 -- viewer drawn (lid brightest); floors stack with up/down links as vertical
--- lines. Normal exits are solid lines, hidden and special links dashed with
--- their command as a label, links from another boot faded. An exit to a
+-- lines. Normal exits are solid lines, hidden, special and conditional (an
+-- exit there only some of the time) links dashed with their command as a
+-- label, links from another boot faded. An exit to a
 -- room never visited is a short faint stub. Zoomed out, stair marks, link
 -- commands and waypoint names wait for the pointer. The camera orbits the
 -- panel centre. Coordinates are fractional cells local to the pane, the unit
@@ -66,6 +67,8 @@ local COLOR = {
   rim = { r = 210, g = 220, b = 235, a = 200 },
   hidden = { r = 120, g = 200, b = 230, a = 255 },
   special = { r = 220, g = 140, b = 230, a = 255 },
+  -- An exit there only some of the time (a door, a check): from the mudlib.
+  conditional = { r = 235, g = 200, b = 90, a = 255 },
   faded = { r = 150, g = 150, b = 150, a = 80 },
   unvisited = { r = 120, g = 120, b = 120, a = 90 },
   -- A compass exit never walked: a ghost box with a "?" where it leads.
@@ -244,10 +247,9 @@ local function draw_links(rect, cam, l, submap, hover, m)
       if c.kind == "exit" then drawn[pair] = true end
       local ax, ay = M.project(cam, a.x, a.y, a.z)
       local bx, by = M.project(cam, b.x, b.y, b.z)
-      local learned = c.kind == "hidden" or c.kind == "special"
+      local learned = c.kind == "hidden" or c.kind == "special" or c.kind == "conditional"
       local color = not c.usable and COLOR.faded
-        or (c.kind == "hidden" and COLOR.hidden) or (c.kind == "special" and COLOR.special)
-        or COLOR.edge
+        or (c.kind ~= "exit" and COLOR[c.kind]) or COLOR.edge
       -- A link between rooms that are not neighbours on the map is a jump:
       -- dashed, so it reads as "goes far" rather than as a road.
       local far = math.abs(a.x - b.x) > 1.5 or math.abs(a.y - b.y) > 1.5

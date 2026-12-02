@@ -371,5 +371,20 @@ local any = false
 for _, d in ipairs(stubs.drawn("label")) do if d.text == "!" then any = true end end
 check("no_mismatches_no_bang", not any)
 
+-- A conditional link (an exit there only some of the time) draws dashed in
+-- its own colour.
+links[1] = { { to = 4, command = "north", kind = "conditional", usable = true } }
+layout.forget("Town")
+stubs.clear()
+view.draw(rect, "Town", nil, cam, { current = 1 })
+local cond = false
+for _, d in ipairs(stubs.drawn("line")) do
+  local c = d.opts.color
+  if d.opts.dash and d.opts.dash > 0 and c and c.r == 235 and c.g == 200 and c.b == 90 then cond = true end
+end
+check("conditional_links_draw_dashed_in_their_colour", cond)
+links[1] = nil
+layout.forget("Town")
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

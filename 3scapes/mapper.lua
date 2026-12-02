@@ -17,8 +17,9 @@ local map = {
   waypoints = {},       -- name -> room_id
   areas = {},           -- name -> area table (see ensure_area)
   -- from room id -> list of learned links {to, command, kind, boot,
-  -- learned_at, fails}; kind is "hidden" (an unlisted direction) or
-  -- "special" (any other command).
+  -- learned_at, fails}; kind is "hidden" (an unlisted direction),
+  -- "special" (any other command) or, shipped from the mudlib only,
+  -- "conditional" (an exit there only some of the time).
   links = {},
   boot = 1,             -- boot counter, see current_boot
   boot_end = nil,       -- predicted reboot moment of the current boot

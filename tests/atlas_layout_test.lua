@@ -227,5 +227,22 @@ layout.forget("Plains")
 l = layout.build("Plains")
 check("a_shipped_room_with_a_link_is_drawn", l.rooms[124] ~= nil)
 
+-- Conditional links (exits there only some of the time): placed like a step,
+-- and no second line when a walked exit already leads there.
+local gate = area("Gate")
+room(gate, 130, "Gate", { s = 131 })
+room(gate, 131, "Road", { n = 130 })
+room(gate, 132, "Yard", {})
+links[130] = { { to = 132, command = "north", kind = "conditional", usable = true },
+  { to = 131, command = "south", kind = "conditional", usable = true } }
+l = layout.build("Gate")
+check("a_conditional_compass_link_places_a_step", at(l, 132) == "0,-1,0", at(l, 132))
+local to_road = 0
+for _, c in ipairs(l.connectors) do
+  if c.from == 130 and c.to == 131 and c.kind == "conditional" then to_road = to_road + 1 end
+end
+check("a_conditional_link_beside_a_walked_exit_draws_once", to_road == 0, to_road)
+links[130] = nil
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
