@@ -8,8 +8,7 @@ local M = {}
 
 local DEFAULTS = {
   names = "hover",     -- "hover": where you stand and point; "all"; "off"
-  borders = true,      -- exits into another area, named, rooms outlined
-  neighbours = true,   -- the next area's rooms across a border, faded
+  borders = true,      -- exits into another area: a line and its name; rooms outlined
   waypoints = true,    -- waypoint and place names
   stairs = true,       -- ^ and v on rooms with stairs
   stubs = true,        -- faint stubs for exits never walked

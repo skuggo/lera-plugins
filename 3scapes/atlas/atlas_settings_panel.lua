@@ -13,7 +13,6 @@ local NAME_TEXT = { hover = "where you point", all = "all, zoomed in", off = "of
 local ROWS = {
   { key = "names", label = "Room names" },
   { key = "borders", label = "Area borders" },
-  { key = "neighbours", label = "Next area's rooms" },
   { key = "waypoints", label = "Waypoints" },
   { key = "stairs", label = "Stair marks" },
   { key = "stubs", label = "Unwalked exits" },

@@ -27,7 +27,7 @@ function M.set_settings(s)
 end
 
 -- A display setting, or its default when there are no settings.
-local DEFAULT = { names = "hover", borders = true, neighbours = true, waypoints = true,
+local DEFAULT = { names = "hover", borders = true, waypoints = true,
   stairs = true, stubs = true, link_labels = true }
 local function want(key)
   if settings and settings.get then
@@ -326,13 +326,15 @@ local function draw_unvisited(rect, cam, l, m, submap)
   end
 end
 
--- Exits from shown rooms into another area: a stub in that area's colour,
--- its rooms across the border as faded boxes (where the spot is free), and
--- the area's name once per neighbouring area, clickable. Returns the set
--- of border room ids, which the caller rims in this area's colour.
+-- Exits from shown rooms into another area. The map shows one area at a
+-- time: such an exit is a line one step out in the other area's colour,
+-- with that area's name at its end (clickable: it opens the area). A name
+-- already written close by for the same area is not written again, so an
+-- edge with many exits reads once. Returns the set of border room ids,
+-- which the caller rims in this area's colour.
+local NAME_GAP = 3
 local function draw_borders(rect, cam, l, m, area, submap, hover)
-  local border, taken = {}, {}
-  for _, r in pairs(l.rooms) do taken[(r.submap or "") .. ":" .. r.x .. "," .. r.y .. "," .. r.z] = true end
+  local border, named = {}, {}
   local ids = {}
   for id, r in pairs(l.rooms) do
     if shown(cam, r, submap) then ids[#ids + 1] = id end
@@ -349,24 +351,24 @@ local function draw_borders(rect, cam, l, m, area, submap, hover)
       if other and other ~= area then
         border[id] = true
         local colour = area_colour(other)
-        local step = STEP[dir]
+        -- A compass exit points its way; any other leads up and right.
+        local step = STEP[dir] or { 0.7, -0.7 }
+        local nx, ny = r.x + step[1], r.y + step[2]
         local ax, ay = M.project(cam, r.x, r.y, r.z)
-        local ex, ey = ax + 1, ay - 1
-        if step then
-          local nx, ny = r.x + step[1], r.y + step[2]
-          ex, ey = M.project(cam, r.x + step[1] * 0.5, r.y + step[2] * 0.5, r.z)
-          ui.line(rect, ax, ay, ex, ey, { color = colour, width = 1.5 })
-          local spot = (r.submap or "") .. ":" .. nx .. "," .. ny .. "," .. r.z
-          if want("neighbours") and not taken[spot] then
-            taken[spot] = true
-            local faded = { r = colour.r, g = colour.g, b = colour.b, a = 140 }
-            draw_box(rect, cam, dest.id, nx, ny, r.z, faded)
-            -- No name on the map: a click on the faded room opens its area,
-            -- and the details strip names it.
-            local fx, fy = M.project(cam, nx, ny, r.z)
-            hits[#hits + 1] = { x = fx, y = fy, area = other }
+        local ex, ey = M.project(cam, nx, ny, r.z)
+        ui.line(rect, ax, ay, ex, ey, { color = colour, width = 1.5 })
+        local near = false
+        for _, n in ipairs(named) do
+          if n.area == other and n.z == r.z and math.abs(n.x - nx) + math.abs(n.y - ny) < NAME_GAP then
+            near = true
           end
         end
+        if not near then
+          named[#named + 1] = { area = other, x = nx, y = ny, z = r.z }
+          label(rect, ex + 0.5, ey - 0.5, other, { color = colour })
+          hits[#hits + 1] = { x = ex + 1, y = ey, area = other }
+        end
+        hits[#hits + 1] = { x = ex, y = ey, area = other }
       end
     end
   end
