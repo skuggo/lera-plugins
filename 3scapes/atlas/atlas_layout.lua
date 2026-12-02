@@ -319,6 +319,17 @@ local function incoming_of(m, area)
   return back
 end
 
+-- A shipped room you have not walked that connects to nothing and that
+-- nothing leads to (a virtual grid room: the scan cannot know its exits).
+-- Left off the map: a heap of loose boxes would say nothing true.
+local function lone_shipped(m, id)
+  local r = m.get_room(id)
+  if not (r and r.shipped) or next(r.connections or {}) ~= nil or incoming[id] then
+    return false
+  end
+  return #(m.links and m.links(id) or {}) == 0
+end
+
 function M.compute(name, m, area)
   incoming = incoming_of(m, area)
   local l = { rooms = {}, submaps = {}, connectors = {} }
@@ -355,7 +366,7 @@ function M.compute(name, m, area)
   for id in pairs(area.rooms) do ids[#ids + 1] = id end
   table.sort(ids)
   for _, id in ipairs(ids) do
-    if not l.rooms[id] then
+    if not l.rooms[id] and not lone_shipped(m, id) then
       -- Each unconnected piece starts beside what is already drawn.
       local sub = hand_of(area, id) or nil
       if sub and not l.submaps[sub] then new_submap(l, area, sub, id, nil) end

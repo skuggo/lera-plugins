@@ -206,5 +206,26 @@ room(keep, 92, "Hall", { d = 90 })
 l = layout.build("Keep")
 check("two_stairs_into_one_room_place_it_once", at(l, 92) == "0,0,1", tostring(at(l, 92)))
 
+-- Shipped rooms the scan found no exits for (a virtual grid, say) and that
+-- nothing leads to stay off the map until walked: a heap of loose boxes
+-- would say nothing true.
+local grid = area("Plains", "grid")
+room(grid, 120, "Walked", { e = 121 })
+room(grid, 121, "Shipped east", { w = 120 })
+rooms[121].shipped = true
+room(grid, 122, "Shipped alone", {})
+rooms[122].shipped = true
+room(grid, 123, "Walked alone", {})
+l = layout.build("Plains")
+check("a_lone_shipped_room_is_left_out", l.rooms[122] == nil)
+check("a_connected_shipped_room_is_drawn", l.rooms[121] ~= nil)
+check("a_lone_walked_room_is_still_drawn", l.rooms[123] ~= nil)
+links[124] = { { to = 120, command = "climb", kind = "special" } }
+room(grid, 124, "Shipped with a link", {})
+rooms[124].shipped = true
+layout.forget("Plains")
+l = layout.build("Plains")
+check("a_shipped_room_with_a_link_is_drawn", l.rooms[124] ~= nil)
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

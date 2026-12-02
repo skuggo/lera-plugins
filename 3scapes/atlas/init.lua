@@ -254,7 +254,7 @@ function M.reset(what, room_id, area_name)
   if not (m and m.reset_room) then return "[atlas] this mapper cannot reset rooms" end
   if what == "changing" then
     local n = m.reset_changing()
-    if n == 0 then return "[atlas] no changing areas to reset" end
+    if n == 0 then return "[atlas] no changing areas with walked rooms to reset" end
     return "[atlas] reset " .. n .. (n == 1 and " changing area" or " changing areas")
       .. "; they map afresh as you walk (/atlas undo takes it back)"
   end
@@ -263,12 +263,13 @@ function M.reset(what, room_id, area_name)
   local room = id and m.get_room(id)
   if what == "room" then
     if not room then return "[atlas] no room to reset" end
-    m.reset_room(id)
+    if not m.reset_room(id) then return "[atlas] nothing walked in " .. room.name .. " to reset" end
     return "[atlas] reset " .. room.name .. "; it maps afresh as you walk (/atlas undo takes it back)"
   end
   if what == "area" then
     local name = area_name or (room and room.area) or shown.area
-    if not (name and m.reset_area(name)) then
+    if not name then return "[atlas] no area to reset" end
+    if not m.reset_area(name) then
       return "[atlas] nothing walked in " .. tostring(name) .. " to reset"
     end
     return "[atlas] reset " .. name .. "; it maps afresh as you walk (/atlas undo takes it back)"

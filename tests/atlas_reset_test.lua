@@ -62,7 +62,7 @@ check("nothing_changing_says_so", said("no changing areas"), table.concat(printe
 enter(1, "Hall", "Cave", { "n" }, { n = 2 })
 enter(2, "North", "Cave", { "s" }, { s = 1 })
 enter(3, "Inn", "Village", { "out" }, {})
-enter(1, "Hall", "Cave", { "e" }, { e = 4 })
+enter(1, "Hall", "Cave", { "n" }, { n = 4 })
 check("the_change_was_seen", mapper_mod.mismatch_count("Cave") == 1)
 
 printed = {}
@@ -70,19 +70,21 @@ atlas.command("reset room")
 check("reset_room_resets_where_you_stand", mapper_mod.get_room(1) == nil and said("Hall"),
   table.concat(printed, "|"))
 
-enter(1, "Hall", "Cave", { "e" }, { e = 4 })
+enter(1, "Hall", "Cave", { "n" }, { n = 4 })
 printed = {}
 atlas.command("reset area")
 check("reset_area_resets_your_area", mapper_mod.get_room(2) == nil and mapper_mod.get_room(3) ~= nil
   and said("Cave"), table.concat(printed, "|"))
 
 enter(5, "Den", "Cave", { "n" }, { n = 6 })
-enter(5, "Den", "Cave", { "w" }, { w = 6 })
+enter(5, "Den", "Cave", { "n" }, { n = 7 })
 enter(3, "Inn", "Village", { "out" }, {})
 printed = {}
 atlas.command("reset changing")
 check("reset_changing_resets_every_changing_area", mapper_mod.get_room(5) == nil
   and mapper_mod.get_room(3) ~= nil and said("1 changing area"), table.concat(printed, "|"))
+
+check("resetting_a_room_the_map_lacks_says_so", atlas.reset("room", 999):find("no room", 1, true))
 
 -- The settings column offers it too.
 local panel = require("atlas_settings_panel")

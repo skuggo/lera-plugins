@@ -32,6 +32,13 @@ function M.new(prefix)
     return index and index.rooms[tonumber(id)] or nil
   end
 
+  -- Whether shipped area `name` changes its layout between loads (from the
+  -- index; no area file is read).
+  function L.area_changing(name)
+    local entry = index and index.areas[name]
+    return type(entry) == "table" and entry.changing == true
+  end
+
   -- Every shipped area name.
   function L.area_names()
     local out = {}
@@ -69,8 +76,10 @@ function M.new(prefix)
     end
     local links = {}
     for id, list in pairs(data.links or {}) do links[tonumber(id)] = list end
+    -- Only modes the mapper knows; whether the layout changes is its own flag.
+    local info = type(data.area) == "table" and data.area or {}
     areas[name] = { rooms = rooms, links = links,
-      mode = type(data.area) == "table" and data.area.mode or "fixed" }
+      mode = (info.mode == "grid") and "grid" or "fixed", changing = info.changing == true }
     return areas[name]
   end
 
