@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="Uno",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[7018]={["connections"]={},["exits"]={},["layer"]="default",["name"]="Unknown",["path"]="players/tensor/uno/room",["x"]=0,["y"]=0,},},["version"]=1,}
