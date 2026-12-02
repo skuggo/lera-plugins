@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="Korenth",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[3596]={["connections"]={},["exits"]={},["layer"]="default",["name"]="Unknown",["path"]="players/korenth/mausoleum/mausoleum",["x"]=0,["y"]=0,},},["version"]=1,}

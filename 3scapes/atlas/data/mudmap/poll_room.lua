@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="Poll Room",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[10466]={["connections"]={},["exits"]={},["layer"]="default",["name"]="Unknown",["path"]="players/zimpor/poll/pollroom",["x"]=0,["y"]=0,},},["version"]=1,}
