@@ -8,6 +8,9 @@ local function check(name, ok, detail)
 end
 
 -- ---- stubs ------------------------------------------------------------------
+-- These cases are about your own maps: the shipped map data (data/mudmap,
+-- tested in mudmap_layer_test) stays out, or its rooms and areas would answer.
+package.loaded["atlas_mudmap"] = { new = function() return { available = function() return false end } end }
 local clock = 1000
 lera = { time = function() return clock end }
 local stored = nil
