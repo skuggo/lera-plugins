@@ -120,7 +120,7 @@ end
 
 -- Bring area `name` (and `submap`) up in the atlas panel and keep it there.
 function M.pick(name, submap)
-  local atlas = plugin.get("atlas") or package.loaded["init"]
+  local atlas = plugin.get("atlas") or (package and package.loaded["init"])
   if atlas and atlas.pin then atlas.pin(name, submap) end
   -- The library popup is in the map's place: bring the map back.
   if atlas and atlas.open then atlas.open() end
@@ -128,7 +128,7 @@ end
 
 -- Bring room `id` up in the atlas panel, centred, its box showing.
 function M.pick_room(id)
-  local atlas = plugin.get("atlas") or package.loaded["init"]
+  local atlas = plugin.get("atlas") or (package and package.loaded["init"])
   if atlas and atlas.focus then atlas.focus(id) end
   if atlas and atlas.open then atlas.open() end
 end

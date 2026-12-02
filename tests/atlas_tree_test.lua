@@ -362,5 +362,15 @@ local shown_area, shown_sub = package.loaded["init"].showing()
 check("clicking_a_submap_in_the_tree_shows_it", shown_area == "Town" and shown_sub == "Cellar",
   tostring(shown_sub))
 
+-- Lera's plugin environment has no `package` global: the area info and the
+-- atlas lookups must not need it (a popup render error in game, 2026-12-02).
+do
+  local saved = package
+  package = nil
+  local ok, lines = pcall(tree.info_lines, "Town")
+  package = saved
+  check("area_info_works_without_the_package_global", ok and type(lines) == "table", lines)
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

@@ -50,7 +50,7 @@ local function speedwalk()
 end
 
 local function atlas()
-  return plugin.get("atlas") or package.loaded["init"]
+  return plugin.get("atlas") or (package and package.loaded["init"])
 end
 
 local function area_of(m, id)
@@ -577,7 +577,9 @@ function M.info_lines(name)
   local lines = { a.display or name }
   local rooms = 0
   for _ in pairs(a.rooms) do rooms = rooms + 1 end
-  local lib = package.loaded["atlas_library"]
+  -- require, not package.loaded: Lera's plugin environment has no `package`.
+  local ok_lib, lib = pcall(require, "atlas_library")
+  if not ok_lib then lib = nil end
   local explored = nil
   for _, e in ipairs(lib and lib.entries and lib.entries(name) or {}) do
     if e.name == name then explored = e.explored end
