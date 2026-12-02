@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="Amethyst Tower",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[50176]={["connections"]={},["exits"]={},["layer"]="default",["name"]="Inside the Amethyst Tower",["path"]="players/peeron/amethyst/amethyst_room",["x"]=0,["y"]=0,},},["version"]=1,}

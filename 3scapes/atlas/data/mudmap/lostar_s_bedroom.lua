@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="Lostar's Bedroom",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[38841]={["connections"]={["doorway"]=1824,},["exits"]={[1]="doorway",},["layer"]="default",["name"]="-=( A messy bedroom )=-",["path"]="players/lostar/chaos/room/room",["x"]=0,["y"]=0,},},["version"]=1,}
