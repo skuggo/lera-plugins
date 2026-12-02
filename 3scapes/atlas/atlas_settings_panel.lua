@@ -32,6 +32,8 @@ function M.rows(areas)
     local shown = r.key == "names" and NAME_TEXT[v] or (v and "on" or "off")
     out[#out + 1] = { text = " " .. r.label .. ": " .. shown, key = r.key }
   end
+  -- Forget the walked layout of every area seen to change (undoable).
+  out[#out + 1] = { text = " Reset all changing areas", action = "reset_changing" }
   out[#out + 1] = { text = "" }
   out[#out + 1] = { text = "Area colours (click)" }
   for _, name in ipairs(areas or {}) do
@@ -40,10 +42,12 @@ function M.rows(areas)
   return out
 end
 
--- A click on row `i` of `rows`: change that setting or colour.
+-- A click on row `i` of `rows`: change that setting or colour; an action
+-- row returns its action for the atlas to carry out.
 function M.click(rows, i)
   local r = rows and rows[i]
   if not r then return false end
+  if r.action then return r.action end
   if r.key then return settings.cycle(r.key) end
   if r.area then
     settings.next_colour(r.area)
@@ -64,7 +68,7 @@ function M.render(rows, x, y, w, h)
       local c = settings.colour_for(r.area)
       text = string.format(" \27[38;2;%d;%d;%dm##\27[0m %s", c.r, c.g, c.b, r.area)
       ui.text_ansi(rect, text)
-    elseif ui.text_ansi and not r.key and r.text ~= "" then
+    elseif ui.text_ansi and not r.key and not r.action and r.text ~= "" then
       ui.text_ansi(rect, "\27[1m" .. text .. "\27[0m")
     else
       ui.text(rect, text)

@@ -348,5 +348,28 @@ check("a_one_way_exit_has_an_arrowhead", heads == 1, heads)
 check("a_two_way_pair_has_none", not two_way_head)
 rooms[7], town.rooms[7] = nil, nil
 
+-- A room whose exits changed since it was mapped: a red "!" beside it, and
+-- a click on the "!" asks what to reset.
+fake.mismatches = function() return { [2] = { area = "Town", what = "gone: n" } } end
+local c5 = view.camera()
+c5.w, c5.h, c5.zoom = 40, 20, 6
+stubs.clear()
+view.draw(rect, "Town", nil, c5, { current = 1 })
+local bang = nil
+for _, d in ipairs(stubs.drawn("label")) do
+  if d.text == "!" then bang = d end
+end
+check("a_changed_room_has_a_bang", bang ~= nil)
+check("the_bang_is_red", bang and bang.opts.color and bang.opts.color.r > 200 and bang.opts.color.g < 100)
+local bang_hit = bang and view.pick(bang.x, bang.y)
+check("clicking_the_bang_asks_about_room_2", type(bang_hit) == "table" and bang_hit.changed == 2,
+  tostring(bang_hit))
+fake.mismatches = nil
+stubs.clear()
+view.draw(rect, "Town", nil, c5, { current = 1 })
+local any = false
+for _, d in ipairs(stubs.drawn("label")) do if d.text == "!" then any = true end end
+check("no_mismatches_no_bang", not any)
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
