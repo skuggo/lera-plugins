@@ -2,6 +2,9 @@
 -- the same actions a click on a "!" or the title's "[N changed]" offers, and
 -- the settings column's "Reset all changing areas".
 package.path = "3scapes/?.lua;3scapes/atlas/?.lua;generic/?.lua;" .. package.path
+-- Resetting your own map: the shipped map data (tested in mudmap_layer_test)
+-- stays out, or its rooms would answer for the ones reset.
+package.loaded["atlas_mudmap"] = { new = function() return { available = function() return false end } end }
 
 local failures = 0
 local out = print
