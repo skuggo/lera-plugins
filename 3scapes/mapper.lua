@@ -211,7 +211,7 @@ local function build_save_data()
   for name, a in pairs(map.areas) do
     save_data.areas[name] = { name = name, first_seen = a.first_seen, last_seen = a.last_seen,
       mode = a.mode, display = a.display, notes = a.notes, submaps = a.submaps, obs = a.obs,
-      hand = a.hand, rating = a.rating }
+      hand = a.hand, rating = a.rating, changing = a.changing or nil }
   end
 
   for id, room in pairs(map.rooms) do
@@ -361,6 +361,8 @@ load_from = function(data)
       area.submaps = a.submaps or {}
       -- The atlas's hand edits: room id -> submap name ("" = main map).
       area.hand = type(a.hand) == "table" and a.hand or nil
+      -- Seen to change its layout (a visit's exits differed from the map's).
+      area.changing = a.changing == true or nil
       area.obs = { zero = a.obs and a.obs.zero or false, renamed = a.obs and a.obs.renamed or 0 }
     end
   end
@@ -460,6 +462,43 @@ end
 -- never overrides those. Not saved; a visit refills it.
 local named_exits = {}
 
+-- Rooms whose exits on a visit this session differed from the map's:
+-- id -> {area, what, at}. Not saved; a reset clears them. The area is
+-- flagged changing (saved), so "reset all changing areas" finds it.
+local mismatches = {}
+
+-- The shipped map's room `id` (atlas_mudmap), once set_shipped gives one.
+local shipped_room_of = function() return nil end
+
+local function note_mismatch(id, area, what)
+  area = area or UNGROUPED
+  mismatches[id] = { area = area, what = what, at = lera.time() }
+  ensure_area(area).changing = true
+end
+
+-- How the exits a visit reports (`exit_set`, `destinations`) differ from
+-- what the map held (`old_exits`, `old_conn`); nil when they agree.
+local function exits_differ(old_exits, old_conn, exit_set, destinations)
+  local old = {}
+  for _, d in ipairs(old_exits or {}) do old[normalize_dir(d)] = true end
+  local gone, added = {}, {}
+  for d in pairs(old) do if not exit_set[d] then gone[#gone + 1] = d end end
+  for d in pairs(exit_set) do if not old[d] then added[#added + 1] = d end end
+  table.sort(gone)
+  table.sort(added)
+  local parts = {}
+  if #gone > 0 then parts[#parts + 1] = "gone: " .. table.concat(gone, ", ") end
+  if #added > 0 then parts[#parts + 1] = "new: " .. table.concat(added, ", ") end
+  for dir, dest in pairs(destinations or {}) do
+    local d = normalize_dir(dir)
+    local was = old_conn and old_conn[d]
+    if dest and dest > 0 and was and was > 0 and was ~= dest then
+      parts[#parts + 1] = d .. " leads elsewhere"
+    end
+  end
+  return #parts > 0 and table.concat(parts, "; ") or nil
+end
+
 -- You walked listed exit `command` from `room` (id `from`) into `to`. A
 -- virtual grid sends such exits with destination 0, so the walk is the
 -- only way to learn where they lead: record it, unless the game named a
@@ -470,6 +509,9 @@ walked_exit = function(room, from, to, command)
   if dir == "up" then dir = "u" elseif dir == "down" then dir = "d" end
   local named = named_exits[from] or {}
   if not named[dir] and room.connections[dir] ~= to then
+    -- It led somewhere else last time: the layout has changed.
+    local was = room.connections[dir]
+    if was and was > 0 then note_mismatch(from, room.area, dir .. " leads elsewhere") end
     room.connections[dir] = to
     changed()
   end
@@ -653,6 +695,20 @@ local function process_room(rid, name, exits, destinations, area)
     room.last_seen = lera.time()
   end
 
+  -- What the map held for this room before this visit: your walked room,
+  -- else the shipped one (unless the shipped data says its exits change).
+  local before = not is_new_room and room or nil
+  if not before then
+    local s = shipped_room_of(rid)
+    if s and not s.changing then before = s end
+  end
+  local old_exits, old_conn = nil, nil
+  if before then
+    old_exits, old_conn = {}, {}
+    for i, d in ipairs(before.exits or {}) do old_exits[i] = d end
+    for d, to in pairs(before.connections or {}) do old_conn[normalize_dir(d)] = to end
+  end
+
   -- Exits and their destinations come straight from Room.Info: there is nothing
   -- to learn by walking, so no mapping mode and no pending move.
   local exit_set = {}
@@ -661,6 +717,10 @@ local function process_room(rid, name, exits, destinations, area)
     local short = normalize_dir(dir)
     exit_set[short] = true
     table.insert(room.exits, short)
+  end
+  if before then
+    local what = exits_differ(old_exits, old_conn, exit_set, destinations)
+    if what then note_mismatch(rid, area_name, what) end
   end
 
   -- Rebuild connections from the snapshot, but delete only what the snapshot
@@ -1454,6 +1514,7 @@ end
 -- Use `layer` (atlas_mudmap.new()) for rooms not walked; nil turns it off.
 function M.set_shipped(layer)
   shipped = (layer and layer.available and layer.available()) and layer or nil
+  shipped_room_of = function(id) return shipped and shipped.room(id) or nil end
   shipped_loaded, shipped_views = {}, {}
   changed()
 end
@@ -1838,6 +1899,87 @@ function M.forget_room(id)
   if map.current_room_id == id then map.current_room_id = nil end
   after_repair()
   return true
+end
+
+--------------------------------------------------------------------------------
+-- Changing layouts: rooms whose exits differed from the map's, and resets
+--------------------------------------------------------------------------------
+
+-- Rooms whose exits differed from the map's this session: id -> {area, what, at}.
+function M.mismatches()
+  return mismatches
+end
+
+-- How many rooms of area `name` differed this session.
+function M.mismatch_count(name)
+  local n = 0
+  for _, m in pairs(mismatches) do if m.area == name then n = n + 1 end end
+  return n
+end
+
+-- Whether area `name` changes its layout: seen to (a mismatch, saved), or
+-- the shipped data says so.
+function M.is_changing(name)
+  local a = map.areas[name]
+  if a and a.changing then return true end
+  local s = shipped and shipped.area(name)
+  return s ~= nil and s.mode == "changing"
+end
+
+-- Drop area `a`'s walked rooms (and the links and waypoints into them) but
+-- keep its record: name, colour, notes and the changing flag stay.
+local function clear_area_rooms(a)
+  for id in pairs(a.rooms) do
+    map.rooms[id] = nil
+    map.links[id] = nil
+    mismatches[id] = nil
+    if map.current_room_id == id then map.current_room_id = nil end
+  end
+  for from, list in pairs(map.links) do
+    local kept = {}
+    for _, link in ipairs(list) do
+      if not a.rooms[link.to] then kept[#kept + 1] = link end
+    end
+    map.links[from] = #kept > 0 and kept or nil
+  end
+  for wp, rid in pairs(map.waypoints) do
+    if a.rooms[rid] then map.waypoints[wp] = nil end
+  end
+  for id, m in pairs(mismatches) do
+    if m.area == a.name then mismatches[id] = nil end
+  end
+  a.rooms = {}
+end
+
+-- Reset room `id`: forget it (undoable); the next visit maps it afresh.
+function M.reset_room(id)
+  mismatches[id] = nil
+  return M.forget_room(id)
+end
+
+-- Reset area `name`: forget its walked layout (undoable). A shipped area
+-- shows its shipped rooms again.
+function M.reset_area(name)
+  local a = map.areas[name]
+  if not a then return false end
+  before_repair("reset area " .. name)
+  clear_area_rooms(a)
+  after_repair()
+  return true
+end
+
+-- Reset every changing area at once (one undo); how many were reset.
+function M.reset_changing()
+  local names = {}
+  for name in pairs(map.areas) do
+    if M.is_changing(name) then names[#names + 1] = name end
+  end
+  if #names == 0 then return 0 end
+  table.sort(names)
+  before_repair("reset " .. #names .. " changing areas")
+  for _, name in ipairs(names) do clear_area_rooms(map.areas[name]) end
+  after_repair()
+  return #names
 end
 
 -- Forget where room `id`'s exit `dir` leads; the next walk records it again.
