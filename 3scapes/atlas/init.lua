@@ -121,6 +121,10 @@ local settings_x = nil
 local settings_dx = nil
 local settings_rows = {}
 local SETTINGS_BUTTON = "[Settings]"
+-- [Areas] opens the area list (the library) to show a map of somewhere else.
+local areas_x = nil
+local AREAS_BUTTON = "[Areas]"
+local AREAS_MIN_WIDTH = 80
 
 -- Move `seen` a step towards `cam`; true while it is still on its way.
 local function glide()
@@ -352,7 +356,13 @@ function M.render(rect, opts)
   end
   settings_x = bx - #SETTINGS_BUTTON - 1
   ui.text(ui.rect(x + settings_x, y, #SETTINGS_BUTTON, 1), SETTINGS_BUTTON)
-  draw_title(x, y, settings_x - 3, opts)
+  -- [Areas] only where the title keeps its room ('/atlas library' works anywhere).
+  areas_x = nil
+  if w >= AREAS_MIN_WIDTH then
+    areas_x = settings_x - #AREAS_BUTTON - 1
+    ui.text(ui.rect(x + areas_x, y, #AREAS_BUTTON, 1), AREAS_BUTTON)
+  end
+  draw_title(x, y, (areas_x or settings_x) - 3, opts)
   map_dx = 0
   if tree_on then
     map_dx = math.min(tree.WIDTH, math.max(0, w - 12))
@@ -582,6 +592,10 @@ local function click(fx, fy)
     end
     if settings_x and fx >= settings_x and fx < settings_x + #SETTINGS_BUTTON then
       settings_on = not settings_on
+      return
+    end
+    if areas_x and fx >= areas_x and fx < areas_x + #AREAS_BUTTON then
+      M.open_library()
       return
     end
     for _, b in ipairs(VIEW_BUTTONS) do
@@ -957,6 +971,16 @@ local function toggle_library(q)
   wm.popup.open(library, { title = "Atlas library", width = 0.7, height = 0.6,
     on_close = function() library_open = false end })
   library_open = true
+end
+
+-- The area list, as the [Areas] button opens it: click an area to show it.
+function M.open_library()
+  toggle_library(nil)
+end
+
+-- Where the [Areas] button starts on the top border, in pane columns.
+function M.areas_button_x()
+  return areas_x
 end
 
 -- /atlas export <area|all>: the map as one line of text, copied to the

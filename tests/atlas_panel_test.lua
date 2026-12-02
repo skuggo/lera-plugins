@@ -429,5 +429,22 @@ check("a_days_first_move_keeps_a_backup", newest and newest.data.rooms["1"].name
 atlas.maybe_backup()
 check("only_one_a_day", #settings_mod.backups() == math.min(before_n + 1, settings_mod.BACKUPS_KEPT))
 
+-- [Areas] on the top border opens the area list (the library popup), to
+-- show a map of somewhere you are not.
+do
+  local opened = nil
+  package.loaded["wm"] = { popup = {
+    open = function(_, opts) opened = opts and opts.title end,
+    is_open = function() return opened ~= nil end,
+    close = function() opened = nil end,
+  } }
+  atlas.render(ui.rect(0, 0, 90, 30), {})
+  local ax = atlas.areas_button_x()
+  check("there_is_an_areas_button", ax ~= nil and ax < atlas.settings_button_x())
+  tap(ax + 0.5, 0.5)
+  check("the_areas_button_opens_the_area_list", opened == "Atlas library", opened)
+  package.loaded["wm"] = nil
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
