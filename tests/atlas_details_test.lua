@@ -34,6 +34,7 @@ local fake_mapper = {
     return true
   end,
   search_rooms = function(q) return found[q] or {} end,
+  shipped_about = function(id) return id == 1 and "Some exits are only there at times." or nil end,
 }
 local town = { name = "Town", rooms = {}, mode = "fixed", submaps = {}, last_seen = 9000 }
 areas.Town = town
@@ -81,6 +82,7 @@ check("box_marks_an_exit_never_walked", text:find("Exits: e, n?", 1, true) ~= ni
 check("box_lists_monsters_newest_first_with_age",
   text:find("Seen: a guard (1m ago), a rat (1h ago)", 1, true) ~= nil, text)
 check("box_shows_the_note", text:find("Note: bank is east", 1, true) ~= nil)
+check("box_shows_the_maps_own_note", text:find("Map: Some exits are only there at times.", 1, true) ~= nil, text)
 check("box_says_how_many_steps", text:find("Click to walk: 1 step", 1, true) ~= nil)
 check("box_says_when_you_were_last_there", text:find("Last here 16m ago", 1, true) ~= nil, text)
 

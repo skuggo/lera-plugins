@@ -1513,6 +1513,13 @@ function M.set_shipped(layer)
   changed()
 end
 
+-- The shipped map's own note on room `id` (what it cannot show: exits or
+-- texts that change), or nil. Kept for rooms you have walked too.
+function M.shipped_about(id)
+  local s = shipped_room_of(tonumber(id))
+  return s and s.about or nil
+end
+
 function M.get_room(id)
   local room = map.rooms[id]
   if room or not shipped then return room end

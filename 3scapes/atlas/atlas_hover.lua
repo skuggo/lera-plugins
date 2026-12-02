@@ -140,6 +140,8 @@ function M.lines(m, id, opts)
   local seen = seen_text(room, now)
   if seen then add_wrapped(out, seen, "monster", 2, w) end
   if room.note then add_wrapped(out, "Note: " .. room.note, "note", 3, w) end
+  local about = m.shipped_about and m.shipped_about(id)
+  if about then add_wrapped(out, "Map: " .. about, "muted", 3, w) end
   if opts.width then return out end
   if id == opts.current then
     add(out, "You are here.", "here")
