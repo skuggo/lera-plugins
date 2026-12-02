@@ -240,6 +240,58 @@ function M.breadcrumb()
   return table.concat(out, " > ")
 end
 
+-- A click on a room's red "!" or on the title's "[N changed]" asks what to
+-- reset: {room = id or nil, area = name}, answered on a bar under the
+-- title ({x0, x1, act} per button, in pane columns).
+local reset_ask = nil
+local reset_hits = {}
+
+-- Reset a changed layout: "room" (room_id, else where you stand), "area"
+-- (area_name, else that room's area, else the one shown) or "changing"
+-- (every changing area). Returns what it reports.
+function M.reset(what, room_id, area_name)
+  local m = mapper()
+  if not (m and m.reset_room) then return "[atlas] this mapper cannot reset rooms" end
+  if what == "changing" then
+    local n = m.reset_changing()
+    if n == 0 then return "[atlas] no changing areas to reset" end
+    return "[atlas] reset " .. n .. (n == 1 and " changing area" or " changing areas")
+      .. "; they map afresh as you walk (/atlas undo takes it back)"
+  end
+  local cur = m.current_room and m.current_room()
+  local id = room_id or (cur and cur.id)
+  local room = id and m.get_room(id)
+  if what == "room" then
+    if not room then return "[atlas] no room to reset" end
+    m.reset_room(id)
+    return "[atlas] reset " .. room.name .. "; it maps afresh as you walk (/atlas undo takes it back)"
+  end
+  if what == "area" then
+    local name = area_name or (room and room.area) or shown.area
+    if not (name and m.reset_area(name)) then
+      return "[atlas] nothing walked in " .. tostring(name) .. " to reset"
+    end
+    return "[atlas] reset " .. name .. "; it maps afresh as you walk (/atlas undo takes it back)"
+  end
+  return "[atlas] /atlas reset room|area|changing"
+end
+
+-- The bar under the title while reset_ask is open.
+local function draw_reset_bar(x, y, dx)
+  reset_hits = {}
+  if not reset_ask then return end
+  local parts = { { text = "Exits changed:" } }
+  if reset_ask.room then parts[#parts + 1] = { text = "[Reset room]", act = "room" } end
+  parts[#parts + 1] = { text = "[Reset area]", act = "area" }
+  parts[#parts + 1] = { text = "[Cancel]", act = "cancel" }
+  local at = dx + 2
+  for _, p in ipairs(parts) do
+    ui.text(ui.rect(x + at, y, #p.text, 1), p.text)
+    if p.act then reset_hits[#reset_hits + 1] = { x0 = at, x1 = at + #p.text, act = p.act } end
+    at = at + #p.text + 1
+  end
+end
+
 -- The title on the top border, drawn by hand so each part of the path can
 -- be clicked: {x0, x1, submap} per part, in pane columns.
 local crumb_hits = {}
@@ -258,6 +310,15 @@ local function draw_title(x, y, width, opts)
     crumb_hits[#crumb_hits + 1] = { x0 = at, x1 = at + #p.text, submap = p.submap }
     text = text .. p.text
     at = at + #p.text
+  end
+  -- Rooms whose exits changed since they were mapped: click to reset.
+  local m = mapper()
+  local n = m and m.mismatch_count and m.mismatch_count(shown.area) or 0
+  if n > 0 then
+    local tag = "[" .. n .. " changed]"
+    crumb_hits[#crumb_hits + 1] = { x0 = at + 2, x1 = at + 2 + #tag, changed = true }
+    text = text .. "  " .. tag
+    at = at + 2 + #tag
   end
   local summary = library.summary(shown.area)
   text = text .. (shown.last_visited and " (last visited)" or "")
@@ -334,6 +395,7 @@ function M.render(rect, opts)
     shown.submap, seen,
     { current = cur and cur.id, hover = hovered, marks = marks, path = path })
   if strip_h > 0 then M.draw_strip(x + 1 + map_dx, y + 1 + map_h, inner_w, strip_h, cur, marks) end
+  draw_reset_bar(x, y + 1, map_dx)
 end
 
 -- The way from where you stand to the hovered room, cached until you move
@@ -501,6 +563,17 @@ end
 -- A click that did not drag: the top row leads back, a marker opens its
 -- submap, a room is handed to M.on_room_click.
 local function click(fx, fy)
+  -- The reset bar under the title, while it is open.
+  if reset_ask and fy >= 1 and fy < 2 then
+    for _, b in ipairs(reset_hits) do
+      if fx >= b.x0 and fx < b.x1 then
+        local ask = reset_ask
+        reset_ask = nil
+        if b.act ~= "cancel" then print(M.reset(b.act, ask.room, ask.area)) end
+        return
+      end
+    end
+  end
   if fy < 1 then
     if button_x and fx >= button_x and fx < button_x + #TREE_BUTTON then
       tree_on = not tree_on
@@ -518,6 +591,12 @@ local function click(fx, fy)
       end
     end
     for _, c in ipairs(crumb_hits) do
+      if fx >= c.x0 and fx < c.x1 and c.changed then
+        local m = mapper()
+        local cur = m and m.current_room and m.current_room()
+        reset_ask = { area = shown.area, room = cur and cur.area == shown.area and cur.id or nil }
+        return
+      end
       if fx >= c.x0 and fx < c.x1 then
         M.pin(shown.area, c.submap or nil)
         return
@@ -531,7 +610,8 @@ local function click(fx, fy)
     return
   end
   if settings_dx and fx >= settings_dx then
-    settings_panel.click(settings_rows, math.floor(fy))
+    local act = settings_panel.click(settings_rows, math.floor(fy))
+    if act == "reset_changing" then print(M.reset("changing")) end
     return
   end
   -- The details strip: a submap name opens that submap.
@@ -555,7 +635,12 @@ local function click(fx, fy)
     return
   end
   local hit = view.pick(fx - 1 - map_dx, fy - 1)
-  if type(hit) == "table" and hit.entry then
+  if type(hit) == "table" and hit.changed then
+    -- A red "!": ask whether to reset the room or its area.
+    local m = mapper()
+    local r = m and m.get_room(hit.changed)
+    reset_ask = { room = hit.changed, area = r and r.area or shown.area }
+  elseif type(hit) == "table" and hit.entry then
     -- A "[+N]" tag: this room's submaps are listed in the strip.
     hovered = hit.entry
   elseif type(hit) == "table" and hit.area then
@@ -1128,6 +1213,8 @@ local function handle_command(args)
   local said = nil
   if cmd == "mudmap" then
     said = mudmap_command(words)
+  elseif cmd == "reset" then
+    said = M.reset(words[2] or "")
   elseif cmd == "perf" then
     if perf.running() then
       said = table.concat(perf.stop(), "\n")
@@ -1303,7 +1390,7 @@ local function register_command()
   local id = command.register({
     name = "/atlas",
     usage = "/atlas [library [search]|go <waypoint|.place>|place <name> [waypoint]|pin <area>|"
-      .. "follow|top|perf|mudmap|mode [mode]|note <text>|name <text>|roomnote [text]|rating|"
+      .. "follow|top|perf|mudmap|reset room|area|changing|mode [mode]|note <text>|name <text>|roomnote [text]|rating|"
       .. "sort <visit|rating|name>|room forget|room move <area> [group]|"
       .. "room exit <dir> forget|relayout [hand]|check [fix]|undo|backups|restore <day>|"
       .. "submap <name|main>|merge <a> <b>|"

@@ -82,6 +82,8 @@ local COLOR = {
   waypoint = { r = 70, g = 175, b = 170, a = 255 },
   place = { r = 150, g = 110, b = 200, a = 255 },
   both = { r = 105, g = 140, b = 200, a = 255 },
+  -- A room whose exits differed from the map's on a visit: a "!" beside it.
+  changed = { r = 235, g = 70, b = 60, a = 255 },
 }
 
 -- The details strip's colour for each kind of line (atlas_hover's keys).
@@ -626,6 +628,7 @@ function M.draw(rect, area, submap, cam, opts)
   end
   local close = cam.zoom >= LABEL_ZOOM
   local margin = BOX * cam.zoom + 2
+  local changed = m.mismatches and m.mismatches() or {}
   for _, o in ipairs(order) do
     local cx, cy = M.project(cam, o.r.x, o.r.y, o.r.z)
     -- Off the pane: nothing to draw, and the scene's room is better spent.
@@ -634,6 +637,13 @@ function M.draw(rect, area, submap, cam, opts)
         o.id == opts.current and COLOR.current or COLOR[kinds[o.id] or "room"],
         border[o.id] and rim or nil)
       hits[#hits + 1] = { x = cx, y = cy, room = o.id }
+      -- Its exits changed since it was mapped: a red "!", a click on it
+      -- asks what to reset.
+      if changed[o.id] then
+        local bx, by = cx - BOX * cam.zoom - 1, cy - 1
+        label(rect, bx, by, "!", { color = COLOR.changed })
+        hits[#hits + 1] = { x = bx, y = by, changed = o.id }
+      end
       local pointed = o.id == opts.hover
       -- One floor shown: every stair is marked, the floors it leads to are
       -- hidden. In 3D only the pointed room's.
@@ -676,7 +686,8 @@ function M.pick(px, py)
     if d <= best_d then
       best, best_d = h.room or h.submap or (h.area and { area = h.area })
         or (h.entry and { entry = h.entry }) or (h.explore and { explore = h.explore })
-        or (h.up and { up = h.up }) or (h.jump and { jump = h.jump }), d
+        or (h.up and { up = h.up }) or (h.jump and { jump = h.jump })
+        or (h.changed and { changed = h.changed }), d
     end
   end
   return best
