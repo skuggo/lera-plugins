@@ -26,7 +26,7 @@ local settings = require("atlas_settings")
 settings.load()
 check("names_default_to_current_and_hovered", settings.get("names") == "hover")
 check("borders_default_on", settings.get("borders") == true)
-check("neighbours_default_on", settings.get("neighbours") == true)
+check("neighbours_setting_is_gone", settings.get("neighbours") == nil)
 settings.cycle("names")
 check("names_cycle_to_all", settings.get("names") == "all")
 settings.cycle("names")
@@ -135,7 +135,7 @@ for _, d in ipairs(stubs.drawn("line")) do
   if same(d.opts.color, forest) then stub = d end
 end
 check("an_exit_into_another_area_is_drawn_in_its_colour", stub ~= nil)
-check("the_border_has_no_name_on_the_map", labels():find("Forest", 1, true) == nil)
+check("the_border_names_the_next_area", labels():find("Forest", 1, true) ~= nil, labels())
 local town_c = settings.colour_for("Town")
 local rim = 0
 for _, d in ipairs(stubs.drawn("line")) do
@@ -146,34 +146,21 @@ local boxes = 0
 for _, d in ipairs(stubs.drawn("polygon")) do
   if d.opts.room == 9 then boxes = boxes + 1 end
 end
-check("the_neighbouring_room_shows_as_a_box", boxes > 0)
+check("one_area_at_a_time_no_rooms_of_the_next", boxes == 0, boxes)
 
--- Clicking the faded room across the border picks its area.
-local lid = nil
-for _, d in ipairs(stubs.drawn("polygon")) do
-  if d.opts.room == 9 and d.opts.face == "top" then lid = d end
+-- Clicking the area's name opens it.
+local name_at = nil
+for _, d in ipairs(stubs.drawn("label")) do
+  if d.text:find("Forest", 1, true) then name_at = d end
 end
-local hit = nil
-if lid then
-  local cx, cy = 0, 0
-  for i = 1, #lid.pts, 2 do cx, cy = cx + lid.pts[i], cy + lid.pts[i + 1] end
-  hit = view.pick(cx / (#lid.pts / 2), cy / (#lid.pts / 2))
-end
-check("the_faded_neighbour_picks_its_area", type(hit) == "table" and hit.area == "Forest",
+local hit = name_at and view.pick(name_at.x + 1, name_at.y)
+check("clicking_the_name_picks_its_area", type(hit) == "table" and hit.area == "Forest",
   type(hit) == "table" and hit.area or tostring(hit))
 
-settings.set("neighbours", false)
-draw()
-boxes = 0
-for _, d in ipairs(stubs.drawn("polygon")) do
-  if d.opts.room == 9 then boxes = boxes + 1 end
-end
-check("neighbours_off_hides_the_next_area_rooms", boxes == 0)
 settings.set("borders", false)
 draw()
 check("borders_off_hides_the_area_name", not labels():find("Forest", 1, true))
 settings.set("borders", true)
-settings.set("neighbours", true)
 
 -- Waypoint rooms are coloured; the setting turns the colour off.
 local function lid_red(id)
