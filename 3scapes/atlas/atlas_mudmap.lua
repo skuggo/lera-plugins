@@ -72,7 +72,8 @@ function M.new(prefix)
         exits = r.exits or {}, connections = r.connections or {},
         x = tonumber(r.x) or 0, y = tonumber(r.y) or 0, layer = r.layer or "default",
         virtual = false, last_seen = 0, desc = r.desc, shipped = true,
-        changing = r.changing == true or nil }
+        changing = r.changing == true or nil,
+        about = type(r.about) == "string" and r.about or nil }
     end
     local links = {}
     for id, list in pairs(data.links or {}) do links[tonumber(id)] = list end

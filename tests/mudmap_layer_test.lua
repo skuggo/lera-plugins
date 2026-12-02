@@ -50,6 +50,9 @@ mp.import_area({ format = "atlas-area", version = 1, area = { name = "Town" },
   links = { [101] = { { to = 102, command = "climb wall", kind = "special" } } } })
 local walked = mp.get_room(101)
 check("a_walked_room_wins", walked and walked.name == "Gate (walked)", walked and walked.name)
+check("the_shipped_note_stays_for_a_walked_room",
+  mp.shipped_about(101) == "Some exits are only there at times.", mp.shipped_about and mp.shipped_about(101))
+check("a_room_without_a_shipped_note_has_none", mp.shipped_about(102) == nil)
 local cmds = {}
 for _, l in ipairs(mp.links(101)) do cmds[l.command] = (cmds[l.command] or 0) + 1 end
 check("shipped_links_join_walked_ones", cmds["climb wall"] == 1 and cmds["knock"] == 1)
