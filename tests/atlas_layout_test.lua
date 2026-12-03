@@ -310,6 +310,17 @@ do
   local entry
   for _, c in ipairs(li.connectors) do if c.from == 400 and c.to == 402 then entry = c end end
   check("its_door_link_is_on_the_map", entry and entry.cross == false and entry.long == true)
+  -- An interior that also leads out far from its door stays a submap: its
+  -- links would cross the map.
+  local long_st = area("Long Street")
+  room(long_st, 500, "West End", { e = 501, enter = 530 })
+  for i = 501, 519 do room(long_st, i, "Street", { w = i - 1, e = i + 1 }) end
+  room(long_st, 520, "East End", { w = 519, enter = 531 })
+  room(long_st, 530, "Hall", { out = 500, e = 531 })
+  room(long_st, 531, "Back Hall", { w = 530, out = 520 })
+  local ls = layout.build("Long Street")
+  check("an_interior_with_a_far_second_door_stays_a_submap", ls.rooms[530].submap ~= nil,
+    ls.rooms[530].submap)
   layout.set_inline(false)
   local plain = layout.build("Lane End")
   check("off_it_is_a_submap_again", plain.rooms[402].submap ~= nil)
