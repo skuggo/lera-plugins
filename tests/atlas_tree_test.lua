@@ -382,6 +382,9 @@ do
   end
   check("home_is_coloured", hub and hub.color == "home", hub and hub.color)
   check("an_ordinary_place_is_not", plain and plain.color == nil)
+  check("the_realm_hubs_are_coloured", tree.place_color("magic") == "fantasy"
+    and tree.place_color("cha") == "chaos" and tree.place_color("sci") == "science"
+    and tree.place_color("bank") == nil)
   local coloured = {}
   ui.text_ansi = function(r, s) coloured[#coloured + 1] = s end
   tree.render(0, 0, tree.WIDTH, 80)

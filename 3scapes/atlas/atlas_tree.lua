@@ -186,9 +186,17 @@ function M.speed_tree()
 end
 
 -- Places drawn in colour so they stand out: home and the realm hubs.
-local PLACE_COLOR = { home = "home", science = "science", chaos = "chaos", fantasy = "fantasy" }
+-- The hubs go by the speedwalk names (magic, cha, sci) or the realm's.
+local PLACE_COLOR = { home = "home", magic = "fantasy", fantasy = "fantasy", cha = "chaos",
+  chaos = "chaos", sci = "science", science = "science" }
 local ANSI = { home = "\27[1;33m", science = "\27[1;36m", chaos = "\27[1;31m",
   fantasy = "\27[1;32m" }
+
+-- The colour place `name` is drawn in ("home", "fantasy", "chaos",
+-- "science"), or nil.
+function M.place_color(name)
+  return PLACE_COLOR[tostring(name):lower()]
+end
 
 -- The tree as rows: {kind = "area"|"submap"|"waypoint"|"place"|"group",
 -- depth, text, area, name, room, open, color}.
@@ -274,7 +282,7 @@ function M.rows()
         local where = pinned[node.name] and m and area_of(m, pinned[node.name])
         rows[#rows + 1] = { kind = "place", speedwalk = true, depth = depth, name = node.name,
           room = pinned[node.name], children = node.size - 1, open = opened,
-          color = PLACE_COLOR[node.name:lower()],
+          color = M.place_color(node.name),
           text = arrow .. "." .. node.name .. (kids > 0 and (" (" .. (node.size - 1) .. ")") or "")
             .. ((cur and pinned[node.name] == cur.id) and " @" or "")
             .. (where and ("  " .. where) or "") }
