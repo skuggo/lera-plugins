@@ -237,6 +237,9 @@ local function arrowhead(rect, ax, ay, bx, by, color, key)
     { color = color, oneway = key })
 end
 
+-- Links longer than this many cells are drawn as stubs (see draw_links).
+local FAR_LINK = 6
+
 local function draw_links(rect, cam, l, submap, hover, m)
   -- An exit and its way back are one line; learned links each draw.
   local drawn = {}
@@ -266,9 +269,25 @@ local function draw_links(rect, cam, l, submap, hover, m)
       if far and c.kind == "exit" and c.usable ~= false and hover ~= c.from and hover ~= c.to then
         color = COLOR.jump
       end
-      ui.line(rect, ax, ay, bx, by, { color = color, width = far and 1 or 1.5,
-        dash = (learned or far) and 0.4 or 0 })
-      if learned and c.command and want("link_labels") and (hover == c.from or hover == c.to) then
+      -- A link that would cross more than FAR_LINK cells (a maze that does
+      -- not fit the grid, many rooms linking to one hub) is a short stub at
+      -- each end until you point at one: whole, they tangle the map.
+      local cells = math.max(math.abs(a.x - b.x), math.abs(a.y - b.y))
+      local pointed = hover == c.from or hover == c.to
+      if cells > FAR_LINK and not pointed then
+        local sx, sy = ax + (bx - ax) / cells * 0.6, ay + (by - ay) / cells * 0.6
+        ui.line(rect, ax, ay, sx, sy, { color = color, width = 1, dash = 0.4 })
+        hits[#hits + 1] = { x = sx, y = sy, jump = c.to }
+        if c.kind == "exit" and leads(m, c.to, c.from) then
+          local tx, ty = bx + (ax - bx) / cells * 0.6, by + (ay - by) / cells * 0.6
+          ui.line(rect, bx, by, tx, ty, { color = color, width = 1, dash = 0.4 })
+          hits[#hits + 1] = { x = tx, y = ty, jump = c.from }
+        end
+      else
+        ui.line(rect, ax, ay, bx, by, { color = color, width = far and 1 or 1.5,
+          dash = (learned or far) and 0.4 or 0 })
+      end
+      if learned and c.command and want("link_labels") and pointed then
         label(rect, (ax + bx) / 2, (ay + by) / 2, c.command, { color = color })
       end
     end

@@ -400,5 +400,43 @@ do
   check("a_slope_up_is_marked_as_stairs", up)
 end
 
+-- A link that would cross more than six cells is a short stub at each end
+-- until you point at one of them; then the whole line shows.
+do
+  local road = { name = "Long Road", rooms = {}, mode = "fixed", submaps = {} }
+  areas["Long Road"] = road
+  for i = 0, 9 do
+    local conn = {}
+    if i > 0 then conn.w = 900 + i - 1 end
+    if i < 9 then conn.e = 900 + i + 1 end
+    rooms[900 + i] = { id = 900 + i, name = "Road " .. i, area = "Long Road", connections = conn, exits = {} }
+    road.rooms[900 + i] = true
+  end
+  links[900] = { { to = 909, command = "teleport", kind = "special", usable = true } }
+  local cam9 = view.camera()
+  cam9.zoom = 2
+  local function spans(hover)
+    stubs.clear()
+    view.draw(rect, "Long Road", nil, cam9, { current = 905, hover = hover })
+    local l9 = layout.build("Long Road")
+    local ax, ay = view.project(cam9, l9.rooms[900].x, l9.rooms[900].y, l9.rooms[900].z)
+    local bx, by = view.project(cam9, l9.rooms[909].x, l9.rooms[909].y, l9.rooms[909].z)
+    local full = false
+    for _, d in ipairs(stubs.drawn("line")) do
+      local ends = { { d.x0, d.y0 }, { d.x1, d.y1 } }
+      local hit_a, hit_b = false, false
+      for _, e in ipairs(ends) do
+        if e[1] and math.abs(e[1] - ax) < 0.01 and math.abs(e[2] - ay) < 0.01 then hit_a = true end
+        if e[1] and math.abs(e[1] - bx) < 0.01 and math.abs(e[2] - by) < 0.01 then hit_b = true end
+      end
+      if hit_a and hit_b then full = true end
+    end
+    return full
+  end
+  check("a_far_link_is_a_stub_until_pointed_at", spans(nil) == false)
+  check("pointing_at_its_end_shows_the_whole_line", spans(900) == true)
+  links[900] = nil
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
