@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="Unknown: Unknown 18",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[57391]={["connections"]={},["exits"]={},["layer"]="default",["name"]="Unknown",["path"]="players/syndicate/rooms/vr_base:9:55",["x"]=0,["y"]=0,},},["version"]=1,}

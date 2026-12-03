@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="Unknown: Somewhere in the cosmos...",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[57264]={["connections"]={},["desc"]="\nSpace mooses reality.\n\n",["exits"]={},["layer"]="default",["name"]="Somewhere in the cosmos...",["path"]="players/slick/chaos/moose/rooms/cosmos",["x"]=0,["y"]=0,},},["version"]=1,}

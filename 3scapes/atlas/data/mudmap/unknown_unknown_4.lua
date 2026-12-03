@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="Unknown: Unknown 4",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[51667]={["connections"]={},["exits"]={},["layer"]="default",["name"]="Unknown",["path"]="players/skuggis/world_event/rooms/base_room",["x"]=0,["y"]=0,},},["version"]=1,}

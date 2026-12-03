@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="The Abyss",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[19034]={["connections"]={},["exits"]={},["layer"]="default",["name"]="Unknown",["path"]="players/rastafan/underdark/rooms/abyss/abyss2",["x"]=0,["y"]=0,},},["version"]=1,}

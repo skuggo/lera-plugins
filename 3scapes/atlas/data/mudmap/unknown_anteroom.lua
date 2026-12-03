@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="Unknown: Anteroom",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[60349]={["connections"]={},["desc"]="\nAn anteroom.\n\n",["exits"]={[1]="n",[2]="w",[3]="e",[4]="u",},["layer"]="default",["name"]="Anteroom",["path"]="players/zimpor/f/haven/rooms/anteroom",["x"]=0,["y"]=0,},},["version"]=1,}

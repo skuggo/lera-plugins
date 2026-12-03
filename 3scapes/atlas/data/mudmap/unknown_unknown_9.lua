@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="Unknown: Unknown 9",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[52627]={["connections"]={},["exits"]={[1]="e",},["layer"]="default",["name"]="Unknown",["path"]="players/chaos/arcan/room10",["x"]=0,["y"]=0,},},["version"]=1,}
