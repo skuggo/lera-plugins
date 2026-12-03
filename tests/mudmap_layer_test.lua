@@ -98,6 +98,14 @@ check("an_area_level_comes_from_the_index", data.area_level("Town") == 30
 check("the_mapper_answers_a_shipped_level", mp.shipped_level("Wood") == 8
   and mp.shipped_level("Nowhere") == nil)
 
+-- Realm and creator from the game's area list, carried in the index.
+local town_info = data.area_info("Town")
+check("an_area_realm_and_creator_come_from_the_index", town_info and town_info.realm == "Fantasy"
+  and town_info.creator == "Amy" and data.area_info("Wood") == nil)
+local shipped_town = mp.shipped_info("Town")
+check("the_mapper_answers_a_shipped_realm", shipped_town and shipped_town.realm == "Fantasy"
+  and mp.shipped_info("Nowhere") == nil)
+
 -- The library shows levels, sorts by them and filters on a level range.
 plugin = { get = function(name) if name == "mapper" then return mp end end }
 local lib = require("atlas_library")
