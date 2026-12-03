@@ -68,5 +68,21 @@ registered, pinned = {}, { magic = 1, orcs = 4 }
 auto.restore(auto.saved())
 check("saved_routes_are_registered_again", #registered == made and pinned.elf_wood == 2, #registered)
 
+-- A route that cannot register yet (its hub not loaded) is kept, not lost,
+-- and making new routes adds to the kept ones.
+do
+  local real_register = fake_sw.register
+  fake_sw.register = function() return false end
+  auto.restore({ { hub = "magic", name = "kept_one", room = 3, path = "2e", back = "2w" } })
+  fake_sw.register = real_register
+  check("a_route_that_fails_to_register_is_kept", #auto.saved() == 1 and auto.saved()[1].name == "kept_one")
+  pinned = { magic = 1, orcs = 4 }
+  auto.make(auto.plan())
+  local names = {}
+  for _, r in ipairs(auto.saved()) do names[r.name] = true end
+  check("making_adds_to_the_kept_routes", names.kept_one and names.elf_wood)
+end
+check("restore_says_whether_speedwalk_was_there", auto.restore({}) == true)
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

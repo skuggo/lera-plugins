@@ -263,6 +263,28 @@ local subs = view.entered_from(l, 2, nil)
 check("entered_from_lists_them_in_label_order", #subs == 2 and subs[1].label == "Inn"
   and subs[2].label == "Stable")
 
+-- A player is not checked again on every frame, and only areas you walked
+-- are looked at (never the shipped files of every area).
+do
+  local rating_mod = require("atlas_rating")
+  rating_mod.set_wizard(nil)
+  local calls = 0
+  local many = {}
+  for i = 1, 50 do many[i] = "Area" .. i end
+  local probe = {
+    areas = function() return many end,
+    has_own_area = function(n) return n == "Area1" end,
+    get_area = function(n) calls = calls + 1; return { name = n, rooms = {} } end,
+  }
+  local real_get = plugin.get
+  plugin.get = function(n) if n == "mapper" then return probe end return real_get(n) end
+  local w1 = rating_mod.is_wizard()
+  local w2 = rating_mod.is_wizard()
+  plugin.get = real_get
+  check("a_player_is_not_a_wizard", w1 == false and w2 == false)
+  check("only_walked_areas_are_checked_once", calls == 1, calls)
+end
+
 if failures > 0 then
   print(failures .. " failure(s)")
   os.exit(1)

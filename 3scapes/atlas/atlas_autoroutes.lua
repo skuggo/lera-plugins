@@ -131,6 +131,10 @@ function M.make(plans)
   for _, p in ipairs(plans) do
     if sw.register(p.hub, p.name, p.path, p.back) then
       if sw.pin_place then sw.pin_place(p.name, p.room) end
+      -- Added to the kept routes (one of the same name is replaced).
+      for i = #saved, 1, -1 do
+        if saved[i].name == p.name then table.remove(saved, i) end
+      end
       saved[#saved + 1] = { hub = p.hub, name = p.name, room = p.room, path = p.path, back = p.back }
       n = n + 1
     end
@@ -143,17 +147,22 @@ function M.saved()
   return saved
 end
 
--- Register routes kept from an earlier session.
+-- Register routes kept from an earlier session. Every kept route stays
+-- kept, even one that does not register now (its hub not loaded yet).
+-- False when speedwalk is not loaded: call again later.
 function M.restore(list)
   local sw = speedwalk()
-  if not (sw and type(list) == "table") then return end
+  if not sw then return false end
   saved = {}
-  for _, p in ipairs(list) do
-    if type(p) == "table" and p.hub and p.name and p.path and sw.register(p.hub, p.name, p.path, p.back) then
-      if sw.pin_place and p.room then sw.pin_place(p.name, p.room) end
+  for _, p in ipairs(type(list) == "table" and list or {}) do
+    if type(p) == "table" and p.hub and p.name and p.path then
       saved[#saved + 1] = p
+      if sw.register(p.hub, p.name, p.path, p.back) and sw.pin_place and p.room then
+        sw.pin_place(p.name, p.room)
+      end
     end
   end
+  return true
 end
 
 return M

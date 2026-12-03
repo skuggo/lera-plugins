@@ -325,7 +325,14 @@ local function split_chained_generic()
       by_group[room.area][id] = true
     end
   end
-  for group_name, members in pairs(by_group) do
+  -- Names given out while splitting go here, not into by_group: adding keys
+  -- to the table being walked could skip groups or visit them twice.
+  local new_names = {}
+  local group_names = {}
+  for group_name in pairs(by_group) do group_names[#group_names + 1] = group_name end
+  table.sort(group_names)
+  for _, group_name in ipairs(group_names) do
+    local members = by_group[group_name]
     local near = {}
     for id in pairs(members) do
       for dir, dest in pairs(map.rooms[id].connections or {}) do
@@ -370,12 +377,12 @@ local function split_chained_generic()
         end
         local name = raw .. ": " .. map.rooms[anchor].name
         local n = 1
-        while map.areas[name] or by_group[name] do
+        while map.areas[name] or by_group[name] or new_names[name] do
           n = n + 1
           name = raw .. ": " .. map.rooms[anchor].name .. " " .. n
         end
         for _, id in ipairs(parts[i]) do map.rooms[id].area = name end
-        by_group[name] = {}
+        new_names[name] = true
       end
     end
   end
@@ -692,10 +699,21 @@ local function split_area(rid, name, raw, destinations)
     for dir, dest in pairs(destinations or {}) do
       if dest == prev.id and walks(dir) then joined = true end
     end
-    for _, l in ipairs(map.links[prev.id] or {}) do if l.to == rid then joined = true end end
+    -- A named exit the room lists ("chaos", "smithy" in a workroom) leads
+    -- across the world: typed or learned, it joins nothing. A hidden way
+    -- ("pull lever") the room does not list does.
+    local listed = {}
+    for _, e in ipairs(prev.exits or {}) do listed[tostring(e):lower()] = true end
+    local function hidden_way(command)
+      local c = tostring(command or ""):lower()
+      return walks(c) or not listed[c]
+    end
+    for _, l in ipairs(map.links[prev.id] or {}) do
+      if l.to == rid and hidden_way(l.command) then joined = true end
+    end
     -- A command you just typed moved you: a hidden way, not learned yet.
     if pending and not pending.several and pending.from == prev.id
-        and lera.time() - pending.at <= LEARN_WINDOW then
+        and lera.time() - pending.at <= LEARN_WINDOW and hidden_way(pending.command) then
       joined = true
     end
   end
@@ -1813,8 +1831,9 @@ local function shipped_alias(name)
   local gen = area_generation[name] or 0
   local hit = alias_cache[name]
   if hit and hit.gen == gen then return hit.alias end
-  local votes, best, most = {}, nil, 0
+  local votes, best, most, total = {}, nil, 0, 0
   for id in pairs(real.rooms or {}) do
+    total = total + 1
     local other = shipped.area_of_room(id)
     local other_group = other and is_generic((other:match("^(.-):") or ""))
     if other and not is_generic(other) and (not generic_group or other_group) then
@@ -1824,6 +1843,9 @@ local function shipped_alias(name)
       end
     end
   end
+  -- Most of the area's rooms must be in it: one shared room (an entrance
+  -- filed under the neighbour) would draw the neighbour's whole map.
+  if most * 2 <= total then best = nil end
   alias_cache[name] = { gen = gen, alias = best }
   return best
 end

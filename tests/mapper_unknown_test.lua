@@ -130,6 +130,12 @@ enter(42, "Chaos Road", "Unknown", { "s" }, { s = 41 })
 check("walking_on_from_there_stays_in_it", mp.get_room(42).area == "Unknown: Chaos Square")
 enter(43, "Herring Plant", "Unknown", { "w" }, { w = 40 })
 check("a_walking_exit_still_joins", mp.get_room(43).area == "Unknown: Center of Town")
+-- Typing a named exit the room lists ("smithy") is not a hidden way: no join.
+enter(40, "Center of Town", "Unknown", { "chaos", "e", "smithy" }, { chaos = 41, e = 43 })
+mp.on_input("smithy")
+enter(44, "Smithy", "Unknown", { "out" }, {})
+check("typing_a_listed_named_exit_starts_a_new_group", mp.get_room(44).area == "Unknown: Smithy",
+  mp.get_room(44).area)
 
 -- An old map whose group was chained by such exits is split on load; the
 -- bigger part keeps the name (and its notes).
@@ -149,6 +155,34 @@ check("a_chained_group_is_split_on_load", mp.get_room(61).area ~= mp.get_room(51
   and mp.get_room(61).area == mp.get_room(62).area, mp.get_room(61).area)
 check("the_bigger_part_keeps_the_name", mp.get_room(51).area == "Unknown: Hub"
   and mp.get_room(53).area == "Unknown: Hub" and mp.get_area("Unknown: Hub").notes == "mine")
+
+-- Many chained groups: each is split once, the bigger part keeps its name
+-- every time, and no part gets a "2" by being split twice.
+do
+  local many = { version = 2, areas = {}, rooms = {} }
+  for g = 1, 60 do
+    local base = 1000 + g * 10
+    local name = "Unknown: Hub" .. g
+    many.areas[name] = { name = name, mode = "fixed" }
+    many.rooms[tostring(base)] = { id = base, name = "Hub" .. g, area = name, raw_area = "Unknown",
+      connections = { e = base + 1, chaos = base + 5 } }
+    many.rooms[tostring(base + 1)] = { id = base + 1, name = "Yard" .. g, area = name, raw_area = "Unknown",
+      connections = { w = base } }
+    many.rooms[tostring(base + 5)] = { id = base + 5, name = "Far" .. g, area = name, raw_area = "Unknown",
+      connections = {} }
+  end
+  mp = fresh(many)
+  local ok, twice = true, false
+  for g = 1, 60 do
+    local base = 1000 + g * 10
+    if mp.get_room(base).area ~= "Unknown: Hub" .. g or mp.get_room(base + 1).area ~= "Unknown: Hub" .. g
+        or mp.get_room(base + 5).area ~= "Unknown: Far" .. g then
+      ok = false
+    end
+    if mp.get_room(base + 5).area:find(" 2$") then twice = true end
+  end
+  check("every_chained_group_is_split_once_the_same_way", ok and not twice)
+end
 
 if failures > 0 then
   print(failures .. " failure(s)")

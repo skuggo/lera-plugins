@@ -115,17 +115,23 @@ end
 
 -- Whether this character is a wizard: the game shows an area's level
 -- ("Recommended Player Level") only to wizards, so one stored level says so.
+-- Asked on every frame: settled once (only the areas you walked can hold
+-- a rating, so the shipped ones are never read), then true as soon as the
+-- game shows a level.
 function M.is_wizard()
   if wizard ~= nil then return wizard end
   local m = mapper()
+  wizard = false
   for _, name in ipairs(m and m.areas and m.areas() or {}) do
-    local a = m.get_area and m.get_area(name)
-    if a and type(a.rating) == "table" and a.rating.level then
-      wizard = true
-      return true
+    if not m.has_own_area or m.has_own_area(name) then
+      local a = m.get_area and m.get_area(name)
+      if a and type(a.rating) == "table" and a.rating.level then
+        wizard = true
+        break
+      end
     end
   end
-  return false
+  return wizard
 end
 
 function M.set_wizard(on)

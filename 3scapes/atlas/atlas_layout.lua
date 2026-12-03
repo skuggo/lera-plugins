@@ -254,7 +254,13 @@ local function level(e)
   return step and step[3] == 0 and not INTO[e.dir]
 end
 local function flood(l, occ, area, m, start, grid, waiting)
-  local queue = type(start) == "table" and { unpack(start) } or { start }
+  -- A copy of the start list (unpack fails past a few thousand rooms).
+  local queue = {}
+  if type(start) == "table" then
+    for i = 1, #start do queue[i] = start[i] end
+  else
+    queue[1] = start
+  end
   local head = 1
   local stairs = {}
   local function take(id, e)
