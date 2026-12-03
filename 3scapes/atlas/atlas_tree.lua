@@ -98,11 +98,21 @@ local function collect()
   return by_area
 end
 
+-- The group holding the areas the game calls "Unknown" (one per
+-- connected group of rooms: "Unknown: <a room's name>").
+local UNKNOWN = "Unknown"
+local function is_unknown(name)
+  return name == UNKNOWN or name:sub(1, #UNKNOWN + 2) == UNKNOWN .. ": "
+end
+
 local function is_open(area)
   if expanded[area] ~= nil then return expanded[area] end
   local m = mapper()
   local cur = m and m.current_room and m.current_room()
-  return cur ~= nil and (cur.area or "Ungrouped") == area
+  local here = cur and (cur.area or "Ungrouped")
+  -- The Unknown group opens by itself when you stand in one of its areas.
+  if area == UNKNOWN then return here ~= nil and is_unknown(here) end
+  return here == area
 end
 
 -- Speedwalk places as a tree of their routes: each place hangs under the
@@ -188,10 +198,11 @@ function M.rows()
   for name in pairs(by_area) do names[#names + 1] = name end
   table.sort(names)
   local rows = {}
-  for _, name in ipairs(names) do
+  -- One area's row at `base`, and when open its places and submaps under it.
+  local function add_area(name, base)
     local list = by_area[name]
     local open = is_open(name)
-    rows[#rows + 1] = { kind = "area", depth = 0, area = name, open = open,
+    rows[#rows + 1] = { kind = "area", depth = base, area = name, open = open,
       text = (open and "v " or "> ") .. name .. " (" .. #list .. ")" }
     if open then
       local l = layout.build(name)
@@ -209,7 +220,7 @@ function M.rows()
         rows[#rows + 1] = { kind = e.kind, depth = depth, area = name, name = e.name,
           room = e.room, text = (e.kind == "place" and "." or "*") .. e.name }
       end
-      for _, e in ipairs(main) do leaf(e, 1) end
+      for _, e in ipairs(main) do leaf(e, base + 1) end
       -- Every submap, nested under the one it opens from, with its own
       -- waypoints and places under it.
       local function submaps_of(parent, depth)
@@ -230,7 +241,20 @@ function M.rows()
           submaps_of(key, depth + 1)
         end
       end
-      submaps_of(nil, 1)
+      submaps_of(nil, base + 1)
+    end
+  end
+  -- Areas the game calls "Unknown" go under one group of their own.
+  local unknown = {}
+  for _, name in ipairs(names) do
+    if is_unknown(name) then unknown[#unknown + 1] = name else add_area(name, 0) end
+  end
+  if #unknown > 0 then
+    local open = is_open(UNKNOWN)
+    rows[#rows + 1] = { kind = "group", depth = 0, area = UNKNOWN, open = open,
+      text = (open and "v " or "> ") .. UNKNOWN .. " (" .. #unknown .. ")" }
+    if open then
+      for _, name in ipairs(unknown) do add_area(name, 1) end
     end
   end
   local roots, total = M.speed_tree()
