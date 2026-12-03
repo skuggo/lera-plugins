@@ -58,6 +58,30 @@ l = layout.build("Slope")
 check("a_slope_is_a_step_and_a_floor", at(l, 13) == "0,0,0" and at(l, 14) == "-1,1,-1"
   and l.rooms[14].submap == nil, at(l, 14))
 
+-- An "in" into most of the area (a cave system behind its mouth) stays on
+-- the main map; a small interior still gets its submap.
+local cave = area("Cave")
+room(cave, 70, "Mouth", { ["in"] = 71 })
+room(cave, 71, "Tunnel", { out = 70, e = 72 })
+room(cave, 72, "Tunnel", { w = 71, e = 73 })
+room(cave, 73, "Hall", { w = 72 })
+l = layout.build("Cave")
+check("an_in_into_most_of_the_area_stays_on_the_map", l.rooms[71].submap == nil
+  and l.rooms[73].submap == nil, l.rooms[71].submap)
+
+-- A submap whose first room has no name of its own is named by the way in.
+local pit = area("Pit")
+room(pit, 80, "Ledge", { n = 81, s = 82, e = 83 })
+room(pit, 81, "Rim", { s = 80 })
+room(pit, 82, "Rim", { n = 80 })
+room(pit, 83, "Edge", { w = 80 })
+room(pit, 84, "Unknown", {})
+links[83] = { { to = 84, command = "jump", kind = "special" } }
+l = layout.build("Pit")
+check("an_unnamed_submap_is_named_by_the_way_in", l.rooms[84].submap == "via jump",
+  l.rooms[84].submap)
+links[83] = nil
+
 -- Two rooms that both claim east of 20.
 local yard = area("Yard")
 room(yard, 20, "Yard", { e = 21, s = 22 })
