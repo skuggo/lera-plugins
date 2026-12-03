@@ -85,7 +85,8 @@ function M.new(prefix)
         x = tonumber(r.x) or 0, y = tonumber(r.y) or 0, layer = r.layer or "default",
         virtual = false, last_seen = 0, desc = r.desc, shipped = true,
         changing = r.changing == true or nil,
-        about = type(r.about) == "string" and r.about or nil }
+        about = type(r.about) == "string" and r.about or nil,
+        kind = type(r.kind) == "string" and r.kind or nil }
     end
     local links = {}
     for id, list in pairs(data.links or {}) do links[tonumber(id)] = list end

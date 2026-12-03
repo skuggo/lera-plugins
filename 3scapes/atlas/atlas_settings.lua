@@ -11,6 +11,7 @@ local DEFAULTS = {
   borders = true,      -- exits into another area: a line and its name; rooms outlined
   waypoints = true,    -- waypoint and place names
   stairs = true,       -- ^ and v on rooms with stairs
+  kinds = true,        -- $ shops, P pubs, G guild rooms (from the shipped map)
   stubs = true,        -- faint stubs for exits never walked
   link_labels = true,  -- commands on hidden and special links
   details = true,      -- the box beside the room under the pointer
