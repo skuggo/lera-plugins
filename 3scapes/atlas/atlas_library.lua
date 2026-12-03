@@ -17,11 +17,10 @@ end
 
 local query = nil   -- the library popup's search
 local ROOMS_SHOWN = 40   -- room matches listed under a search
--- How the areas are ordered: "visit" (last visited first), "rating" (easy
--- to deadly, unrated last), "level" (the shipped map's level, low first,
--- none last) or "name".
+-- How the areas are ordered: "visit" (last visited first), "name", or for a
+-- wizard "level" (the shipped map's level, low first, none last).
 local sort_by = "visit"
-local SORTS = { visit = true, rating = true, level = true, name = true }
+local SORTS = { visit = true, level = "wizard", name = true }
 local shown_rows = {}
 local offset = 0     -- rows scrolled off the top
 local visible = 1    -- rows the popup has room for
@@ -58,8 +57,9 @@ local function index_entry(name, total, level)
     mode = "map", submaps = {}, submap_keys = {}, level = level }
 end
 
--- A search of "20-40" or "25" is a level range, not a name.
+-- A wizard's search of "20-40" or "25" is a level range, not a name.
 local function level_range(q)
+  if not rating.is_wizard() then return nil end
   local lo, hi = (q or ""):match("^%s*(%d+)%s*%-%s*(%d+)%s*$")
   if not lo then lo = (q or ""):match("^%s*(%d+)%s*$"); hi = lo end
   if not lo then return nil end
@@ -130,10 +130,7 @@ function M.entries(q)
     end
   end
   table.sort(out, function(x, y)
-    if sort_by == "rating" then
-      local rx, ry = rating.rank(x.rating) or math.huge, rating.rank(y.rating) or math.huge
-      if rx ~= ry then return rx < ry end
-    elseif sort_by == "level" then
+    if sort_by == "level" then
       local lx, ly = x.level or math.huge, y.level or math.huge
       if lx ~= ly then return lx < ly end
     elseif sort_by == "visit" and x.last_seen ~= y.last_seen then
@@ -144,9 +141,10 @@ function M.entries(q)
   return out
 end
 
--- Order the list by `how` ("visit", "rating", "level", "name"); false for another.
+-- Order the list by `how` ("visit", "name", a wizard's "level"); false for
+-- another.
 function M.set_sort(how)
-  if not SORTS[how] then return false end
+  if not SORTS[how] or (SORTS[how] == "wizard" and not rating.is_wizard()) then return false end
   sort_by = how
   offset = 0
   return true
@@ -156,7 +154,7 @@ function M.sort()
   return sort_by
 end
 
--- "42 rooms, 85% explored, 3 exits left, Easy as Pie, Chaos, by Isaiah":
+-- "42 rooms, 85% explored, 3 exits left, Chaos, by Isaiah":
 -- area `name` in one line, for the map's title; nil for an area not mapped.
 function M.summary(name)
   local m = mapper()
@@ -167,8 +165,6 @@ function M.summary(name)
   local share, left = explored(m, a)
   local out = count .. " rooms, " .. math.floor(share * 100 + 0.5) .. "% explored"
   if left > 0 then out = out .. ", " .. left .. (left == 1 and " exit" or " exits") .. " left" end
-  local r = a.rating and a.rating.words
-  if r then out = out .. ", " .. r end
   local info = info_of(m, name)
   if info and info.realm then out = out .. ", " .. info.realm end
   if info and info.creator then out = out .. ", by " .. info.creator end
@@ -409,8 +405,8 @@ local function age(seconds)
   return math.floor(seconds / 86400) .. "d"
 end
 
--- One line per area: name, level (shipped map), rooms, explored and exits
--- left, last visit, mode and rating; submaps indented under their area. With a search, the
+-- One line per area: name, a wizard's level (shipped map), rooms, explored
+-- and exits left, last visit, mode and notes; submaps indented under their area. With a search, the
 -- rooms whose name, note, description or monsters seen match follow.
 function M.render(rect)
   local x, y, w, h
@@ -419,13 +415,12 @@ function M.render(rect)
   ui.box(rect, "single", query and ("Atlas library: " .. query) or "Atlas library")
   shown_rows = {}
   local now = lera.time()
+  local wiz = rating.is_wizard()
   for _, e in ipairs(M.entries(query)) do
     shown_rows[#shown_rows + 1] = { name = e.name }
     local line = string.format("%-24s %4s %5d rooms %3d%% %3d left  %4s  %s",
-      (e.display or e.name):sub(1, 24), e.level and ("L" .. e.level) or "", e.rooms,
+      (e.display or e.name):sub(1, 24), wiz and e.level and ("L" .. e.level) or "", e.rooms,
       math.floor(e.explored * 100 + 0.5), e.left, age(now - e.last_seen), e.mode)
-    local rated = rating.text(e.rating)
-    if rated then line = line .. "  " .. rated end
     if e.notes then line = line .. "  " .. e.notes end
     for i, sub in ipairs(e.submaps) do
       shown_rows[#shown_rows + 1] = { name = e.name, submap = e.submap_keys[i],

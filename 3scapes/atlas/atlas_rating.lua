@@ -17,6 +17,7 @@ M.REFRESH = 7 * 86400
 
 local asking = nil    -- {area, at, got}: the answer being read
 local asked = {}      -- area -> time asked this session (never twice at once)
+local wizard = nil    -- true once the game showed this character a level
 
 local function mapper()
   return plugin.get("mapper")
@@ -76,7 +77,7 @@ function M.on_line(p, now)
     -- The guild rooms' line carries the coder in brackets, and a wizard's
     -- carries a recommended level in front.
     local level = p:match("Recommended Player Level:%s*(%d+)")
-    if level then got.level = tonumber(level) end
+    if level then got.level, wizard = tonumber(level), true end
     local w, c = words:match("^(.-)%s*%[(.-)%]$")
     got.words, got.coder = w or words, c or got.coder
     -- Guild and open rooms end here; the rest goes on to the class ranges.
@@ -85,7 +86,7 @@ function M.on_line(p, now)
   end
   local level = p:match("^%s*Recommended Player Level:%s*(%d+)%s*$")
   if level then
-    got.level = tonumber(level)
+    got.level, wizard = tonumber(level), true
     return true
   end
   local lo, hi = p:match("Monster class range since inception:%s*([%d,]+)%s+to%s+([%d,]+)")
@@ -112,27 +113,32 @@ function M.tick(now)
   if asking and now - asking.at > WAIT then finish() end
 end
 
--- "Easy as Pie, class 1,200-45,000": the rating as one short line; nil
--- when there is none.
-function M.text(r)
-  if type(r) ~= "table" then return nil end
-  local out = r.words or "?"
-  if r.level then out = out .. ", level " .. r.level end
-  if r.low and r.high then out = out .. ", class " .. r.low .. "-" .. r.high end
-  return out
+-- Whether this character is a wizard: the game shows an area's level
+-- ("Recommended Player Level") only to wizards, so one stored level says so.
+function M.is_wizard()
+  if wizard ~= nil then return wizard end
+  local m = mapper()
+  for _, name in ipairs(m and m.areas and m.areas() or {}) do
+    local a = m.get_area and m.get_area(name)
+    if a and type(a.rating) == "table" and a.rating.level then
+      wizard = true
+      return true
+    end
+  end
+  return false
 end
 
--- The rating's words, ranked easy (1) to deadly, for sorting; nil unknown.
-local ORDER = { "Like taking Candy from a Baby", "Piece of Cake", "A Walk in the Park",
-  "Should be a Breeze", "Easy as Pie", "Take Heed", "Be on Guard", "Use Vigilance",
-  "Look before you Leap", "Threatening", "Precarious", "Ominous", "Dangerous",
-  "Enter At Own Risk!", "Can of Whoopass!", "Death becomes you.", "R.I.P." }
-function M.rank(r)
-  if type(r) ~= "table" or not r.words then return nil end
-  for i, w in ipairs(ORDER) do
-    if r.words == w then return i end
-  end
-  return nil
+function M.set_wizard(on)
+  wizard = on
+end
+
+-- The rating as one short line, nil when there is nothing to show. Players
+-- see an area by its name only: the game's rating words depend on their
+-- level and go stale, and the level itself is never shown to them. A
+-- wizard sees the level the game gave.
+function M.text(r)
+  if type(r) ~= "table" or not r.level or not M.is_wizard() then return nil end
+  return "level " .. r.level
 end
 
 function M.reset()
