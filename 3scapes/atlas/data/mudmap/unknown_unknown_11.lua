@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="grid",["name"]="Unknown: Unknown 11",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[56962]={["connections"]={},["exits"]={},["grid"]=true,["layer"]="default",["name"]="Unknown",["path"]="players/orthas/areas/pool/room/pool_vr1:0,7",["x"]=0,["y"]=7,["z"]=0,},},["version"]=1,}

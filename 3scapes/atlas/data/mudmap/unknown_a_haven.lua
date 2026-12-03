@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="Unknown: A haven",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[53987]={["connections"]={},["desc"]="You are in your own little haven.  For a short time, you are\ncompletely safe.\n",["exits"]={},["layer"]="default",["name"]="A haven",["path"]="items/include/haven",["x"]=0,["y"]=0,},},["version"]=1,}

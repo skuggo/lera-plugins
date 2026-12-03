@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="Unknown: Unknown 3",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[46090]={["connections"]={},["exits"]={},["layer"]="default",["name"]="Unknown",["path"]="room/room",["x"]=0,["y"]=0,},},["version"]=1,}

@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="Unknown: Unknown 55",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[60545]={["connections"]={},["exits"]={},["kind"]="guild",["layer"]="default",["name"]="Unknown",["path"]="room/guild",["x"]=0,["y"]=0,},},["version"]=1,}

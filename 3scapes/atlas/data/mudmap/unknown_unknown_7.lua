@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="Unknown: Unknown 7",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[51670]={["about"]="This room changes with the event.",["connections"]={},["exits"]={},["layer"]="default",["name"]="Unknown",["path"]="players/skuggis/world_event/rooms/puzzle_crucible",["x"]=0,["y"]=0,},},["version"]=1,}

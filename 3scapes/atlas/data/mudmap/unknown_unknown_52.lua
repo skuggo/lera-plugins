@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="Unknown: Unknown 52",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[60499]={["connections"]={},["exits"]={},["layer"]="default",["name"]="Unknown",["path"]="players/syndicate/rooms/vr_base",["x"]=0,["y"]=0,},},["version"]=1,}
