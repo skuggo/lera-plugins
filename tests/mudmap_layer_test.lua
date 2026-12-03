@@ -87,6 +87,19 @@ check("the_mapper_answers_a_shipped_level", mp.shipped_level("Wood") == 8
 -- The library shows levels, sorts by them and filters on a level range.
 plugin = { get = function(name) if name == "mapper" then return mp end end }
 local lib = require("atlas_library")
+
+-- An area never walked is listed from the index alone: its file stays
+-- unread, and none of it counts as explored.
+required = {}
+local listed = {}
+for _, e in ipairs(lib.entries()) do listed[e.name] = e end
+check("an_unwalked_area_is_listed_without_loading_it", listed.Wood
+  and listed.Wood.rooms == 1 and required["fixtures.mudmap.wood"] == nil)
+check("an_unwalked_area_is_not_explored", listed.Wood and listed.Wood.explored == 0,
+  listed.Wood and listed.Wood.explored)
+-- Town: one of its two map rooms walked (101, imported above).
+check("explored_counts_walked_rooms_of_the_map", listed.Town
+  and listed.Town.explored == 0.5, listed.Town and listed.Town.explored)
 check("the_library_sorts_by_level", lib.set_sort("level"))
 -- A walked area with no shipped level sorts after the levelled ones.
 mp.import_area({ format = "atlas-area", version = 1, area = { name = "Glade" },

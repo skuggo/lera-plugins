@@ -27,20 +27,35 @@ local offset = 0     -- rows scrolled off the top
 local visible = 1    -- rows the popup has room for
 
 -- Visited rooms against visited plus seen-through-an-exit, and how many
--- exits lead to a room never visited.
-local function explored(m, a)
+-- exits lead to a room never visited. Rooms only the shipped map knows are
+-- not visited; when it knows the whole area (`total` rooms), the share is
+-- of those and what is left is the rooms not yet walked.
+local function explored(m, a, total)
   local visited, seen = 0, {}
   for id in pairs(a.rooms) do
-    visited = visited + 1
     local room = m.get_room(id)
-    for _, dest in pairs(room and room.connections or {}) do
-      if not a.rooms[dest] and not m.get_room(dest) then seen[dest] = true end
+    if room and not room.shipped then
+      visited = visited + 1
+      for _, dest in pairs(room.connections or {}) do
+        if not a.rooms[dest] and not m.get_room(dest) then seen[dest] = true end
+      end
     end
+  end
+  if total and total > 0 then
+    total = math.max(total, visited)
+    return visited / total, total - visited
   end
   local unvisited = 0
   for _ in pairs(seen) do unvisited = unvisited + 1 end
   if visited + unvisited == 0 then return 0, 0 end
   return visited / (visited + unvisited), unvisited
+end
+
+-- The list entry of a shipped area you have not walked, from the index
+-- alone: its file is not read just to list it.
+local function index_entry(name, total, level)
+  return { name = name, rooms = total, explored = 0, left = total, last_seen = 0,
+    mode = "map", submaps = {}, submap_keys = {}, level = level }
 end
 
 -- A search of "20-40" or "25" is a level range, not a name.
@@ -73,12 +88,17 @@ function M.entries(q)
   local lo, hi = level_range(q)
   for _, name in ipairs(m.areas()) do
     local level = m.shipped_level and m.shipped_level(name) or nil
+    local total = m.shipped_room_count and m.shipped_room_count(name) or nil
+    local own = not m.has_own_area or m.has_own_area(name)
+    local wanted = true
+    if lo then wanted = level ~= nil and level >= lo and level <= hi end
     local a
-    if lo then
-      a = level and level >= lo and level <= hi and m.get_area(name) or nil
-    else
+    if wanted and not own and total then
+      -- Never walked: listed by name from the index, its file left unread.
+      if lo or matches({ name = name }, q) then out[#out + 1] = index_entry(name, total, level) end
+    elseif wanted then
       a = m.get_area(name)
-      if a and not matches(a, q) then a = nil end
+      if a and not lo and not matches(a, q) then a = nil end
     end
     if a then
       local count = 0
@@ -91,7 +111,7 @@ function M.entries(q)
       end
       table.sort(subs)
       for i, label in ipairs(subs) do keys[i] = by_label[label] end
-      local share, left = explored(m, a)
+      local share, left = explored(m, a, total)
       out[#out + 1] = { name = name, display = a.display, rooms = count,
         explored = share, left = left, last_seen = a.last_seen or 0, mode = a.mode,
         notes = a.notes, submaps = subs, submap_keys = keys, rating = a.rating,

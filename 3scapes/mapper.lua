@@ -1513,6 +1513,16 @@ function M.set_shipped(layer)
   changed()
 end
 
+-- How many rooms the shipped map has in area `name`, or nil (no file read).
+function M.shipped_room_count(name)
+  return shipped and shipped.area_rooms and shipped.area_rooms(name) or nil
+end
+
+-- Whether you have walked (or kept notes on) area `name` yourself.
+function M.has_own_area(name)
+  return map.areas[name] ~= nil
+end
+
 -- Shipped area `name`'s level (from its .rating), or nil.
 function M.shipped_level(name)
   return shipped and shipped.area_level and shipped.area_level(name) or nil
