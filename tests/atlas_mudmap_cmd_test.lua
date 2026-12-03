@@ -53,7 +53,7 @@ atlas.on_load()
 
 printed = {}
 atlas.command("mudmap")
-check("status_line", said("4 areas") and said("5 rooms"), table.concat(printed, "|"))
+check("status_line", said("5 areas") and said("7 rooms"), table.concat(printed, "|"))
 
 printed = {}
 atlas.command("mudmap import Town")

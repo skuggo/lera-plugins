@@ -187,5 +187,13 @@ local g102 = mp.grid_at(102)
 check("a_grid_rooms_place_is_known", g102 and g102.x == 0 and g102.y == -1 and g102.z == 0)
 check("a_room_off_any_grid_has_none", mp.grid_at(201) == nil)
 
+-- A group you walked that the game calls Unknown takes the shipped Unknown
+-- group holding the same rooms (mudmap splits them the same way).
+mp.import_area({ format = "atlas-area", version = 1, area = { name = "Unknown: My Keep" },
+  rooms = { [701] = { name = "Keep Hall", exits = {}, connections = {}, raw_area = "Unknown" } },
+  links = {} })
+local keep = mp.get_area("Unknown: My Keep")
+check("a_walked_unknown_group_gets_its_shipped_rooms", keep and keep.rooms[701] and keep.rooms[702])
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
