@@ -246,8 +246,9 @@ texts = {}
 atlas.render(rect, {})
 local market_y
 for _, t in ipairs(texts) do
-  -- The first .bank row is the one under Town; the speedwalk tree has another.
-  if t.text:find(".bank", 1, true) and not market_y then market_y = t.y end
+  -- The last .bank row is the one under Town; the speedwalk tree (first)
+  -- has another.
+  if t.text:find(".bank", 1, true) then market_y = t.y end
 end
 check("the_tree_draws_in_the_window", market_y ~= nil)
 sent = {}
@@ -423,6 +424,59 @@ do
   end
   check("opening_shows_its_areas_one_deeper", inside and inside.depth == 1, inside and inside.depth)
   table.remove(waypoints)
+end
+
+-- Realm areas sit under their hub place (magic = Fantasy, cha = Chaos,
+-- sci = Science), walked or not; other areas stay at the top. The
+-- Speedwalk tree with home comes first.
+do
+  tree.show_info(nil)
+  local real_places, real_edges, real_count = fake_graph.places, fake_graph.edges, fake_graph.place_count
+  fake_graph.places = function()
+    return { { id = 1, name = "bank" }, { id = 2, name = "tower" }, { id = 3, name = "home" },
+      { id = 4, name = "guild" }, { id = 5, name = "magic" } }
+  end
+  fake_graph.edges = function()
+    local e = {}
+    for _, p in ipairs({ { 3, 1 }, { 1, 2 }, { 3, 4 }, { 3, 5 } }) do
+      e[#e + 1] = { from_id = p[1], to_id = p[2] }
+      e[#e + 1] = { from_id = p[2], to_id = p[1] }
+    end
+    return e
+  end
+  fake_graph.place_count = function() return 5 end
+  area("Elf Wood")   -- never walked: no waypoints, still listed under its hub
+  fake_mapper.shipped_info = function(name)
+    if name == "Town" or name == "Elf Wood" then return { realm = "Fantasy" } end
+  end
+  tree.toggle_place("magic")
+  local rows = tree.rows()
+  local first_group, magic_at, town_under, town_top, elf_under
+  for i, r in ipairs(rows) do
+    if not first_group and r.kind == "group" then first_group = r end
+    if r.kind == "place" and r.name == "magic" then magic_at = r end
+    if r.kind == "area" and r.area == "Town" then
+      if magic_at and r.depth > magic_at.depth then town_under = r else town_top = r end
+    end
+    if r.kind == "area" and r.area == "Elf Wood" and magic_at and r.depth > magic_at.depth then
+      elf_under = r
+    end
+  end
+  local sw_i, area_i
+  for i, r in ipairs(rows) do
+    if r.kind == "group" and r.area == "Speedwalk" and not sw_i then sw_i = i end
+    if r.kind == "area" and r.depth == 0 and not area_i then area_i = i end
+  end
+  check("the_speedwalk_tree_comes_first", first_group and first_group.area == "Speedwalk"
+    and sw_i and area_i and sw_i < area_i, tostring(sw_i) .. " " .. tostring(area_i))
+  check("a_fantasy_area_sits_under_magic", town_under ~= nil and town_top == nil)
+  check("an_unwalked_realm_area_is_listed_too", elf_under ~= nil)
+  local wood_top
+  for _, r in ipairs(rows) do if r.kind == "area" and r.area == "Wood" and r.depth == 0 then wood_top = r end end
+  check("an_area_with_no_realm_stays_at_the_top", wood_top ~= nil)
+  fake_graph.places, fake_graph.edges, fake_graph.place_count = real_places, real_edges, real_count
+  fake_mapper.shipped_info = nil
+  areas["Elf Wood"] = nil
 end
 
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
