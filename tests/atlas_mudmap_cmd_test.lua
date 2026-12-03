@@ -9,7 +9,7 @@ local function check(name, ok, detail)
   if not ok then failures = failures + 1 end
 end
 
-for _, f in ipairs({ "index", "town", "wood", "ruin" }) do
+for _, f in ipairs({ "index", "town", "wood", "ruin", "unknown", "unknown_keep", "unknown_shed" }) do
   package.loaded["data.mudmap." .. f] = dofile("tests/fixtures/mudmap/" .. f .. ".lua")
 end
 lera = { time = function() return 1000 end }
@@ -61,7 +61,8 @@ check("import_one_area_merges", mapper_mod.save_data().rooms["101"] ~= nil
   and said("1 area imported"), table.concat(printed, "|"))
 printed = {}
 atlas.command("mudmap import all")
-check("import_all_counts", said("2 areas imported"), table.concat(printed, "|"))
+check("import_all_counts", said("4 areas imported"), table.concat(printed, "|"))
+check("import_all_skips_the_unknown_heap", mapper_mod.save_data().rooms["501"] == nil)
 
 -- The check: walk two rooms; the second's exits differ from the data.
 printed = {}

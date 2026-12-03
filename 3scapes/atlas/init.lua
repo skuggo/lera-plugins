@@ -1202,7 +1202,15 @@ local function mudmap_command(words)
   if sub == "import" and words[3] then
     local m = mapper()
     local which = table.concat(words, " ", 3)
-    local names = which == "all" and mudmap.area_names() or { which }
+    local names = { which }
+    if which == "all" then
+      -- Every area but the shipped "Unknown" heap (rooms with no area name,
+      -- unrelated to each other): its walking groups come in on their own.
+      names = {}
+      for _, name in ipairs(mudmap.area_names()) do
+        if name ~= "Unknown" then names[#names + 1] = name end
+      end
+    end
     local n, added, merged = 0, 0, 0
     for _, name in ipairs(names) do
       local data = mudmap.export(name)
