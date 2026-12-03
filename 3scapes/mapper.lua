@@ -1800,21 +1800,24 @@ end
 
 -- The shipped area most of walked area `name`'s rooms are in, when the
 -- shipped map has none by that name: the game can name an area from a
--- .rating the mirror lacked. Never for a generic name ("Unknown: ..."),
--- whose rooms are unrelated. Kept per area generation.
+-- .rating the mirror lacked. A group split from "Unknown" takes only a
+-- shipped group split the same way. Kept per area generation.
 local function shipped_alias(name)
   local real = map.areas[name]
-  if not (shipped and shipped.area_of_room and real) or is_generic(name) or name == UNGROUPED
-      or is_generic((name:match("^(.-):") or "")) then
+  if not (shipped and shipped.area_of_room and real) or is_generic(name) or name == UNGROUPED then
     return nil
   end
+  -- A group split from a generic area ("Unknown: ...") takes only a shipped
+  -- group split the same way, never a named area.
+  local generic_group = is_generic((name:match("^(.-):") or ""))
   local gen = area_generation[name] or 0
   local hit = alias_cache[name]
   if hit and hit.gen == gen then return hit.alias end
   local votes, best, most = {}, nil, 0
   for id in pairs(real.rooms or {}) do
     local other = shipped.area_of_room(id)
-    if other and not is_generic(other) then
+    local other_group = other and is_generic((other:match("^(.-):") or ""))
+    if other and not is_generic(other) and (not generic_group or other_group) then
       votes[other] = (votes[other] or 0) + 1
       if votes[other] > most or (votes[other] == most and other < best) then
         best, most = other, votes[other]

@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="Unknown: Keep Hall",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[701]={["connections"]={["e"]=702,},["exits"]={[1]="e",},["layer"]="default",["name"]="Keep Hall",["x"]=0,["y"]=0,},[702]={["connections"]={["w"]=701,},["exits"]={[1]="w",},["layer"]="default",["name"]="Keep Yard",["x"]=0,["y"]=0,},},["version"]=1,}
