@@ -74,6 +74,19 @@ local GENERIC_AREAS = { unknown = true }
 local function is_generic(area)
   return type(area) == "string" and GENERIC_AREAS[area:lower()] == true
 end
+-- Exits you walk through. Only these join rooms of a generic area into one
+-- group: a workroom's named exits ("chaos", "smithy", "login") lead across
+-- the world and would chain unrelated places together.
+local WALK = { ["in"] = true, out = true, enter = true, leave = true, exit = true }
+for _, d in ipairs({ "n", "s", "e", "w", "ne", "nw", "se", "sw", "north", "south", "east",
+    "west", "northeast", "northwest", "southeast", "southwest" }) do
+  WALK[d] = true
+  WALK["up" .. d], WALK["down" .. d] = true, true
+end
+for _, d in ipairs({ "u", "d", "up", "down" }) do WALK[d] = true end
+local function walks(dir)
+  return WALK[tostring(dir):lower()] == true
+end
 -- How an area is mapped. fixed: learn and keep. grid: VR areas, strict grid
 -- layout. per_boot: rooms change between reboots. dont_map: record nothing.
 local MODES = { fixed = true, grid = true, per_boot = true, dont_map = true }
@@ -256,11 +269,11 @@ local function split_saved_generic()
   for id, room in pairs(map.rooms) do
     if is_generic(room.area) and not room.raw_area then pending[id] = room.area end
   end
-  -- Links both ways between rooms of the same generic name.
+  -- Walking exits both ways between rooms of the same generic name.
   local near = {}
   for id, raw in pairs(pending) do
-    for _, dest in pairs(map.rooms[id].connections or {}) do
-      if pending[dest] == raw then
+    for dir, dest in pairs(map.rooms[id].connections or {}) do
+      if pending[dest] == raw and walks(dir) then
         near[id] = near[id] or {}
         near[dest] = near[dest] or {}
         table.insert(near[id], dest)
@@ -298,6 +311,74 @@ local function split_saved_generic()
     end
   end
   for raw in pairs(raws) do map.areas[raw] = nil end
+end
+
+-- Groups split from a generic area that only named exits (a workroom's
+-- "chaos", "smithy") held together are split again by walking exits: the
+-- biggest part keeps the group's name (and its notes and waypoints), each
+-- other part is named after its best-connected room.
+local function split_chained_generic()
+  local by_group = {}
+  for id, room in pairs(map.rooms) do
+    if room.raw_area and is_generic(room.raw_area) and room.area then
+      by_group[room.area] = by_group[room.area] or {}
+      by_group[room.area][id] = true
+    end
+  end
+  for group_name, members in pairs(by_group) do
+    local near = {}
+    for id in pairs(members) do
+      for dir, dest in pairs(map.rooms[id].connections or {}) do
+        if members[dest] and walks(dir) then
+          near[id] = near[id] or {}
+          near[dest] = near[dest] or {}
+          table.insert(near[id], dest)
+          table.insert(near[dest], id)
+        end
+      end
+    end
+    local ids = {}
+    for id in pairs(members) do ids[#ids + 1] = id end
+    table.sort(ids)
+    local done, parts = {}, {}
+    for _, start in ipairs(ids) do
+      if not done[start] then
+        local part, queue, head = {}, { start }, 1
+        done[start] = true
+        while queue[head] do
+          local id = queue[head]
+          head = head + 1
+          part[#part + 1] = id
+          for _, n in ipairs(near[id] or {}) do
+            if not done[n] then done[n] = true; queue[#queue + 1] = n end
+          end
+        end
+        parts[#parts + 1] = part
+      end
+    end
+    if #parts > 1 then
+      table.sort(parts, function(a, b)
+        if #a ~= #b then return #a > #b end
+        return a[1] < b[1]
+      end)
+      local raw = map.rooms[parts[1][1]].raw_area
+      for i = 2, #parts do
+        local anchor, best = nil, -1
+        for _, id in ipairs(parts[i]) do
+          local score = #(near[id] or {})
+          if score > best or (score == best and id < anchor) then anchor, best = id, score end
+        end
+        local name = raw .. ": " .. map.rooms[anchor].name
+        local n = 1
+        while map.areas[name] or by_group[name] do
+          n = n + 1
+          name = raw .. ": " .. map.rooms[anchor].name .. " " .. n
+        end
+        for _, id in ipairs(parts[i]) do map.rooms[id].area = name end
+        by_group[name] = {}
+      end
+    end
+  end
 end
 
 local load_from
@@ -388,6 +469,7 @@ load_from = function(data)
   end
 
   split_saved_generic()
+  split_chained_generic()
 
   -- Group rooms into areas. An area a v1 save never stored spans the visits
   -- of its rooms.
@@ -604,8 +686,12 @@ local function split_area(rid, name, raw, destinations)
   local prev = map.current_room_id and map.rooms[map.current_room_id]
   local joined = false
   if prev then
-    for _, dest in pairs(prev.connections or {}) do if dest == rid then joined = true end end
-    for _, dest in pairs(destinations or {}) do if dest == prev.id then joined = true end end
+    for dir, dest in pairs(prev.connections or {}) do
+      if dest == rid and walks(dir) then joined = true end
+    end
+    for dir, dest in pairs(destinations or {}) do
+      if dest == prev.id and walks(dir) then joined = true end
+    end
     for _, l in ipairs(map.links[prev.id] or {}) do if l.to == rid then joined = true end end
     -- A command you just typed moved you: a hidden way, not learned yet.
     if pending and not pending.several and pending.from == prev.id
@@ -615,7 +701,9 @@ local function split_area(rid, name, raw, destinations)
   end
   if joined and prev.raw_area == raw and prev.area then return prev.area end
   local dests = {}
-  for _, dest in pairs(destinations or {}) do dests[#dests + 1] = dest end
+  for dir, dest in pairs(destinations or {}) do
+    if walks(dir) then dests[#dests + 1] = dest end
+  end
   table.sort(dests)
   for _, dest in ipairs(dests) do
     local n = map.rooms[dest]
