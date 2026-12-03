@@ -1535,9 +1535,9 @@ local function watch_rooms()
       if rid and rid > 0 then
         check_room()
         if not autoroutes_restored then
-          -- Speedwalk is loaded by the first room: register the routes kept.
-          autoroutes_restored = true
-          autoroutes.restore(settings.autoroutes())
+          -- Register the routes kept, once speedwalk is loaded (tried again
+          -- on each room until it is).
+          autoroutes_restored = autoroutes.restore(settings.autoroutes())
         end
         route.on_room(rid)
         tree.on_room(rid)

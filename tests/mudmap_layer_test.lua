@@ -206,5 +206,15 @@ do
   check("searching_finds_it", found["Unknown: Lone Shed"])
 end
 
+-- One shared room (an entrance the shipped map files under a neighbour) is
+-- not enough: most of the area's rooms must be in that shipped area.
+mp.import_area({ format = "atlas-area", version = 1, area = { name = "Unknown: Hut Row" },
+  rooms = { [702] = { name = "Keep Yard", exits = {}, connections = {}, raw_area = "Unknown" },
+    [991] = { name = "Hut", exits = {}, connections = {}, raw_area = "Unknown" },
+    [992] = { name = "Hut", exits = {}, connections = {}, raw_area = "Unknown" } }, links = {} })
+local hut = mp.get_area("Unknown: Hut Row")
+check("a_single_shared_room_takes_no_shipped_map", hut and hut.rooms[991] and hut.rooms[702]
+  and not hut.rooms[701])
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
