@@ -171,5 +171,16 @@ local listed_names = {}
 for _, n in ipairs(mp.areas()) do listed_names[n] = true end
 check("the_shipped_name_is_not_listed_twice", listed_names["Wood's Edge"] and not listed_names["Wood"])
 
+-- The shipped "Unknown" is every room the game names no area for, not an
+-- area: it is never listed, and an area you walked called "Unknown" does
+-- not take its rooms.
+local names_now = {}
+for _, n in ipairs(mp.areas()) do names_now[n] = true end
+check("the_shipped_unknown_is_not_listed", not names_now["Unknown"])
+mp.import_area({ format = "atlas-area", version = 1, area = { name = "Unknown" },
+  rooms = { [600] = { name = "Hub", exits = {}, connections = {} } }, links = {} })
+local unk = mp.get_area("Unknown")
+check("a_walked_unknown_takes_no_shipped_rooms", unk and unk.rooms[600] and not unk.rooms[501])
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

@@ -1731,7 +1731,8 @@ end
 
 -- The area named `name`, or nil.
 function M.get_area(name)
-  local s = shipped and shipped.area(name)
+  -- The shipped "Unknown" is every room with no area name, not an area.
+  local s = shipped and not is_generic(name) and shipped.area(name)
   if not s then
     local alias = shipped_alias(name)
     s = alias and shipped.area(alias)
@@ -1777,7 +1778,7 @@ function M.areas()
     end
   end
   for _, name in ipairs(shipped and shipped.area_names() or {}) do
-    if not seen[name] then names[#names + 1] = name end
+    if not seen[name] and not is_generic(name) then names[#names + 1] = name end
   end
   table.sort(names)
   return names
