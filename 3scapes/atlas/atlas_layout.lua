@@ -590,6 +590,23 @@ compute_once = function(name, m, area, fresh)
   local ids = {}
   for id in pairs(area.rooms) do ids[#ids + 1] = id end
   table.sort(ids)
+  -- Rooms whose grid place the mudlib gives (shipped grid rooms) go there
+  -- first: worked out from exits, several grids of one area collide.
+  if m.grid_at then
+    local seeds = {}
+    for _, id in ipairs(ids) do
+      local g = not l.rooms[id] and hand_of(area, id) == nil and m.grid_at(id)
+      if g and not occ[key(nil, g.x, g.y, g.z or 0)] then
+        place(l, occ, id, nil, g.x, g.y, g.z or 0)
+        seeds[#seeds + 1] = id
+      end
+    end
+    if #seeds > 0 then
+      local waiting = {}
+      flood(l, occ, area, m, seeds, grid, waiting)
+      place_waiting(l, occ, area, m, grid, waiting)
+    end
+  end
   for _, id in ipairs(ids) do
     if not l.rooms[id] and not lone_shipped(m, id) then
       -- Each unconnected piece starts beside what is already drawn.

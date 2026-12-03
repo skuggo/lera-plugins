@@ -1640,6 +1640,14 @@ function M.shipped_info(name)
   return shipped and shipped.area_info and shipped.area_info(name) or nil
 end
 
+-- Room `id`'s place on its grid ({x, y, z}) when the shipped map knows it
+-- (a grid room of a virtual server), else nil.
+function M.grid_at(id)
+  local s = shipped_room_of(tonumber(id))
+  if s and s.grid then return { x = s.x or 0, y = s.y or 0, z = s.z or 0 } end
+  return nil
+end
+
 -- The shipped map's own note on room `id` (what it cannot show: exits or
 -- texts that change), or nil. Kept for rooms you have walked too.
 function M.shipped_about(id)
