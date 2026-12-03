@@ -386,5 +386,19 @@ check("conditional_links_draw_dashed_in_their_colour", cond)
 links[1] = nil
 layout.forget("Town")
 
+-- A slope ("upnortheast") is a stair too: the Top view marks it.
+do
+  local hill = { name = "Hill", rooms = {}, mode = "fixed", submaps = {} }
+  areas.Hill = hill
+  rooms[60] = { id = 60, name = "Foot", area = "Hill", connections = { upnortheast = 61 }, exits = {} }
+  rooms[61] = { id = 61, name = "Brow", area = "Hill", connections = { downsouthwest = 60 }, exits = {} }
+  hill.rooms[60], hill.rooms[61] = true, true
+  stubs.clear()
+  view.draw(rect, "Hill", nil, view.camera(), { current = 60 })
+  local up = false
+  for _, d in ipairs(stubs.drawn("label")) do if d.text == "^" then up = true end end
+  check("a_slope_up_is_marked_as_stairs", up)
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

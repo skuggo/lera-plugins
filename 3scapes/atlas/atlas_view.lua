@@ -273,6 +273,11 @@ end
 
 local UP = { u = true, up = true }
 local DOWN = { d = true, down = true }
+-- Slopes ("upnortheast", "downsw") climb or drop a floor as well.
+for _, dir in ipairs({ "n", "s", "e", "w", "ne", "nw", "se", "sw", "north", "south", "east",
+    "west", "northeast", "northwest", "southeast", "southwest" }) do
+  UP["up" .. dir], DOWN["down" .. dir] = true, true
+end
 
 -- Exits never walked: a compass exit whose room was never visited, or a
 -- listed compass exit with no known room. Each gets a line out to a ghost

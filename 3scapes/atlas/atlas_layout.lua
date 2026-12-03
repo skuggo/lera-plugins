@@ -43,6 +43,16 @@ local STEP = {
   southeast = { 1, 1, 0 }, southwest = { -1, 1, 0 },
   u = { 0, 0, 1 }, up = { 0, 0, 1 }, d = { 0, 0, -1 }, down = { 0, 0, -1 },
 }
+-- Slopes: "up"/"down" joined to a compass point ("downsouthwest",
+-- "upne") are one step and one floor.
+local COMPASS = { n = "s", s = "n", e = "w", w = "e", ne = "sw", sw = "ne", nw = "se", se = "nw",
+  north = "south", south = "north", east = "west", west = "east", northeast = "southwest",
+  southwest = "northeast", northwest = "southeast", southeast = "northwest" }
+for dir, back in pairs(COMPASS) do
+  local flat = STEP[dir]
+  STEP["up" .. dir] = { flat[1], flat[2], 1 }
+  STEP["down" .. dir] = { flat[1], flat[2], -1 }
+end
 local INTO = { enter = true, ["in"] = true }
 local OUT_OF = { out = true, leave = true, exit = true }
 -- A room pushed further than this from where its link points does not fit
@@ -59,6 +69,10 @@ end
 local BACK = { n = "s", s = "n", e = "w", w = "e", ne = "sw", sw = "ne", nw = "se", se = "nw",
   north = "s", south = "n", east = "w", west = "e", northeast = "sw", southwest = "ne",
   northwest = "se", southeast = "nw", u = "d", up = "d", d = "u", down = "u" }
+for dir, back in pairs(COMPASS) do
+  BACK["up" .. dir] = "down" .. back
+  BACK["down" .. dir] = "up" .. back
+end
 -- While an area is laid out: room id -> the compass links other rooms
 -- record into it ({dir back, from}). The mapper keeps a link only on the
 -- room walked from, so a room entered from the far side would otherwise
