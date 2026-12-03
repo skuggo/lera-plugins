@@ -118,6 +118,38 @@ mp = fresh(stored)
 check("the_split_survives_a_save", mp.get_room(12).area == "Unknown: Hall"
   and mp.get_room(12).raw_area == "Unknown")
 
+-- ---- only walking joins a group ------------------------------------------------
+-- A workroom's named exits ("chaos", "smithy") lead across the world: they
+-- join nothing, either way.
+mp = fresh(nil)
+enter(40, "Center of Town", "Unknown", { "chaos", "e" }, { chaos = 41, e = 43 })
+enter(41, "Chaos Square", "Unknown", { "n", "home" }, { n = 42, home = 40 })
+check("a_named_exit_starts_a_new_group", mp.get_room(41).area == "Unknown: Chaos Square",
+  mp.get_room(41).area)
+enter(42, "Chaos Road", "Unknown", { "s" }, { s = 41 })
+check("walking_on_from_there_stays_in_it", mp.get_room(42).area == "Unknown: Chaos Square")
+enter(43, "Herring Plant", "Unknown", { "w" }, { w = 40 })
+check("a_walking_exit_still_joins", mp.get_room(43).area == "Unknown: Center of Town")
+
+-- An old map whose group was chained by such exits is split on load; the
+-- bigger part keeps the name (and its notes).
+local chained = {
+  version = 2,
+  areas = { ["Unknown: Hub"] = { name = "Unknown: Hub", mode = "fixed", notes = "mine" } },
+  rooms = {
+    ["51"] = { id = 51, name = "Hub", area = "Unknown: Hub", raw_area = "Unknown", connections = { e = 52, chaos = 61 } },
+    ["52"] = { id = 52, name = "Herring", area = "Unknown: Hub", raw_area = "Unknown", connections = { w = 51, e = 53 } },
+    ["53"] = { id = 53, name = "Shed", area = "Unknown: Hub", raw_area = "Unknown", connections = { w = 52 } },
+    ["61"] = { id = 61, name = "Chaos Square", area = "Unknown: Hub", raw_area = "Unknown", connections = { n = 62, home = 51 } },
+    ["62"] = { id = 62, name = "Chaos Road", area = "Unknown: Hub", raw_area = "Unknown", connections = { s = 61 } },
+  },
+}
+mp = fresh(chained)
+check("a_chained_group_is_split_on_load", mp.get_room(61).area ~= mp.get_room(51).area
+  and mp.get_room(61).area == mp.get_room(62).area, mp.get_room(61).area)
+check("the_bigger_part_keeps_the_name", mp.get_room(51).area == "Unknown: Hub"
+  and mp.get_room(53).area == "Unknown: Hub" and mp.get_area("Unknown: Hub").notes == "mine")
+
 if failures > 0 then
   print(failures .. " failure(s)")
   os.exit(1)
