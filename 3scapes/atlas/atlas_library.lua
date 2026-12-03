@@ -8,6 +8,7 @@
 -- map file can never run code.
 local layout = require("atlas_layout")
 local rating = require("atlas_rating")
+local area_names = require("atlas_names")
 
 local M = {}
 
@@ -419,7 +420,7 @@ function M.render(rect)
   for _, e in ipairs(M.entries(query)) do
     shown_rows[#shown_rows + 1] = { name = e.name }
     local line = string.format("%-24s %4s %5d rooms %3d%% %3d left  %4s  %s",
-      (e.display or e.name):sub(1, 24), wiz and e.level and ("L" .. e.level) or "", e.rooms,
+      (e.display or area_names.plain(e.name)):sub(1, 24), wiz and e.level and ("L" .. e.level) or "", e.rooms,
       math.floor(e.explored * 100 + 0.5), e.left, age(now - e.last_seen), e.mode)
     if e.notes then line = line .. "  " .. e.notes end
     for i, sub in ipairs(e.submaps) do

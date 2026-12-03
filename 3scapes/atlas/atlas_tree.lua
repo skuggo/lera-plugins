@@ -9,6 +9,7 @@
 -- rooms, explored share, mode, notes, and each place's stepper route and
 -- targets.
 local layout = require("atlas_layout")
+local area_names = require("atlas_names")
 
 local M = {}
 
@@ -211,7 +212,7 @@ function M.rows()
     local list = by_area[name]
     local open = is_open(name)
     rows[#rows + 1] = { kind = "area", depth = base, area = name, open = open,
-      text = (open and "v " or "> ") .. name .. " (" .. #list .. ")" }
+      text = (open and "v " or "> ") .. area_names.label(mapper(), name) .. " (" .. #list .. ")" }
     if open then
       local l = layout.build(name)
       local main, in_sub = {}, {}
@@ -612,7 +613,7 @@ function M.info_lines(name)
   local m = mapper()
   local a = m and m.get_area(name)
   if not a then return { name, "not mapped" } end
-  local lines = { a.display or name }
+  local lines = { a.display or area_names.plain(name) }
   local rooms = 0
   for _ in pairs(a.rooms) do rooms = rooms + 1 end
   -- require, not package.loaded: Lera's plugin environment has no `package`.
