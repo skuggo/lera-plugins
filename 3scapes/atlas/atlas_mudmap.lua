@@ -1,0 +1,182 @@
+-- atlas_mudmap: the map data built from the mudlib (mudmap), shipped in
+-- data/mudmap/. The index is read at start; an area's file only the first
+-- time one of its rooms or the area itself is asked for. The mapper asks
+-- this layer for rooms the player has not walked (mapper.set_shipped).
+--
+-- Each file is checked before use: its format and version, and its room
+-- count against the index. A file that fails is skipped, said once.
+local M = {}
+
+local INDEX_FORMAT, INDEX_VERSION = "mudmap-index", 1
+
+-- A layer reading modules under `prefix` ("data.mudmap." in the plugin).
+function M.new(prefix)
+  prefix = prefix or "data.mudmap."
+  local L = {}
+  local index = nil
+  local areas = {}      -- area name -> {rooms = {id -> room}, links = {id -> list}, mode}
+  local bad = {}        -- area name -> true once it failed
+  local ok, idx = pcall(require, prefix .. "index")
+  if ok and type(idx) == "table" and idx.format == INDEX_FORMAT
+      and idx.version == INDEX_VERSION and type(idx.areas) == "table"
+      and type(idx.rooms) == "table" then
+    index = idx
+  end
+
+  function L.available()
+    return index ~= nil
+  end
+
+  -- The area room `id` is in, or nil.
+  function L.area_of_room(id)
+    return index and index.rooms[tonumber(id)] or nil
+  end
+
+  -- Whether shipped area `name` changes its layout between loads (from the
+  -- index; no area file is read).
+  function L.area_changing(name)
+    local entry = index and index.areas[name]
+    return type(entry) == "table" and entry.changing == true
+  end
+
+  -- Rooms whose name holds `q`, or whose kind ("shop", "pub", "guild") is
+  -- `q`: { id, name, area, kind } each. The search index loads on the first
+  -- search; area files are never read for it.
+  local search = nil
+  function L.search(q)
+    if search == nil then
+      local fine, data = pcall(require, prefix .. "search_index")
+      search = (fine and type(data) == "table" and data.format == "mudmap-search"
+        and data.version == 1 and type(data.names) == "table") and data or false
+    end
+    if not search or type(q) ~= "string" or not q:find("%S") then return {} end
+    q = q:lower()
+    local kinds = type(search.kinds) == "table" and search.kinds or {}
+    local out = {}
+    for id, name in pairs(search.names) do
+      if name:lower():find(q, 1, true) or kinds[id] == q then
+        out[#out + 1] = { id = id, name = name, area = L.area_of_room(id), kind = kinds[id] }
+      end
+    end
+    return out
+  end
+
+  -- How many rooms shipped area `name` has, or nil (index only).
+  function L.area_rooms(name)
+    local entry = index and index.areas[name]
+    return type(entry) == "table" and tonumber(entry.rooms) or nil
+  end
+
+  -- Shipped area `name`'s level from its .rating, or nil (index only).
+  function L.area_level(name)
+    local entry = index and index.areas[name]
+    return type(entry) == "table" and tonumber(entry.level) or nil
+  end
+
+  -- Shipped area `name`'s realm and creator from the game's area list,
+  -- as { realm =, creator = }, or nil (index only; none for hidden areas).
+  function L.area_info(name)
+    local entry = index and index.areas[name]
+    if type(entry) ~= "table" then return nil end
+    local realm, creator = entry.realm, entry.creator
+    if type(realm) ~= "string" and type(creator) ~= "string" then return nil end
+    return { realm = type(realm) == "string" and realm or nil,
+             creator = type(creator) == "string" and creator or nil }
+  end
+
+  -- Every shipped area name.
+  function L.area_names()
+    local out = {}
+    for name in pairs(index and index.areas or {}) do out[#out + 1] = name end
+    table.sort(out)
+    return out
+  end
+
+  -- Area `name`'s rooms and links, loading its file the first time; nil
+  -- when there is no such area or its file is damaged.
+  function L.area(name)
+    if not index or bad[name] then return nil end
+    if areas[name] then return areas[name] end
+    local entry = index.areas[name]
+    if type(entry) ~= "table" or type(entry.file) ~= "string" then return nil end
+    local fine, data = pcall(require, prefix .. entry.file)
+    local count = 0
+    if fine and type(data) == "table" and type(data.rooms) == "table" then
+      for _ in pairs(data.rooms) do count = count + 1 end
+    end
+    if not fine or type(data) ~= "table" or data.format ~= "atlas-area" or data.version ~= 1
+        or data.mudmap ~= 1 or count ~= entry.rooms then
+      bad[name] = true
+      print("[atlas] map data for " .. name .. " is damaged; skipped")
+      return nil
+    end
+    local rooms = {}
+    for id, r in pairs(data.rooms) do
+      id = tonumber(id)
+      rooms[id] = { id = id, name = r.name or "Unknown", area = name,
+        exits = r.exits or {}, connections = r.connections or {},
+        x = tonumber(r.x) or 0, y = tonumber(r.y) or 0, z = tonumber(r.z) or 0,
+        -- A grid room's x/y/z are its true place on its grid (mapper.grid_at).
+        grid = r.grid == true or nil, layer = r.layer or "default",
+        virtual = false, last_seen = 0, desc = r.desc, shipped = true,
+        changing = r.changing == true or nil,
+        about = type(r.about) == "string" and r.about or nil,
+        kind = type(r.kind) == "string" and r.kind or nil }
+    end
+    local links = {}
+    for id, list in pairs(data.links or {}) do links[tonumber(id)] = list end
+    -- Only modes the mapper knows; whether the layout changes is its own flag.
+    local info = type(data.area) == "table" and data.area or {}
+    areas[name] = { rooms = rooms, links = links,
+      mode = (info.mode == "grid") and "grid" or "fixed", changing = info.changing == true }
+    return areas[name]
+  end
+
+  -- Room `id` from the shipped data, or nil.
+  function L.room(id)
+    id = tonumber(id)
+    local name = L.area_of_room(id)
+    local a = name and L.area(name)
+    return a and a.rooms[id] or nil
+  end
+
+  -- The shipped links out of room `id` (a list, maybe empty).
+  function L.links(id)
+    id = tonumber(id)
+    local name = L.area_of_room(id)
+    local a = name and L.area(name)
+    return a and a.links[id] or {}
+  end
+
+  -- Area `name` in the atlas export format, for mapper.import_area.
+  function L.export(name)
+    local a = L.area(name)
+    if not a then return nil end
+    -- Copies: the import keeps these tables in your map, and later walking
+    -- must not change the shipped data.
+    local function copy(t)
+      local c = {}
+      for k, v in pairs(t or {}) do c[k] = type(v) == "table" and copy(v) or v end
+      return c
+    end
+    local rooms = {}
+    for id, r in pairs(a.rooms) do
+      rooms[id] = { name = r.name, exits = copy(r.exits), connections = copy(r.connections),
+        desc = r.desc, x = r.x, y = r.y, layer = r.layer }
+    end
+    return { format = "atlas-area", version = 1, area = { name = name, mode = a.mode },
+      rooms = rooms, links = copy(a.links) }
+  end
+
+  -- How much data there is: areas, rooms (from the index, nothing loaded).
+  function L.summary()
+    local areas, rooms = 0, 0
+    for _ in pairs(index and index.areas or {}) do areas = areas + 1 end
+    for _ in pairs(index and index.rooms or {}) do rooms = rooms + 1 end
+    return areas, rooms
+  end
+
+  return L
+end
+
+return M

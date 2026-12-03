@@ -137,22 +137,8 @@ local protocol = require("protocol")
 local RESERVED_KEYS = { _market_seam = true, _patterns = true, _gmcp = true,
                         _retired_keys = true, _retired_patterns = true }
 local voyage_h = require("handlers.voyage")
-for key, fn in pairs(voyage_h) do
-  if not RESERVED_KEYS[key] then
-    protocol.handler(key, fn)
-  end
-end
-for _, p in ipairs(voyage_h._patterns or {}) do
-  protocol.pattern_handler(p.pattern, p.fn)
-end
 for key, fn in pairs(voyage_h._gmcp or {}) do
   protocol.gmcp_handler(key, fn)
-end
-for _, k in ipairs(voyage_h._retired_keys or {}) do
-  protocol.retired_key(k)
-end
-for _, pat in ipairs(voyage_h._retired_patterns or {}) do
-  protocol.retired_pattern(pat)
 end
 
 local S = state.S
@@ -235,9 +221,9 @@ check("sea popup has its own header", sea_lines[1]:find("Sea Chart", 1, true) ~=
 check("voyage popup has its own DISTINCT header (not 'Voyage Status', to avoid the dup fixed below)",
   voyage_lines[1] == pagelib.header(WIDTH, "Voyage"), voyage_lines[1])
 check("sea popup shows the no-data gate",
-  find_plain(sea_lines, "No data - enable with: vtoggle mip_voyage"))
+  find_plain(sea_lines, "No data yet -- voyage status arrives while a voyage is live"))
 check("voyage popup shows the no-data gate",
-  find_plain(voyage_lines, "No data - enable with: vtoggle mip_voyage"))
+  find_plain(voyage_lines, "No data yet -- voyage status arrives while a voyage is live"))
 
 -- =============================================================================
 -- show_sea_voyage master gate: whole-body hidden, header only, in both popups
@@ -513,7 +499,8 @@ page_opts.set("show_sea_memory", true)
 gv({ vboons = { storm_charm_ready = 1, favorable_current_steps = 2 } })
 gv({ vspoils = 450, vgoods = { furs = 5 }, vaids = { storm_charm = 1 },
      vrunes = { ansuz = 2 } })
-protocol.ingest("VRELICS", "Horn of Heimdall")
+gv({ vrelics = { horn_of_heimdall = 1 },
+     vrelic_names = { horn_of_heimdall = "Horn of Heimdall" } })
 gv({ vcurios = { "Sea Glass Bead" } })
 gv({ vreagent = 2 })
 
@@ -746,6 +733,30 @@ end
 for _, l in ipairs(voyage.lines(WIDTH)) do
   check("voyage line within 76 visible columns: " .. l:sub(1, 20),
     pagelib.visible_width(l) <= WIDTH, pagelib.visible_width(l))
+end
+
+-- Saga and crew memory are prose, not labels. They used to be truncated to
+-- the pane, which satisfied the width check above by cutting the sentence off
+-- mid-word ("...off the coast of Fjordho"). They wrap now, so the whole
+-- sentence has to survive somewhere in the rendered block.
+do
+  local function rendered(lines)
+    local plain = {}
+    for _, l in ipairs(lines) do
+      plain[#plain + 1] = (l:gsub("\27%[[%d;]*m", ""))
+    end
+    return table.concat(plain, " "):gsub("%s+", " ")
+  end
+  local saga_text = rendered(sea_common.saga_lines(WIDTH))
+  check("the saga sentence is wrapped, not cut off",
+    saga_text:find("off the coast of Fjordholm and beyond.", 1, true) ~= nil, saga_text)
+  local mem_text = rendered(sea_common.memory_lines(WIDTH))
+  check("the crew memory is wrapped, not cut off",
+    mem_text:find("the storms, and the endless grey seas.", 1, true) ~= nil, mem_text)
+  for _, l in ipairs(sea_common.saga_lines(WIDTH)) do
+    check("wrapped saga row stays inside the pane: " .. l:sub(1, 16),
+      pagelib.visible_width(l) <= WIDTH, pagelib.visible_width(l))
+  end
 end
 
 -- =============================================================================

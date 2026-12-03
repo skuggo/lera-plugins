@@ -7,33 +7,24 @@ local command = require("command")
 -- One registration path for every handler module, so a module gaining a
 -- `_gmcp` table cannot silently go unregistered. Before this, only the `city`
 -- loop forwarded `_gmcp`; the other three would have counted a new GMCP
--- writer's keys `unknown` forever, MIP would have kept working, and nothing
--- would have failed loudly.
+-- writer's keys `unknown` forever and nothing would have failed loudly.
 --
--- The reserved keys are the module-level conventions, not MIP keys:
--- `_market_seam` (trade's injection point for market.lua), `_patterns` (the
--- pattern-handler tier), `_gmcp` (the GMCP writer table) and
--- `_retired_keys`/`_retired_patterns` (MIP keys the server still sends and
--- this plugin no longer reads). Everything else in a module table is an exact
--- MIP key -- of which five are left, all of them keys with no GMCP source yet.
-local RESERVED = { _market_seam = true, _patterns = true, _gmcp = true,
-                   _retired_keys = true, _retired_patterns = true }
+-- A module now carries exactly two things: `_gmcp`, the writer table, and
+-- `_market_seam`, trade's injection point for market.lua. The MIP-era members
+-- -- bare uppercase keys, `_patterns`, `_retired_keys`, `_retired_patterns` --
+-- are gone with the transport, and anything else appearing in a module table
+-- is a mistake worth failing on rather than skipping silently, which is what
+-- the old `if not RESERVED[key]` branch would now do.
+local RESERVED = { _market_seam = true, _gmcp = true }
 
 local function register_handlers(mod)
-  for key, fn in pairs(mod) do
-    if not RESERVED[key] then protocol.handler(key, fn) end
-  end
-  for _, p in ipairs(mod._patterns or {}) do
-    protocol.pattern_handler(p.pattern, p.fn)
+  for key in pairs(mod) do
+    if not RESERVED[key] then
+      error("handler module has an unexpected member: " .. tostring(key))
+    end
   end
   for key, fn in pairs(mod._gmcp or {}) do
     protocol.gmcp_handler(key, fn)
-  end
-  for _, key in ipairs(mod._retired_keys or {}) do
-    protocol.retired_key(key)
-  end
-  for _, pattern in ipairs(mod._retired_patterns or {}) do
-    protocol.retired_pattern(pattern)
   end
 end
 
@@ -58,11 +49,8 @@ register_handlers(city)
 local livestock = require("handlers.livestock")
 register_handlers(livestock)
 
--- Guild.State's vitals block. Registered like any other handler module, but
--- note the ordering constraint it does NOT have: the hp-bar triggers below are
--- registered later and stand down at runtime via S.vitals_gmcp, not by being
--- skipped here -- they are also what gags the prompt lines out of the main
--- buffer, so they must be registered either way.
+-- Guild.State's vitals block -- the only source of the status values (the
+-- hp-bar screen-scrape triggers are gone; 'autohp' hides the lines MUD-wide).
 local vitals = require("handlers.vitals")
 register_handlers(vitals)
 
@@ -78,11 +66,9 @@ local stats_page = require("pages.stats")
 -- file's header comment for the renderer-module contract.
 local popups = require("popups")
 
--- Task 8: combat composite + hp-bar triggers. FFF is a separate MIP composite
--- from BBE (not routed through protocol.lua's key/value dispatch), so it gets
--- its own mip.on registration. The callback is 3-arg (key, code, data); data
--- is the third argument, not the second -- binding the wrong one was a past
--- Critical here.
+-- Task 8: combat. The FFF MIP composite and the hp-bar text triggers are gone;
+-- Char.Combat carries the attacker block (subscribed in on_load) and
+-- Guild.State the rest.
 local combat = require("combat")
 
 -- Task 9: push notifications + the per-second countdown timer. `pushn` is
@@ -97,17 +83,21 @@ local persist = require("persist")
 -- Stage 4 Task 3: the auto-trade paced runner + its /vik trader control
 -- surface and settings menu. notify.lua calls autotrade_tick.tick() itself
 -- (see its own header); init.lua only needs it for the command surface.
-local autotrade_tick = require("autotrader.tick")
+-- The five automation modules ship only in the PRIVATE plugin repo (3s-lera),
+-- which carries this same base alongside them. Each is nil here in the public
+-- base and every use below branches on that -- see util.optional_require.
+local optional_require = require("util").optional_require
+local autotrade_tick = optional_require("autotrader.tick")
 
 -- Stage 4 Task 8: the auto-raider + its /vik raid control surface and
 -- settings menu. notify.lua calls autoraid.tick() itself (see its own
 -- header); init.lua only needs it for the command surface.
-local autoraid = require("autoraid")
+local autoraid = optional_require("autoraid")
 
 -- Stage 4 Task 7: the auto-voyage router + its /vik voyage auto control
 -- surface and settings menu. notify.lua calls autovoyage.tick() itself (see
 -- its own header); init.lua only needs it for the command surface.
-local autovoyage = require("autovoyage")
+local autovoyage = optional_require("autovoyage")
 
 -- Husbandry plan Task 4: Auto-Herd + its /vik herd control surface and
 -- settings menu. notify.lua calls autoherd.tick() itself (see its own
@@ -116,7 +106,13 @@ local autovoyage = require("autovoyage")
 -- (goal/reserve/keep/per-building/menu) would be unreachable -- only the
 -- master toggle would be, via `/vik set auto_herd on`. Auto-Herd is OFF by
 -- default and sends nothing until explicitly enabled.
-local autoherd = require("autoherd")
+local autoherd = optional_require("autoherd")
+
+-- Client-side Viking Auto-War planner. It is deliberately OFF by default;
+-- notify.lua owns its paced tick and this module only provides configuration
+-- and status here.
+local autowar = optional_require("autowar")
+local autoroster = optional_require("autoroster")
 
 local S = state_mod.S
 
@@ -128,8 +124,7 @@ function M.state()
   return state_mod.S
 end
 
-local mip_id, gmcp_id, combat_gmcp_id, sweep_id, countdown_id
-local combat_trigger_ids = {}
+local gmcp_id, combat_gmcp_id, countdown_id
 local notify_trigger_ids = {}
 local vik_command_id, resetvikxp_id, kill_listener_id
 
@@ -143,46 +138,6 @@ local function do_resetxp()
   S.xp_session_start = nil
   buffer.color_print(nil, "DAA520", "Viking XP session counter reset.")
   ui.dirty()
-end
-
--- Hp-bar gagging (stage-1 ruling, landed here per Task 3): the 8 combat/
--- hp-bar triggers (combat.triggers) go into the main output buffer raw
--- unless gagged -- LEGACY never printed them there either (they only ever
--- fed its detached window), and now that the Stats page (pages/stats.lua)
--- shows the same data in the pane, gagging keeps lera's main output as quiet
--- as LEGACY's was. `page_opts.get("gag_status_lines")` is read fresh each
--- time this registers, so a later re-registration (below) picks up a
--- changed setting without a reconnect/reload.
-local function combat_trigger_opts()
-  if page_opts.get("gag_status_lines") then
-    return { omit_from_output = true }
-  end
-  return nil
-end
-
-local function register_combat_triggers()
-  local opts = combat_trigger_opts()
-  for _, t in ipairs(combat.triggers) do
-    combat_trigger_ids[#combat_trigger_ids + 1] = trigger.add(t.pattern, t.fn, opts)
-  end
-end
-
-local function unregister_combat_triggers()
-  for _, tid in ipairs(combat_trigger_ids) do
-    trigger.remove(tid)
-  end
-  combat_trigger_ids = {}
-end
-
--- `/vik set gag_status_lines on|off` needs the new setting to take effect
--- immediately rather than only on the next reconnect: simplest fix is to
--- tear the 8 triggers down and re-add them reading the option fresh. Called
--- once from on_load (via register_combat_triggers directly, since there's
--- nothing to tear down yet) and again from set_opt below whenever that one
--- option changes.
-local function reregister_combat_triggers()
-  unregister_combat_triggers()
-  register_combat_triggers()
 end
 
 -- "ready" convention: same as pages/stats.lua's own fmt_time (secs <= 0 ->
@@ -203,13 +158,18 @@ end
 -- M.AV_INTERVAL (the latter newly exported this task, mirroring autoraid's
 -- own M.AR_INTERVAL).
 local function print_automation_status()
+  -- Each block is gated on its own module: absent in the public base, the
+  -- line is simply not printed.
+  if autotrade_tick then
   local trade_phase, trade_pending, _, trade_last_error, trade_next_at = autotrade_tick.status()
   buffer.color_print(nil, "DAA520", string.format(
     "  Auto-Trade: %s | phase=%s pending=%d%s | next: %s",
     page_opts.get("auto_trade") and "ON" or "off", trade_phase, trade_pending,
     (trade_last_error ~= "" and (" last_error=" .. trade_last_error)) or "",
     fmt_next(trade_next_at)))
+  end
 
+  if autoraid then
   local ar = autoraid.settings()
   local raid_last = "none"
   if ar.last_dispatch then
@@ -221,13 +181,16 @@ local function print_automation_status()
     "  Auto-Raid: %s | last dispatch: %s | next: %s",
     page_opts.get("auto_raid") and "ON" or "off", raid_last,
     fmt_next((ar.last or 0) + autoraid.AR_INTERVAL)))
+  end
 
+  if autovoyage then
   local av = autovoyage.settings()
   local voyage_last = (av.log and #av.log > 0) and av.log[#av.log] or "none"
   buffer.color_print(nil, "DAA520", string.format(
     "  Auto-Voyage: %s | last: %s | next: %s",
     page_opts.get("auto_voyage") and "ON" or "off", voyage_last,
     fmt_next((av.last or 0) + autovoyage.AV_INTERVAL)))
+  end
 
   -- Auto-Herd, mirroring the three blocks above. Its log entries are
   -- { t = "HH:MM", desc = ... } records rather than Auto-Voyage's plain
@@ -235,6 +198,7 @@ local function print_automation_status()
   -- text's own promise ("each automation's on/off state and
   -- last-action/next-eligible summary") false by omission -- for the ONE
   -- automation that spends the player's daler.
+  if autoherd then
   local ah = autoherd.settings()
   local herd_last = "none"
   if ah.log and #ah.log > 0 then
@@ -245,6 +209,23 @@ local function print_automation_status()
     "  Auto-Herd: %s | last: %s | next: %s",
     page_opts.get("auto_herd") and "ON" or "off", herd_last,
     fmt_next((ah.last or 0) + autoherd.AH_INTERVAL)))
+  end
+
+  if autowar then
+  local aw = autowar.settings()
+  buffer.color_print(nil, "DAA520", string.format(
+    "  Auto-War: %s | phase=%s | last: %s | next: %s",
+    page_opts.get("auto_battle") and "ON" or "off", autowar.status().phase,
+    aw.status ~= "" and aw.status or "none",
+    fmt_next((aw.last or 0) + (autowar.AW_INTERVAL or 4))))
+  end
+
+  if autoroster then
+  local st = autoroster.status()
+  buffer.color_print(nil, "DAA520", string.format(
+    "  Auto-Roster: %s | captains %d free / want %d | %s",
+    st.enabled and "ON" or "off", st.free, st.want, tostring(st.status)))
+  end
 end
 
 -- The keys GMCP has fed this connection, sorted. The single extraction both
@@ -257,11 +238,9 @@ local function gmcp_key_names()
   return names
 end
 
--- The per-key transport breakdown. A mixed system is unobservable without
--- seeing which keys each transport is actually feeding, so this is a plain
--- read: `/vik source` with no argument prints it. It used to live inside the
--- mode-setting branch, which meant the only way to read the breakdown was to
--- re-assert a mode -- a state mutation performed to perform a read.
+-- Which panels GMCP has actually fed, plus the frame counters. There is only
+-- one transport now, so this is no longer a "which source won" breakdown --
+-- it is the answer to "is the guild pushing me anything, and what".
 local function print_sources()
   local names = gmcp_key_names()
   if #names == 0 then
@@ -280,25 +259,44 @@ local function print_sources()
       "  received, not consumed: " .. table.concat(unknown, " "))
   end
   buffer.color_print(nil, "DAA520", string.format(
-    "  frames %d, foreign %d, malformed %d, dropped by source mip %d",
-    gs.frames, gs.foreign, gs.malformed, gs.suppressed))
+    "  frames %d, foreign %d, malformed %d",
+    gs.frames, gs.foreign, gs.malformed))
+
+  -- `/vik source` is also the quickest way to diagnose map hover metadata:
+  -- terrain glyphs can still render even when their landmark records (the
+  -- names and owners used by hover) are absent or out of alignment.
+  local w, h = tonumber(S.vmap_w) or 0, tonumber(S.vmap_h) or 0
+  local rows, pois = S.vmap_rows or {}, S.vmap_pois or {}
+  local settlements, outside = 0, 0
+  for _, poi in ipairs(pois) do
+    if poi.type == "player" or poi.type == "capital" or poi.type == "lineage" then
+      settlements = settlements + 1
+      local x, y = tonumber(poi.x), tonumber(poi.y)
+      local inside = x and y and x >= 0 and y >= 0 and x < w and y < h
+      if not inside then outside = outside + 1 end
+      local glyph = inside and ((rows[y + 1] or ""):sub(x + 1, x + 1)) or "?"
+      buffer.color_print(nil, "DAA520", string.format(
+        "  map %s %q owner=%q at (%s,%s) glyph=%q%s",
+        tostring(poi.type), tostring(poi.name or ""), tostring(poi.owner or ""),
+        tostring(poi.x), tostring(poi.y), glyph, inside and "" or " OUTSIDE"))
+    end
+  end
+  buffer.color_print(nil, "DAA520", string.format(
+    "  map %dx%d rows=%d landmarks=%d settlements=%d outside=%d",
+    w, h, #rows, #pois, settlements, outside))
 end
 
 local function print_status()
-  local st = protocol.stats()
-  -- The old boolean latch is gone; a count of keys GMCP has actually fed
-  -- reads true of the per-key design, where it's never all-or-nothing.
-  -- `/vik source` names them; this stays a one-line summary.
-  --
-  -- `retired` counts MIP keys the guild still sends and this plugin no longer
-  -- reads -- almost all of them, since every key with a GMCP source moved. It
-  -- is deliberately separate from `unknown`, which means "keys nobody has
-  -- taught this client about yet" and would otherwise be swamped.
+  local st = protocol.gmcp_stats()
+  -- One transport, so the summary counts frames and the panels they carried.
+  -- `applied` is per key; the total is what "this client is being fed" means,
+  -- and gmcp_keys is how many distinct panels have ever arrived. `/vik source`
+  -- names them.
+  local applied = 0
+  for _, n in pairs(st.applied) do applied = applied + n end
   buffer.color_print(nil, "DAA520", string.format(
-    "Viking: source=%s gmcp_keys=%d ingested=%d suppressed=%d retired=%d " ..
-    "pending_batches=%d",
-    st.source, #gmcp_key_names(), st.ingested, st.suppressed, st.retired,
-    st.batches_pending))
+    "Viking: gmcp_keys=%d frames=%d applied=%d foreign=%d malformed=%d",
+    #gmcp_key_names(), st.frames, applied, st.foreign, st.malformed))
 
   local unknown = {}
   for k, n in pairs(st.unknown) do unknown[#unknown + 1] = { key = k, n = n } end
@@ -319,7 +317,7 @@ local function print_status()
     err_keys = err_keys + 1
   end
   buffer.color_print(nil, "DAA520", string.format(
-    "  parser errors: %d (%d key%s)", err_total, err_keys, err_keys == 1 and "" or "s"))
+    "  writer errors: %d (%d key%s)", err_total, err_keys, err_keys == 1 and "" or "s"))
 
   print_automation_status()
 end
@@ -341,6 +339,11 @@ local function set_opt(rest)
     return
   end
   local current = page_opts.get(opt)
+  if (opt == "show_map_icons" or opt == "show_sea_chart_icons" or opt == "show_war_ascii")
+      and not require("tiles").available() then
+    buffer.color_print(nil, "DAA520", "Viking: image/ASCII switching requires GUI mode.")
+    return
+  end
   if current == nil then
     buffer.color_print(nil, "DAA520", "Viking: unknown page option '" .. opt .. "'")
     return
@@ -355,9 +358,6 @@ local function set_opt(rest)
     return
   end
   page_opts.set(opt, new_val)
-  if opt == "gag_status_lines" then
-    reregister_combat_triggers()
-  end
   buffer.color_print(nil, "DAA520", "Viking: " .. opt .. " = " .. (new_val and "on" or "off"))
 end
 
@@ -386,36 +386,41 @@ function M.vik_command(args)
     elseif rest == "off" then want = false end
     local now = protocol.trace(want)
     buffer.color_print(nil, "DAA520", "Viking protocol trace: " .. (now and "on" or "off"))
+  elseif sub_lower == "mapdebug" or sub_lower == "map-debug" then
+    popups.debug("map")
   elseif sub == "save" then
     persist.save()
     buffer.color_print(nil, "DAA520", "Viking guild data saved.")
   elseif sub == "source" then
-    if rest == "" then
-      -- The read. Reporting the breakdown must not require asserting a mode.
+    -- A read now, whatever follows it. There is one transport, so the old
+    -- mip/gmcp/auto argument has nothing to select; accepting and ignoring it
+    -- says so once rather than erroring at someone's muscle memory.
+    if rest ~= "" then
       buffer.color_print(nil, "DAA520",
-        "Viking transport source: " .. protocol.source())
-      print_sources()
-    elseif rest == "mip" or rest == "gmcp" or rest == "auto" then
-      protocol.source(rest)
-      buffer.color_print(nil, "DAA520", "Viking transport source set to " .. rest .. ".")
-      print_sources()
-    else
-      buffer.color_print(nil, "DAA520",
-        "Usage: /vik source [mip|gmcp|auto] -- 'mip' blanks the Territory Map")
+        "Viking runs on GMCP only; there is no transport to select.")
     end
+    buffer.color_print(nil, "DAA520", "Viking transport: GMCP (Guild.*)")
+    print_sources()
   elseif sub == "resetxp" then
     do_resetxp()
   elseif sub == "opts" then
     print_opts()
   elseif sub == "set" then
     set_opt(rest)
-  elseif sub_lower == "trader" then
+  -- The automation subcommands exist only where their module does. In the
+  -- public base each guard is false, so "/vik raid" falls through to the
+  -- unknown-subcommand path rather than indexing a nil module.
+  elseif sub_lower == "trader" and autotrade_tick then
     autotrade_tick.trader_command(rest)
-  elseif sub_lower == "raid" then
+  elseif sub_lower == "raid" and autoraid then
     autoraid.raid_command(rest)
-  elseif sub_lower == "herd" then
+  elseif sub_lower == "herd" and autoherd then
     autoherd.herd_command(rest)
-  elseif sub_lower == "voyage" and rest:sub(1, 4):lower() == "auto"
+  elseif (sub_lower == "awar" or sub_lower == "autowar") and autowar then
+    autowar.config(rest)
+  elseif sub_lower == "roster" and autoroster then
+    autoroster.config(rest)
+  elseif sub_lower == "voyage" and autovoyage and rest:sub(1, 4):lower() == "auto"
       and (#rest == 4 or rest:sub(5, 5):match("%s")) then
     -- "/vik voyage auto [<sub>]" -- strip the "auto" token (case-
     -- insensitively) and hand the remainder to autovoyage.lua, same shape
@@ -431,6 +436,11 @@ function M.vik_command(args)
     else
       buffer.color_print(nil, "DAA520", "Usage: /vik page <page>")
     end
+  elseif sub_lower == "saga" or sub_lower == "warlog" then
+    -- The full war and battle sagas, scrolling. The right-click menu's
+    -- "Recent war/battle log" prints the last 15 to the output for a glance;
+    -- this is the whole of what saga.h keeps (40 beats per category).
+    popups.toggle("war_saga")
   elseif sub_lower == "pop" then
     local key = rest:lower()
     if key == "" then
@@ -442,10 +452,10 @@ function M.vik_command(args)
     buffer.color_print(nil, "DAA520", "Viking page: " .. sub_lower)
   else
     buffer.color_print(nil, "DAA520",
-      "Usage: /vik [status | trace | save | source [mip|gmcp|auto] | resetxp | "
-      .. "map | sea | voyage | cityplan | war | page <page> | pop <page> | "
+      "Usage: /vik [status | trace | save | source | resetxp | "
+      .. "map | sea | voyage | cityplan | war | saga | page <page> | pop <page> | "
       .. "<page> | opts | set <opt> on|off|toggle | trader [<sub>] | raid [<sub>] | "
-      .. "voyage auto [<sub>] | herd [<sub>]]")
+      .. "voyage auto [<sub>] | herd [<sub>] | awar [<sub>] | roster [<sub>]]")
   end
 end
 
@@ -459,9 +469,6 @@ function M.popup_names()
 end
 
 function M.on_load()
-  mip_id = mip.on("BBE", function(key, code, data) protocol.on_bbe(data) end)
-
-
   -- Char.Combat is not a Guild.* frame -- it carries no guild envelope and does
   -- not go through protocol.on_gmcp -- so it gets its own subscription here,
   -- next to the MIP channel it replaces. Subscribing advertises `Char 1`.
@@ -473,45 +480,33 @@ function M.on_load()
   -- the mudlib's root fallback. A panel added server-side later needs no change
   -- here.
   gmcp_id = gmcp.on("Guild", function(pkg, data) protocol.on_gmcp(pkg, data) end)
-  -- protocol.sweep's grace period is measured in seconds (LEGACY parity, see
-  -- protocol.lua's sweep comment), and lera.time() already returns epoch
-  -- seconds, so it passes through unscaled. This used to divide by 1000, on the
-  -- false premise -- taken from a wrong lera.time() help string -- that the API
-  -- returned milliseconds; that turned the intended ~2s grace into ~2000s, so
-  -- an incomplete known-total batch was effectively never dropped.
-  sweep_id = timer.every(100, function() protocol.sweep(lera.time()) end)
 
-  -- Fix 1: persist.load() must run BEFORE the initial combat-trigger
-  -- registration, not after. register_combat_triggers() reads
-  -- page_opts.get("gag_status_lines") fresh at call time (see its comment
-  -- above), so a persisted gag_status_lines=false has to already be applied
-  -- by the time this first registration happens -- otherwise every session
-  -- silently re-gags the 8 hp-bar triggers regardless of what the user last
-  -- saved, and only a subsequent /vik set flip would notice. persist.load
-  -- depends only on market/protocol/page_opts/window, all required above
-  -- this point, so moving it earlier has no ordering hazard of its own.
   persist.load()
 
-  register_combat_triggers()
   for _, t in ipairs(notify.triggers) do
+    notify_trigger_ids[#notify_trigger_ids + 1] = trigger.add(t.pattern, t.fn)
+  end
+  -- autoherd's own server-refusal trigger (the pen-full latch) rides the same
+  -- list: it is registered unconditionally like notify's, and torn down by the
+  -- same loop in on_unload. Not gated on page_opts.auto_herd -- the latch is a
+  -- fact about the world worth recording even while the automation is off, and
+  -- the planner is what consults it.
+  for _, t in ipairs((autoherd and autoherd.triggers) or {}) do
     notify_trigger_ids[#notify_trigger_ids + 1] = trigger.add(t.pattern, t.fn)
   end
   countdown_id = timer.every(1000, function() notify.countdown_tick() end)
 
   local id, err = command.register({
     name = "/vik",
-    usage = "/vik [status | trace | save | source [mip|gmcp|auto] | resetxp | "
+    usage = "/vik [status | trace | save | source | resetxp | "
       .. "map | sea | voyage | cityplan | war | page <page> | pop <page> | "
       .. "<page> | opts | set <opt> on|off|toggle | trader [<sub>] | raid [<sub>] | "
-      .. "voyage auto [<sub>] | herd [<sub>]]",
+      .. "voyage auto [<sub>] | herd [<sub>] | awar [<sub>] | roster [<sub>]]",
     summary = "Viking guild data, pane, and controls",
     description = "Ingestion status and counters, plus each automation's "
-      .. "on/off state and last-action/next-eligible summary (status), message tracing "
-      .. "(trace), explicit save (save), transport selection (source; note "
-      .. "that 'source mip' blanks the Territory Map, which is fed by "
-      .. "Guild.Map and has no MIP path any more, and hands the vitals bars "
-      .. "back to the hp-bar prompt triggers, which need the prompt to be "
-      .. "on), the "
+      .. "on/off state and last-action/next-eligible summary (status), key tracing "
+      .. "(trace), explicit save (save), the per-panel GMCP feed report "
+      .. "(source), the "
       .. "saga-XP session reset (resetxp; the bare 'resetvikxp' alias does "
       .. "the same), toggling a named popup open or closed -- map (Territory "
       .. "Map), sea (Sea Chart), voyage (Voyage Status), cityplan (City "
@@ -583,12 +578,9 @@ end
 function M.on_unload()
   persist.save()
 
-  mip.off(mip_id)
   gmcp.remove(gmcp_id)
   gmcp.remove(combat_gmcp_id)
-  timer.cancel(sweep_id)
   timer.cancel(countdown_id)
-  unregister_combat_triggers()
   for _, tid in ipairs(notify_trigger_ids) do
     trigger.remove(tid)
   end
@@ -637,6 +629,9 @@ function M.on_connect()
   -- the true state within the hold window above.
   S.carts       = {}
   S.trade_queue = {}
+  S.trade_queue_count = nil
+  S.trade_queue_complete = false
+  S.trade_queue_stream, S.trade_queue_revision = nil, nil
   S.idle_carts  = {}
 end
 
@@ -654,7 +649,11 @@ end
 -- ---------------------------------------------------------------------------
 
 function M.has_data()
-  return protocol.stats().ingested > 0
+  -- Any panel having arrived, not a frame count: an empty-but-delivered frame
+  -- is still the guild talking to us. This read the MIP ingest counter before,
+  -- which would now be zero forever and leave the stats widget permanently
+  -- blank -- the one place the transport swap could have gone silently wrong.
+  return next(protocol.gmcp_keys()) ~= nil
 end
 
 local function rect_dims(rect)

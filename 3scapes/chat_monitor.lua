@@ -8,17 +8,203 @@
 -- every message. See the "Source selection" section below.
 
 local M = {}
+local companion_epoch = 1
 M.name = "chat_monitor"
-M.version = "1.2"
+M.version = "1.3"
 M.priority = 50  -- Run before most plugins
 
 local wm = require("wm")
+-- URL detection/highlighting, inlined from Lera core's
+-- scripts/default/url_links.lua (which wm.lua uses for the window manager's
+-- own links). It cannot be required here: the plugin sandbox resolves
+-- require() to "command", "wm" and "menu" only, and sends every other name
+-- into the plugin's own directory (src/script/plugin.c:520-535) -- core
+-- modules are deliberately unreachable. A single-file plugin has no such
+-- directory (root_off == 0), so require("url_links") raised "plugin module is
+-- not allowed" and took chat_monitor down at load.
+--
+-- Kept byte-identical to core's implementation apart from the local name, so
+-- the two can be diffed. If core's copy changes, re-sync this one.
+local url_links = {}
+
+-- Lera's cell renderer uses one cell per UTF-8 codepoint (not wcwidth).
+-- Keep raw byte positions as well, for consumers with word-wrapped rows.
+function url_links.cells(text)
+  local cells, plain, map, i, col = {}, {}, {}, 1, 0
+  while i <= #text do
+    local escape = text:byte(i) == 27 and text:sub(i):match("^\27%[[0-9;]*.")
+    if escape then
+      i = i + #escape
+    else
+      local b = text:byte(i)
+      local n = 1
+      if b >= 194 and b <= 244 then
+        local candidate = b < 224 and 2 or (b < 240 and 3 or 4)
+        local valid = i + candidate - 1 <= #text
+        for j = 1, candidate - 1 do
+          local c = text:byte(i+j) or 0
+          valid = valid and c >= 128 and c <= 191
+        end
+        local second = text:byte(i+1) or 0
+        if b == 224 then valid = valid and second >= 160 end
+        if b == 237 then valid = valid and second <= 159 end
+        if b == 240 then valid = valid and second >= 144 end
+        if b == 244 then valid = valid and second <= 143 end
+        if valid then n = candidate end
+      end
+      local cell = { first = i, last = i+n-1, col = col }
+      -- Controls delimit candidates but occupy no rendered cells.
+      plain[#plain+1] = text:sub(i, i+n-1)
+      for j = 1, n do map[#map+1] = cell end
+      if b >= 32 and b ~= 127 then
+        cells[#cells+1] = cell
+        col = col + 1
+      end
+      i = i + n
+    end
+  end
+  return cells, table.concat(plain), map
+end
+
+function url_links.find(text)
+  local _, plain, map = url_links.cells(text)
+  local lower, links, pos = plain:lower(), {}, 1
+  while pos <= #plain do
+    local start
+    for _, prefix in ipairs({"http://", "https://", "www."}) do
+      local at = lower:find(prefix, pos, true)
+      if at and (not start or at < start) then start = at end
+    end
+    if not start then break end
+    local finish = start
+    while finish <= #plain and not plain:sub(finish, finish):match('[%s<>"\'`]') do
+      finish = finish + 1
+    end
+    local value = plain:sub(start, finish-1)
+    local prev = plain:sub(start-1, start-1)
+    local valid = start == 1 or not prev:match('[%w_/@.:%-]')
+    valid = valid and not value:find('[%c\\]')
+    -- Sentence punctuation is not part of a URL; balanced path brackets are.
+    while #value > 0 do
+      local last = value:sub(-1)
+      local opener = ({ [")"] = "(", ["]"] = "[", ["}"] = "{" })[last]
+      local trim = last:match('[.,;:!?]') ~= nil
+      if opener then
+        local opens, closes = 0, 0
+        for c in value:gmatch('.') do
+          if c == opener then opens = opens + 1 end
+          if c == last then closes = closes + 1 end
+        end
+        trim = closes > opens
+      end
+      if not trim then break end
+      value = value:sub(1, -2)
+    end
+    local normalized = value:lower():sub(1,4) == 'www.' and ('https://' .. value) or value
+    local host = normalized:match('^[Hh][Tt][Tt][Pp][Ss]?://([^/?#]+)')
+    valid = valid and host and host ~= '' and not host:find('@', 1, true)
+    if value:lower():sub(1,4) == 'www.' then
+      valid = valid and #host > 4 and host:sub(-1) ~= '.'
+    end
+    if valid then
+      local a, b = map[start], map[start+#value-1]
+      links[#links+1] = {kind='url', value=normalized, col_start=a.col,
+        col_end=b.col+1, byte_start=a.first, byte_end=b.last}
+    end
+    pos = math.max(start+1, finish)
+  end
+  return links
+end
+-- Match api_ui.c's SGR style semantics, including its all-style reset for
+-- selective style-off codes. Extended colour operands are not style codes.
+local style_bits = { [1]=1, [2]=2, [3]=4, [4]=8, [5]=16, [7]=32 }
+local function sgr_styles(params, styles)
+  local codes = {}
+  if params == '' then codes[1] = 0 end
+  local pos = 1
+  while pos <= #params do
+    local stop = params:find(';', pos, true) or (#params+1)
+    codes[#codes+1] = tonumber(params:sub(pos, stop-1)) or 0
+    pos = stop+1
+  end
+  local i = 1
+  while i <= #codes do
+    local code = codes[i]
+    if code == 0 or code == 22 or code == 23 or code == 24 or code == 25 or code == 27 then
+      styles = {}
+    elseif style_bits[code] then
+      styles[code] = true
+    elseif code == 38 or code == 48 then
+      local mode = codes[i+1]
+      i = i + (mode == 2 and 4 or (mode == 5 and 2 or 1))
+    end
+    i = i + 1
+  end
+  return styles
+end
+
+-- Spans use visible cell columns, so callers can reuse wrapped click metadata.
+-- Never replay source escapes: only underline and style restoration are added.
+function url_links.highlight(text, state, spans, excluded)
+  spans = spans or url_links.find(text)
+  local ranges = {}
+  for _, span in ipairs(spans) do
+    local overlap = false
+    for _, anchor in ipairs(excluded or {}) do
+      if span.col_start < anchor.col_end and span.col_end > anchor.col_start then
+        overlap = true
+        break
+      end
+    end
+    if not overlap then ranges[#ranges+1] = span end
+  end
+  if #ranges == 0 then return text end
+  local styles = {}
+  for code, bit in pairs(style_bits) do
+    if math.floor(((state and state.style) or 0) / bit) % 2 == 1 then styles[code] = true end
+  end
+  local actual = {}
+  for code in pairs(styles) do actual[code] = true end
+  local out, cursor, range = {}, 1, 1
+  local function restore()
+    out[#out+1] = '\27[24m'
+    for _, code in ipairs({1,2,3,4,5,7}) do
+      if styles[code] then out[#out+1] = '\27[' .. code .. 'm' end
+    end
+    actual = {}
+    for code in pairs(styles) do actual[code] = true end
+  end
+  local function escapes(fragment)
+    out[#out+1] = fragment
+    for params in fragment:gmatch('\27%[([0-9;]*)m') do
+      styles = sgr_styles(params, styles)
+      actual = sgr_styles(params, actual)
+    end
+  end
+  for _, cell in ipairs(url_links.cells(text)) do
+    escapes(text:sub(cursor, cell.first-1))
+    while ranges[range] and ranges[range].col_end <= cell.col do range = range + 1 end
+    local span = ranges[range]
+    local linked = span and cell.col >= span.col_start and cell.col < span.col_end
+    if linked then
+      if not actual[4] then out[#out+1] = '\27[4m'; actual[4] = true end
+    elseif actual[4] and not styles[4] then
+      restore()
+    end
+    out[#out+1] = text:sub(cell.first, cell.last)
+    cursor = cell.last+1
+  end
+  if actual[4] and not styles[4] then restore() end
+  out[#out+1] = text:sub(cursor)
+  return table.concat(out)
+end
 
 -- Configuration
 local config = {
   max_lines = 32768,      -- Max lines to keep in scrollback (32k default)
   default_color = "white",
   timestamps = true,      -- Prepend a timestamp to every message
+  padding = true,         -- Compact flattened prose padding at ingestion
   timestamp_format = "%H:%M",
   timestamp_color = "white",
   -- Body colour for a line that has a lead-in: the prefix carries the line
@@ -133,6 +319,7 @@ local colors = {
 -- Each entry: { type = "type_id", sender = "name", text = "message", seq = N }
 local messages = {}
 local message_seq = 0  -- Sequence number for ordering
+local listeners = {}
 
 -- Protocol handler refs for cleanup
 local mip_handlers = {}
@@ -151,6 +338,7 @@ end
 -- Rebuilt in full when the render width changes; appended to incrementally.
 -- Entries: { text, color_code, is_continuation }
 local wrapped = { width = nil, lines = {}, first = 1, last = 0 }
+local selection_generation = 0
 
 local sc = wm.make_scroller({
   count = function() return wrapped.last - wrapped.first + 1 end,
@@ -160,6 +348,8 @@ local sc = wm.make_scroller({
 -- add_message above them; predeclare so those calls bind these locals, not
 -- accidental globals.
 local wrapped_reset, wrapped_append, wrapped_ensure, wrapped_trim_front
+local record_message, record_history
+local recording_source
 
 --------------------------------------------------------------------------------
 -- Internal helpers
@@ -238,8 +428,38 @@ local function get_color(color_name)
   return colors[color_name] or colors.white
 end
 
--- push_notify sink, resolved in on_setup (nil when push_notify isn't loaded)
 local pushn
+local push_trigger_ids = {}
+
+-- Resolve again at delivery: the optional consumer may load late or reload.
+local function get_push_notify()
+  local current = plugin and plugin.get("push_notify")
+  if current ~= pushn then
+    pushn = current
+    if pushn and pushn.register_channel then
+      pushn.register_channel("tells", { priority = 1 })
+      pushn.register_channel("wimpy")
+      pushn.register_channel("worlddrop")
+      pushn.register_channel("artifactdrop")
+    end
+  end
+  return pushn
+end
+
+local function register_push_triggers()
+  local function add(pattern, channel, message)
+    local id = trigger.add(pattern, function(line)
+      local sink = get_push_notify()
+      if sink and sink.notify then sink.notify(channel, message or line) end
+    end, { omit_from_output = false })
+    if id then push_trigger_ids[#push_trigger_ids + 1] = id end
+  end
+  add("^Your legs run away with you (.*?)$", "wimpy", "You have wimpied.")
+  add("^You have found (.*?)!$", "worlddrop")
+  -- Portal used two spaces; also accept the current one-space spelling.
+  add("^YOWZA! {1,2}You are lucky enough to find (.*?)$", "worlddrop")
+  add("^You catch the glint of something special\\.$", "artifactdrop")
+end
 
 -- A lead-in and the body need exactly one space between them, and a prefix may
 -- or may not already end in whitespace: the built-in defaults do ("[Bob] "), a
@@ -275,7 +495,161 @@ local function resolve_prefix(type_cfg, msg)
   return "[" .. (msg.sender or msg.type) .. "] "
 end
 
+-- Fold single indented continuations, not arbitrary runs of spaces. Keep SGR
+-- in order even inside indentation. Unindented line breaks and blank paragraphs
+-- (including their indentation) are explicit layout, not inferred wrapping.
+
+local function fold_continuations(text)
+  if not text:find("[\r\n]") then return text end
+  text = text:gsub("\r\n", "\n"):gsub("\r", "\n")
+  local out, pending, breaks, visible = {}, {}, 0, false
+  local function flush(at_end)
+    if #pending == 0 then return end
+    local gap = table.concat(pending)
+    if breaks > 0 then
+      local whitespace = gap:gsub("\27%[[0-9;]*m", "")
+      local continuation = breaks == 1 and whitespace:match("\n[ \t]+$")
+      if not visible or at_end or continuation then
+        if visible and not at_end then out[#out + 1] = " " end
+        gap = gap:gsub("[ \t\n]", "")
+      end
+    end
+    out[#out + 1] = gap
+    pending, breaks = {}, 0
+  end
+  local i = 1
+  while i <= #text do
+    local sgr = text:match("^\27%[[0-9;]*m", i)
+    local c = text:sub(i, i)
+    if sgr then
+      pending[#pending + 1] = sgr
+      i = i + #sgr
+    elseif c == " " or c == "\t" or c == "\n" then
+      pending[#pending + 1] = c
+      if c == "\n" then breaks = breaks + 1 end
+      i = i + 1
+    else
+      flush(false)
+      out[#out + 1] = c
+      visible = true
+      i = i + 1
+    end
+  end
+  flush(true)
+  return table.concat(out)
+end
+
+-- Treat SGR as zero-width inside a gap, retaining every escape in order.
+-- Only internal ASCII-space runs count; tabs and leading/trailing layout do not.
+local function compact_padding(text)
+  local out, pending, spaces, visible = {}, {}, 0, false
+  local function flush(internal)
+    local gap = table.concat(pending)
+    if internal and visible and spaces >= 8 then
+      local kept = false
+      gap = gap:gsub(" ", function()
+        if not kept then kept = true; return " " end
+        return ""
+      end)
+    end
+    out[#out + 1] = gap
+    pending, spaces = {}, 0
+  end
+  local i = 1
+  while i <= #text do
+    local sgr = text:match("^\27%[[0-9;]*m", i)
+    local c = text:sub(i, i)
+    if sgr then
+      pending[#pending + 1] = sgr
+      i = i + #sgr
+    elseif c == " " then
+      pending[#pending + 1] = c
+      spaces = spaces + 1
+      i = i + 1
+    else
+      flush(not c:match("%s"))
+      out[#out + 1] = c
+      visible = not c:match("%s")
+      i = i + 1
+    end
+  end
+  flush(false)
+  return table.concat(out)
+end
+
+local function normalize_prose(msg_type, text)
+  local prose = msg_type == "tell_in" or msg_type == "tell_out"
+    or msg_type == "emote_in" or msg_type == "emote_out" or msg_type:match("^chat_")
+  if not prose then return text end
+  if text:find("[\r\n]") then
+    -- Do not turn multiline alignment into single-line padding that a relay
+    -- would compact on its second pass. Indented first lines are layout too.
+    local plain = text:gsub("\27%[[0-9;]*m", "")
+    if plain:match("^[ \t]+%S") then return text end
+    local lines = plain:gsub("\r\n", "\n"):gsub("\r", "\n")
+    if lines:match("%S.-\n[ \t]*\n.-%S") or lines:match("%S.-\n%S") then
+      return text:gsub("\r\n", "\n"):gsub("\r", "\n")
+    end
+    for line in text:gmatch("[^\r\n]+") do
+      if compact_padding(line) ~= line then return text end
+    end
+    return fold_continuations(text)
+  end
+  return config.padding and compact_padding(text) or text
+end
+
+-- Diagnostics retain only numeric metadata and fixed labels, never input text.
+local spacing_enabled, spacing_records = false, {}
+local function spacing_measure(text, with_runs)
+  local lf, cr, runs = 0, 0, {}
+  for c in text:gmatch("[\r\n]") do
+    if c == "\n" then lf = lf + 1 else cr = cr + 1 end
+  end
+  if with_runs then
+    local start = 1
+    while true do
+      local first, last = text:find("  +", start)
+      if not first then break end
+      if #runs == 10 then runs[#runs + 1] = "..."; break end
+      runs[#runs + 1] = string.format("%d:%d", first, last - first + 1)
+      start = last + 1
+    end
+  end
+  return string.format("bytes=%d lf=%d cr=%d", #text, lf, cr)
+    .. (with_runs and (" spaces=[" .. table.concat(runs, ",") .. "]") or "")
+end
+
+local function spacing_capture(msg_type, opts, raw, normalized)
+  local category = "other"
+  if msg_type == "tell_in" or msg_type == "tell_out" then category = msg_type
+  elseif msg_type == "emote_in" or msg_type == "emote_out" then category = msg_type
+  elseif msg_type:match("^chat_") then category = "channel" end
+  local origin = opts and opts.remote and "relay"
+    or (opts and opts.structured and "gmcp" or "mip")
+  if #spacing_records == 20 then table.remove(spacing_records, 1) end
+  spacing_records[#spacing_records + 1] = origin .. " " .. category
+    .. " raw{" .. raw .. "} normalized{" .. spacing_measure(normalized, true) .. "}"
+end
+
+local function spacing_command(action, extra)
+  if extra or (action ~= "on" and action ~= "report" and action ~= "off") then
+    return print("Usage: /chat spacing on|report|off")
+  end
+  if action ~= "report" then
+    spacing_enabled, spacing_records = action == "on", {}
+    return print("[chat spacing] " .. (spacing_enabled and "on" or "off") .. "; records cleared")
+  end
+  print(string.format("[chat spacing] %s; records=%d/20; bytes include ANSI/UTF-8; spaces=1-based byte position:length (first 10 runs >=2; ...=more)",
+    spacing_enabled and "on" or "off", #spacing_records))
+  for i, record in ipairs(spacing_records) do
+    print(string.format("[chat spacing] %d %s", i, record))
+  end
+end
+
 local function add_message(msg_type, sender, text, opts)
+  local spacing_raw = spacing_enabled and spacing_measure(text, true)
+  text = normalize_prose(msg_type, text)
+  if spacing_raw then spacing_capture(msg_type, opts, spacing_raw, text) end
   local structured = opts and opts.structured or false
   local prefix_text = opts and opts.prefix or nil
   local prefix_from_server = opts and opts.prefix_from_server or false
@@ -297,9 +671,27 @@ local function add_message(msg_type, sender, text, opts)
     end
   end
 
+  -- Notify optional consumers (for example chat relay) after local filtering.
+  if not (opts and opts.remote) then
+    local listener_opts = opts or {}
+    if listener_opts.prefix == nil then
+      listener_opts = {}
+      for key, value in pairs(opts or {}) do listener_opts[key] = value end
+      listener_opts.prefix = resolve_prefix(type_cfg, {
+        type = msg_type, sender = sender, structured = structured,
+        prefix = prefix_text, prefix_from_server = prefix_from_server,
+      })
+    end
+    for _, listener in ipairs(listeners) do
+      local ok, err = pcall(listener, msg_type, sender, text, listener_opts)
+      if not ok then print("[chat_monitor] listener error: " .. tostring(err)) end
+    end
+  end
+
   -- Forward to push_notify: incoming tells/emotes and chat lines, never our
   -- own outgoing messages. push_notify applies its own per-channel gating.
-  if pushn then
+  local sink = get_push_notify()
+  if sink and sink.notify then
     local channel
     if msg_type == "tell_in" then
       channel = "tells"
@@ -313,7 +705,7 @@ local function add_message(msg_type, sender, text, opts)
         type = msg_type, sender = sender, structured = structured,
         prefix = prefix_text, prefix_from_server = prefix_from_server,
       })
-      pushn.notify(channel, join_prefix(prefix, text))
+      sink.notify(channel, join_prefix(prefix, text))
     end
   end
 
@@ -337,6 +729,8 @@ local function add_message(msg_type, sender, text, opts)
     local rows = wrapped_append(messages[#messages], wrapped.width)
     sc.on_append(rows)
   end
+
+  if recording_source then record_message(messages[#messages]) end
 
   -- Trim buffer if too large
   while #messages > config.max_lines do
@@ -370,27 +764,33 @@ end
 -- each line consumed. They differ whenever a break space is dropped, and colour
 -- spans are mapped back onto the wrapped output by source offset, so the count
 -- has to be exact rather than inferred from the line lengths.
-local function word_wrap(text, width)
+local function wrap_line(text, width, continuation, indent)
   if width <= 0 then return { text }, { #text } end
-  if #text <= width then return { text }, { #text } end
+  indent = indent or 0
+  if #url_links.cells(text) <= width - (continuation and indent or 0) then
+    return { text }, { #text }
+  end
 
   local lines = {}
   local consumed = {}
   local remaining = text
 
   while #remaining > 0 do
-    if #remaining <= width then
+    local cells = url_links.cells(remaining)
+    local row_width = math.max(1, width - ((continuation or #lines > 0) and indent or 0))
+    if #cells <= row_width then
       table.insert(lines, remaining)
       table.insert(consumed, #remaining)
       break
     end
 
     -- Find a good break point (space, hyphen, etc.)
-    local break_pos = width
+    local break_pos = cells[row_width].last
     local found_break = false
 
     -- Look backwards for a space or break character
-    for i = width, 1, -1 do
+    for index = row_width, 1, -1 do
+      local i = cells[index].last
       local c = remaining:sub(i, i)
       if c == " " or c == "-" or c == "," or c == "." or c == ":" or c == ";" then
         break_pos = i
@@ -401,7 +801,7 @@ local function word_wrap(text, width)
 
     -- If no break found, just break at width
     if not found_break then
-      break_pos = width
+      break_pos = cells[row_width].last
     end
 
     local line = remaining:sub(1, break_pos)
@@ -420,7 +820,27 @@ local function word_wrap(text, width)
   return lines, consumed
 end
 
+-- Paragraph separators consume source bytes too: link and colour offsets on
+-- subsequent rows must include them, even though they are not painted.
+local function word_wrap(text, width, indent)
+  if not text:find("\n", 1, true) then return wrap_line(text, width, false, indent) end
+  local lines, consumed, start = {}, {}, 1
+  while true do
+    local boundary = text:find("\n", start, true)
+    local rows, counts = wrap_line(text:sub(start, boundary and boundary - 1), width, #lines > 0, indent)
+    for i, row in ipairs(rows) do
+      lines[#lines + 1] = row
+      consumed[#consumed + 1] = counts[i]
+    end
+    if not boundary then break end
+    consumed[#consumed] = consumed[#consumed] + 1
+    start = boundary + 1
+  end
+  return lines, consumed
+end
+
 function wrapped_reset()
+  selection_generation = selection_generation + 1
   wrapped.width = nil
   wrapped.lines = {}
   wrapped.first = 1
@@ -438,7 +858,7 @@ end
 --
 -- Each line opens with an explicit colour code, so a continuation line resumes
 -- in the right colour rather than inheriting the row's base one.
-local function paint_spans(lines, consumed, spans)
+local function paint_spans(lines, consumed, spans, source)
   local bounds, acc = {}, 0
   for _, span in ipairs(spans) do
     if span.len > 0 then
@@ -449,31 +869,44 @@ local function paint_spans(lines, consumed, spans)
   if #bounds == 0 then return lines end
 
   local painted = {}
-  local offset = 0
+  local offset, active = 0, 1
+  local has_inline_ansi = source:find("\27[", 1, true)
   for i, line in ipairs(lines) do
-    local opening = bounds[1].code
-    for _, bound in ipairs(bounds) do
-      if bound.at <= offset then opening = bound.code end
+    while bounds[active + 1] and bounds[active + 1].at <= offset do
+      active = active + 1
+    end
+    local opening, span_start = bounds[active].code, bounds[active].at
+    -- Inline ANSI in a message must also resume after a word-wrap boundary.
+    if has_inline_ansi and offset > span_start then
+      local carry = { opening }
+      for code in source:sub(span_start + 1, offset):gmatch("\27%[[0-9;]*m") do
+        carry[#carry + 1] = code
+      end
+      opening = table.concat(carry)
     end
 
-    local parts, cursor = { opening }, 0
-    for _, bound in ipairs(bounds) do
-      local rel = bound.at - offset
-      if rel > 0 and rel < #line then
+    local next_bound = bounds[active + 1]
+    if next_bound and next_bound.at < offset + #line then
+      local parts, cursor = { opening }, 0
+      for j = active + 1, #bounds do
+        local bound = bounds[j]
+        local rel = bound.at - offset
+        if rel >= #line then break end
         parts[#parts + 1] = line:sub(cursor + 1, rel)
         parts[#parts + 1] = bound.code
         cursor = rel
       end
+      parts[#parts + 1] = line:sub(cursor + 1)
+      painted[i] = table.concat(parts)
+    else
+      painted[i] = opening .. line
     end
-    parts[#parts + 1] = line:sub(cursor + 1)
-
-    painted[i] = table.concat(parts)
     offset = offset + (consumed[i] or #line)
   end
   return painted
 end
 
-local function wrap_msg(msg, width)
+local function logical_message(msg)
   local type_cfg = line_types[msg.type] or { color = config.default_color }
   local prefix = resolve_prefix(type_cfg, msg)
   local stamp = ""
@@ -492,23 +925,79 @@ local function wrap_msg(msg, width)
 
   local body = join_prefix(prefix, msg.text)
   local lead = stamp .. body:sub(1, #body - #msg.text)
-  local lines, consumed = word_wrap(stamp .. body, width)
-
-  return color_code, paint_spans(lines, consumed, {
+  return color_code, stamp .. body, {
     { len = #stamp, code = get_color(config.timestamp_color) },
     { len = #lead - #stamp, code = color_code },
     { len = #msg.text, code = body_code },
-  })
+  }, #url_links.cells(lead)
+end
+
+-- Shared unwrapped, painted bytes for the companion and recording archive.
+local function logical_text(msg)
+  local _, plain, spans = logical_message(msg)
+  return paint_spans({plain}, {#plain}, spans, plain)[1]
+end
+
+record_message = function(msg)
+  if not recording_source or not recording.source_active() then return false end
+  local id = msg.seq
+  -- Lua numbers stop representing every integer beyond this bound. Fail only
+  -- capture before formatting; the existing live history remains untouched.
+  if type(id) ~= "number" or id < 1 or id > 9007199254740991 or id % 1 ~= 0 then
+    return recording.source_upsert(recording_source, "", "")
+  end
+  return recording.source_upsert(recording_source, string.format("%.0f", id), logical_text(msg))
+end
+
+record_history = function()
+  if not recording_source then return end
+  for i = 1, #messages do
+    if not record_message(messages[i]) then break end
+  end
+end
+
+local function wrap_msg(msg, width)
+  local color_code, source, spans, indent = logical_message(msg)
+  -- Hang continuation rows under the message body, not under the timestamp.
+  -- A narrow pane still needs useful text space when the prefix nearly fills it.
+  if indent > math.max(0, width - 8) then
+    indent = math.min(2, math.max(0, width - 1))
+  end
+  local lines, consumed = word_wrap(source, width, indent)
+  local detected, row_links, offset = url_links.find(source), {}, 0
+  for i, line in ipairs(lines) do
+    row_links[i] = {}
+    for _, link in ipairs(detected) do
+      local first = math.max(link.byte_start, offset + 1)
+      local last = math.min(link.byte_end, offset + #line)
+      if first <= last then
+        row_links[i][#row_links[i]+1] = {
+          value = link.value, message = msg, source_start = link.byte_start,
+          col_start = #url_links.cells(line:sub(1, first-offset-1)),
+          col_end = #url_links.cells(line:sub(1, last-offset)),
+        }
+      end
+    end
+    offset = offset + consumed[i]
+  end
+
+  local painted = paint_spans(lines, consumed, spans, source)
+  for i, line in ipairs(painted) do
+    painted[i] = url_links.highlight(line, nil, row_links[i])
+  end
+  return color_code, painted, row_links, indent
 end
 
 -- Wrap one message and append its rows to the cache. Returns the row count,
 -- which is also recorded on the message for trim accounting.
 function wrapped_append(msg, width)
-  local color_code, lines = wrap_msg(msg, width)
+  local color_code, lines, row_links, indent = wrap_msg(msg, width)
   for j = 1, #lines do
     wrapped.last = wrapped.last + 1
     wrapped.lines[wrapped.last] = {
       text = lines[j],
+      links = row_links[j],
+      indent = j > 1 and indent or 0,
       color_code = color_code,
       is_continuation = (j > 1),
     }
@@ -694,7 +1183,25 @@ local function formatting_options_changed(opts)
 end
 
 local function invalidate_wrapped_formatting()
+  companion_epoch = companion_epoch + 1
+  selection_generation = selection_generation + 1
   wrapped.width = nil
+  record_history()
+end
+
+function M.on_message(callback)
+  if type(callback) ~= "function" then return false end
+  listeners[#listeners + 1] = callback
+  return true
+end
+
+function M.receive(msg_type, sender, text, prefix)
+  return add_message(msg_type, sender, text, {
+    remote = true,
+    structured = true,
+    prefix = prefix or "",
+    prefix_from_server = true,
+  })
 end
 
 -- Configure any line type (built-in or chat)
@@ -706,6 +1213,7 @@ function M.set_source(mode)
   if mode ~= "auto" and mode ~= "mip" and mode ~= "gmcp" then
     return false, "source must be auto, mip or gmcp"
   end
+  selection_generation = selection_generation + 1
   source.mode = mode
   if mode == "mip" then
     source.active = "mip"
@@ -729,6 +1237,7 @@ function M.configure(type_id, opts)
   if not line_types[type_id] then
     return false  -- Type doesn't exist
   end
+  selection_generation = selection_generation + 1
   if opts.color then line_types[type_id].color = opts.color end
   if opts.label then line_types[type_id].label = opts.label end
   if opts.prefix then line_types[type_id].prefix = opts.prefix end
@@ -747,6 +1256,7 @@ end
 function M.add_chatline(id, opts)
   opts = opts or {}
   local type_id = "chat_" .. id
+  selection_generation = selection_generation + 1
 
   if line_types[type_id] then
     -- Update existing
@@ -772,6 +1282,7 @@ end
 -- type_id: "tell_in", "tell_out", "emote_in", "emote_out", or "chat_<command>"
 function M.toggle(type_id, enabled)
   if line_types[type_id] then
+    selection_generation = selection_generation + 1
     if enabled == nil then
       line_types[type_id].enabled = not line_types[type_id].enabled
     else
@@ -814,6 +1325,7 @@ end
 -- pattern: Lua pattern to match against sender or text
 function M.add_gag(type_id, pattern)
   if line_types[type_id] then
+    selection_generation = selection_generation + 1
     table.insert(line_types[type_id].gags, pattern)
     return true
   end
@@ -825,6 +1337,7 @@ function M.remove_gag(type_id, pattern)
   if line_types[type_id] then
     for i, p in ipairs(line_types[type_id].gags) do
       if p == pattern then
+        selection_generation = selection_generation + 1
         table.remove(line_types[type_id].gags, i)
         return true
       end
@@ -843,9 +1356,11 @@ end
 
 -- Clear all messages
 function M.clear()
+  companion_epoch = companion_epoch + 1
   messages = {}
   wrapped_reset()
   sc.scroll_to_bottom()
+  if recording_source then recording.source_reset(recording_source) end
 end
 
 -- Get message count
@@ -853,12 +1368,19 @@ function M.count()
   return #messages
 end
 
+local link_capture
+local pointer_border = 1
+
 -- Scroll the chat pane by wrapped rows. delta < 0 = up/older.
 function M.scroll(delta)
+  link_capture = nil
+  selection_generation = selection_generation + 1
   sc.scroll(delta)
 end
 
 function M.scroll_to_bottom()
+  link_capture = nil
+  selection_generation = selection_generation + 1
   sc.scroll_to_bottom()
 end
 
@@ -895,12 +1417,7 @@ function M.get_messages(limit)
     local msg = messages[i]
     if msg then
       local type_cfg = line_types[msg.type] or { color = config.default_color }
-      local prefix_text
-      if type_cfg.prefix then
-        prefix_text = type_cfg.prefix(type_cfg, msg.sender)
-      else
-        prefix_text = "[" .. (msg.sender or msg.type) .. "] "
-      end
+      local prefix_text = resolve_prefix(type_cfg, msg)
       table.insert(result, {
         type = msg.type,
         sender = msg.sender,
@@ -917,18 +1434,104 @@ function M.get_messages(limit)
   return result
 end
 
--- Draw one already-wrapped row (or nothing, if line is nil) at screen row y.
--- Shared by the local (cached) and remote (transient) render paths so the
--- ANSI/indicator formatting can't drift between them.
+-- Indexed logical history for the mobile companion. Binary search touches
+-- only log(N) retained entries; a live poll never copies the entire history.
+local companion_provider = {}
+local function companion_id(msg) return msg and string.format("%.0f", msg.seq) or "" end
+local function companion_find(id)
+  local value = tonumber(id)
+  if not value or value < 1 or value % 1 ~= 0 or string.format("%.0f",value) ~= id then return nil end
+  local low, high = 1, #messages
+  while low <= high do
+    local mid = math.floor((low + high) / 2)
+    if messages[mid].seq == value then return mid end
+    if messages[mid].seq < value then low = mid + 1 else high = mid - 1 end
+  end
+  return nil, low
+end
+function companion_provider.page(req)
+  local epoch = tostring(companion_epoch)
+  local reset = req.epoch ~= "" and req.epoch ~= epoch
+  local after, before = reset and "" or req.after, reset and "" or req.before
+  local gap, more, first, last = false, false, 1, #messages
+  if after ~= "" or before ~= "" then
+    local cursor = after ~= "" and after or before
+    local at, insertion = companion_find(cursor)
+    if not at then
+      gap = true
+      if not insertion then error("Invalid Chat cursor") end
+      at = after ~= "" and insertion - 1 or insertion
+    end
+    if after ~= "" then first = at + 1 else last = at - 1 end
+  end
+  if after ~= "" then
+    more = last - first + 1 > req.limit
+    last = math.min(last, first + req.limit - 1)
+  else
+    more = last - first + 1 > req.limit
+    first = math.max(first, last - req.limit + 1)
+  end
+  local records = {}
+  for i = first, last do
+    local msg = messages[i]
+    if msg then
+      records[#records+1] = {id=companion_id(msg),text=logical_text(msg)}
+    end
+  end
+  return {epoch=epoch,records=records,oldest=companion_id(messages[1]),latest=companion_id(messages[#messages]),
+    more=more,gap=gap,reset=reset,cursor=#records > 0 and (after ~= "" and records[#records].id or records[1].id) or after ~= "" and after or before}
+end
+function M.companion_source() return companion_provider end
+
+-- Shared by local/remote rendering and immutable selection snapshots so color
+-- and continuation indentation stay identical.
+local function row_text(line)
+  return line.color_code .. string.rep(" ", line.indent or 0)
+      .. line.text .. colors.reset
+end
+
 local function draw_row(x, y, w, line)
   if not line then return end
-  local display_text
-  if line.is_continuation then
-    display_text = line.color_code .. "  " .. line.text .. colors.reset
+  ui.text_ansi(ui.rect(x, y, w, 1), row_text(line), nil)
+end
+
+function M.selection_source(rect)
+  local x, y, w, h
+  if type(rect.x) == "function" then
+    x, y, w, h = rect:x(), rect:y(), rect:w(), rect:h()
   else
-    display_text = line.color_code .. line.text .. colors.reset
+    x, y, w, h = rect.x, rect.y, rect.w, rect.h
   end
-  ui.text_ansi(ui.rect(x, y, w, 1), display_text, nil)
+  local border = pointer_border
+  local b = {x=x+border, y=y+border, w=w-2*border, h=h-2*border}
+  if b.w <= 0 or b.h <= 0 then return nil end
+  wrapped_ensure(b.w)
+  local rows, entries = {}, {}
+  local first, started_at_tail = wrapped.first, sc.following_tail()
+  for i = wrapped.first, wrapped.last do
+    -- These are independently formatted display rows: continuation indentation
+    -- and word-wrap spacing prevent treating them as unmodified soft wraps.
+    rows[#rows+1] = {text=row_text(wrapped.lines[i])}
+    entries[#rows] = wrapped.lines[i]
+  end
+  local generation = selection_generation
+  local function valid() return selection_generation == generation end
+  return {bounds=b, rows=rows, bottom=#rows-sc.offset(), valid=valid,
+    finish=function(selection, reason)
+      -- Reflow/configuration changes discard the old identities; an explicit
+      -- scroll owns its newer view. Append and trim leave this generation alone.
+      if not valid() then return end
+      if reason == "escape" and started_at_tail then
+        sc.scroll_to_bottom()
+        return
+      end
+      local index = first + selection.bottom - 1
+      if wrapped.lines[index] ~= entries[selection.bottom] then
+        index = wrapped.first  -- the selected bottom row was evicted
+      end
+      local offset = math.max(0, wrapped.last-index)
+      sc.scroll(sc.offset()-offset)
+    end}
 end
 
 -- Paint h rows bottom-up. get_row(screen_row) returns the wrapped-line entry
@@ -947,10 +1550,11 @@ end
 local function build_transient(width, need_rows)
   local list = {}
   for i = #messages, 1, -1 do
-    local color_code, lines = wrap_msg(messages[i], width)
+    local color_code, lines, _, indent = wrap_msg(messages[i], width)
     for j = #lines, 1, -1 do
       list[#list + 1] = {
         text = lines[j],
+        indent = j > 1 and indent or 0,
         color_code = color_code,
         is_continuation = (j > 1),
       }
@@ -960,12 +1564,92 @@ local function build_transient(width, need_rows)
   return list
 end
 
+-- wm supplies zero-based pane-local coordinates, including the border.
+local function link_at(event)
+  local trace = event.url_trace
+  if event.inside == false then return nil end
+  local border = pointer_border
+  local w, h = event.width - 2*border, event.height - 2*border
+  local x, y = event.x - border, event.y - border
+  if w <= 0 or h <= 0 or x < 0 or x >= w or y < 0 or y >= h then return nil end
+  wrapped_ensure(w)
+  local offset = sc.offset()
+  if trace then
+    trace.pane, trace.width, trace.height, trace.offset = "chat", w, h, offset
+  end
+  if offset > 0 and y == h-1 then
+    local length = #string.format(" [+%d] ", offset)
+    if x >= w-length-1 and x < w-1 then return nil end
+  end
+  local index = wrapped.last - offset - (h-1-y)
+  local row = index >= wrapped.first and wrapped.lines[index]
+  if not row then return nil end
+  x = x - (row.indent or 0)
+  if trace then
+    local _, plain = url_links.cells(row.text)
+    local _, www = plain:lower():gsub("www%.", "")
+    local _, controls = plain:gsub("%c", "")
+    trace.cell, trace.plain, trace.www, trace.controls = x, #(row.links or {}), www, controls
+  end
+  for _, link in ipairs(row.links or {}) do
+    if x >= link.col_start and x < link.col_end then
+      if trace then trace.hit = "plain-url" end
+      return link
+    end
+  end
+end
+
+function M.on_pointer(event)
+  if event.kind == "cancel" then link_capture = nil; return false end
+  if event.kind == "move" then
+    if link_capture and (event.x ~= link_capture.x or event.y ~= link_capture.y) then
+      link_capture.cancelled = true
+    end
+    return false
+  end
+  if event.kind == "down" then
+    link_capture = nil
+    if event.button ~= "left" then return false end
+    local link = link_at(event)
+    if not link then return false end
+    link_capture = { link=link, x=event.x, y=event.y,
+      width=event.width, height=event.height }
+    return true
+  end
+  if event.kind == "up" then
+    local capture = link_capture
+    link_capture = nil
+    if event.url_trace then
+      event.url_trace.activation = not capture and "no-capture"
+        or (capture.cancelled and "drag-cancelled" or "not-matched")
+    end
+    if not capture or capture.cancelled or event.button ~= "left" then return false end
+    if event.width ~= capture.width or event.height ~= capture.height then
+      if event.url_trace then event.url_trace.activation = "geometry-changed" end
+      return false
+    end
+    local link = link_at(event)
+    if link and link.message == capture.link.message
+       and link.source_start == capture.link.source_start and link.value == capture.link.value then
+      local ok, err = mxp.open_url(link.value)
+      if event.url_trace then event.url_trace.activation = ok and "opened" or "opener-failed" end
+      if not ok then print("[chat] " .. (err or "could not open URL")) end
+    end
+  end
+  return false
+end
+
 -- Render the chat monitor in a given rect
 -- rect: { x, y, w, h } or rect object with :x(), :y(), :w(), :h() methods
 -- opts: { show_border = true, title = "Chat" }
 function M.render(rect, opts)
   opts = opts or {}
   local show_border = opts.show_border ~= false
+  if lera.render_pass() ~= "remote" then
+    local border = show_border and 1 or 0
+    if pointer_border ~= border then selection_generation = selection_generation + 1 end
+    pointer_border = border
+  end
   local title = opts.title or "Chat"
 
   -- Get rect dimensions
@@ -1128,6 +1812,8 @@ end
 local function chat_help()
   print("Chat monitor commands:")
   print("  /chat source [mip|gmcp|auto] - Show or pin the channel source")
+  print("  /chat spacing on|report|off - Temporary metadata-only spacing diagnostics")
+  print("  /chat padding [on|off] - Compact internal 8+ spaces in new single-line prose (default on)")
   print("  /chat types           - List all chat line types")
   print("  /chat toggle <type>   - Toggle a line type on/off")
   print("  /chat enable <type>   - Enable a line type")
@@ -1149,6 +1835,14 @@ local function chat_command(args)
 
   if subcmd == "" or subcmd == "help" then
     chat_help()
+  elseif subcmd == "spacing" then
+    spacing_command(parts[2], parts[3])
+  elseif subcmd == "padding" then
+    if parts[3] or (parts[2] and parts[2] ~= "on" and parts[2] ~= "off") then
+      return print("Usage: /chat padding [on|off]")
+    end
+    if parts[2] then config.padding = parts[2] == "on" end
+    print("[chat] padding: " .. (config.padding and "on" or "off") .. "; new single-line prose only")
   elseif subcmd == "source" then
     if parts[2] then
       local ok, err = M.set_source(parts[2]:lower())
@@ -1261,6 +1955,7 @@ function M.on_load()
       if data.config.timestamp_format then config.timestamp_format = data.config.timestamp_format end
       if data.config.timestamp_color then config.timestamp_color = data.config.timestamp_color end
       if data.config.text_color then config.text_color = data.config.text_color end
+      if type(data.config.padding) == "boolean" then config.padding = data.config.padding end
       local mode = data.config.source_mode
       if mode == "auto" or mode == "mip" or mode == "gmcp" then
         source.mode = mode
@@ -1285,6 +1980,16 @@ function M.on_load()
     wrapped_reset()
   end
 
+
+  -- Optional on older Lera. Inactive sessions do no capture-only traversal or
+  -- formatting; each row checks again in case capture stops or fails midway.
+  if recording and recording.source_active and recording.source_register
+      and recording.source_upsert and recording.source_reset and recording.source_retire
+      and recording.source_active() then
+    recording_source = recording.source_register("chat", "Chat")
+    record_history()
+  end
+
   -- Register MIP handlers
   table.insert(mip_handlers, mip.on("BAB", handle_tell))
   table.insert(mip_handlers, mip.on("BAG", handle_emote))
@@ -1296,6 +2001,7 @@ function M.on_load()
   local gmcp_id = gmcp.on("Comm", handle_gmcp_comm)
   if gmcp_id then table.insert(gmcp_handlers, gmcp_id) end
 
+  register_push_triggers()
   register_command()
 end
 
@@ -1303,6 +2009,7 @@ end
 -- re-prove GMCP rather than inherit the last session's answer. The counters
 -- describe the session too, so they reset with it.
 function M.on_disconnect()
+  spacing_enabled, spacing_records = false, {}
   -- The per-connection latch goes, the memory of having seen GMCP does not:
   -- otherwise every reconnect re-earns its duplicate first line.
   if source.mode == "auto" then
@@ -1315,13 +2022,15 @@ function M.on_disconnect()
 end
 
 function M.on_setup()
-  pushn = plugin.get("push_notify")
-  if pushn and pushn.register_channel then
-    pushn.register_channel("tells", { priority = 1 })
-  end
+  get_push_notify()
 end
 
 function M.on_unload()
+  spacing_enabled, spacing_records = false, {}
+  for _, id in ipairs(push_trigger_ids) do trigger.remove(id) end
+  push_trigger_ids = {}
+  pushn = nil
+
   -- Unregister protocol handlers
   for _, handler_id in ipairs(mip_handlers) do
     mip.off(handler_id)
@@ -1349,6 +2058,7 @@ function M.on_unload()
       timestamp_format = config.timestamp_format,
       timestamp_color = config.timestamp_color,
       text_color = config.text_color,
+      padding = config.padding,
       source_mode = source.mode,
       gmcp_chat_seen = source.gmcp_seen,
     },
@@ -1357,6 +2067,10 @@ function M.on_unload()
     message_seq = message_seq,
   })
   store.save()
+  if recording_source then
+    recording.source_retire(recording_source)
+    recording_source = nil
+  end
 end
 
 return M

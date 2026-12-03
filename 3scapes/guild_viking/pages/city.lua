@@ -22,7 +22,8 @@ local pagelib = require("pagelib")
 local state = require("state")
 local page_opts = require("page_opts")
 local cc = require("pages.city_common")
-local autoraid = require("autoraid")
+-- Private-repo module; nil in the public base (see util.optional_require).
+local autoraid = require("util").optional_require("autoraid")
 
 local S = state.S
 local C = pagelib.C
@@ -89,6 +90,17 @@ local SHIP_STATE_ANSI = {
   repairing = C.red, voyaging = C.magenta, ["on voyage"] = C.magenta,
 }
 
+-- Ship identity: the name, plus the earned saga title when it has one. Kept
+-- as one field so a titled ship reads "Applet the Saga-Born" once, rather than
+-- printing the bare name and then repeating it on a line of its own.
+local function ship_ident(sh)
+  local out = C.bright_white .. (sh.name or "?") .. pagelib.RESET
+  if sh.saga_title and sh.saga_title ~= "" then
+    out = out .. " " .. C.magenta .. sh.saga_title .. pagelib.RESET
+  end
+  return out
+end
+
 local function longship_lines(add, width)
   add(pagelib.header(width, "Longships"))
   local ships = merged_ships()
@@ -104,26 +116,54 @@ local function longship_lines(add, width)
     -- empty crew -- both are "not fully crewed," and pagelib has no orange.
     local crew_color = crew >= crew_max and C.bright_green or C.red
     local state_color = SHIP_STATE_ANSI[sh.state] or C.dim
-    local target = ""
-    if sh.target and sh.target ~= "" and sh.state ~= "docked" then
-      target = " -> " .. sh.target .. ((sh.convoy == 1) and " (convoy)" or "")
-    end
-    add(pagelib.trunc(string.format("%-12s %-10s %s%s%s%s  Crew:%s%d/%d%s",
-      sh.name or "?", tier_name, state_color, sh.state or "docked", pagelib.RESET, target,
-      crew_color, crew, crew_max, pagelib.RESET), width))
+    -- A docked ship's stale target is not shown. Kept as a flag rather than a
+    -- prebuilt string so the row below has one place that decides how a target
+    -- is coloured and spelled.
+    local has_target = sh.target and sh.target ~= "" and sh.state ~= "docked"
+    -- Name and tier were already %-padded, but the state was not -- so
+    -- "Crew:" slid with the length of "docked"/"returning"/"upgrading", and
+    -- the trailing target pushed it further. State now has its own column and
+    -- the variable-length target moves to the END of the row, after Crew, so
+    -- every fixed field stacks down the page.
+    -- Colours added here are NEW, not decoded from LEGACY like the workbook
+    -- entries above: LEGACY drew the name, tier, target, countdown and saga
+    -- line plain, so a fleet of ten ships was a wall of undifferentiated text
+    -- with only the state and crew picked out. Hues are chosen to match this
+    -- file's existing vocabulary rather than invented: the target takes the
+    -- same yellow raids_lines already gives an Auto-Raid target, and the
+    -- countdown takes cyan, the neutral "pending" hue.
+    --
+    -- Every colour wraps an ALREADY-PADDED field. Putting an escape inside a
+    -- "%-12s" would have the padding count the escape bytes and the columns
+    -- would drift apart by row.
+    add(pagelib.trunc(
+      -- Name and earned title are ONE identity field, not a name here and the
+      -- same name repeated three lines down. trunc() pads to an exact visible
+      -- width and is ANSI-aware, so the colours can sit inside the field --
+      -- which string.format("%-26s") could not do, per the note above.
+      -- 22 fits the longest real identity ("Nyckeln the Deathless", 21) and
+      -- keeps the whole row inside 80 columns with the raid count on the end.
+      pagelib.trunc(ship_ident(sh), 22)
+      .. " " .. C.dim .. string.format("%-10s", tier_name) .. pagelib.RESET
+      .. " " .. state_color .. string.format("%-10s", sh.state or "docked") .. pagelib.RESET
+      .. "  " .. C.dim .. "Crew:" .. pagelib.RESET
+      .. crew_color .. crew .. "/" .. crew_max .. pagelib.RESET
+      .. (has_target and (C.dim .. " -> " .. pagelib.RESET .. C.yellow
+          .. (sh.target or "") .. pagelib.RESET
+          .. ((sh.convoy == 1) and (C.dim .. " (convoy)" .. pagelib.RESET) or "")) or "")
+      .. (((sh.saga_raids or 0) > 0)
+          and ("  " .. C.dim .. string.format("(%d raids)", sh.saga_raids) .. pagelib.RESET)
+          or ""),
+      width))
     if sh.return_in and sh.return_in > 0 then
-      add(pagelib.trunc("  " .. cc.fmt_time(sh.return_in), width))
+      add(pagelib.trunc("  " .. C.cyan .. cc.fmt_time(sh.return_in) .. pagelib.RESET, width))
     elseif sh.state == "upgrading" then
       for _, su in ipairs(S.ship_upgrades or {}) do
         if su.name == sh.name and su.secs_left and su.secs_left > 0 then
-          add(pagelib.trunc("  " .. cc.fmt_time(su.secs_left), width))
+          add(pagelib.trunc("  " .. C.cyan .. cc.fmt_time(su.secs_left) .. pagelib.RESET, width))
           break
         end
       end
-    end
-    if sh.saga_title and sh.saga_title ~= "" then
-      add(pagelib.trunc(string.format("  %s %s  (%d raids)",
-        sh.name, sh.saga_title, sh.saga_raids or 0), width))
     end
     local dur = sh.durability or 100
     if dur < 100 then
@@ -163,7 +203,10 @@ local function raids_lines(add, width)
   local ar = S.autoraid or {}
   local on = page_opts.get("auto_raid")
   local ships_txt = (ar.ships == "all") and "All Ships"
-    or (tostring(math.min(tonumber(ar.ships) or 2, autoraid.max_ships())) .. " Ships")
+    -- Without autoraid installed there is no Dock-derived cap to clamp to, so
+    -- the configured ship count stands on its own.
+    or (tostring(autoraid and math.min(tonumber(ar.ships) or 2, autoraid.max_ships())
+                 or (tonumber(ar.ships) or 2)) .. " Ships")
   local convoy_txt = ar.convoy and " convoy" or ""
   local has_tgt = ar.target and ar.target ~= ""
   local target_txt = has_tgt and cc.tcase(ar.target) or "(no target)"
@@ -199,13 +242,20 @@ local function raids_lines(add, width)
     else
       local goods_parts = {}
       for _, g in ipairs(r.goods or {}) do
-        goods_parts[#goods_parts + 1] = string.format("%d %s", g.qty or 0, cc.good_label(g.good))
+        -- LEGACY colours each cargo entry by its good (guild_viking.lua:8957);
+        -- the port printed the label plain, so every raid haul rendered white.
+        goods_parts[#goods_parts + 1] = string.format("%d %s%s%s",
+          g.qty or 0, cc.good_color(g.good), cc.good_label(g.good), pagelib.RESET)
       end
       local goods_txt = (#goods_parts > 0) and ("  " .. table.concat(goods_parts, "  ")) or ""
       local thralls_txt = ((r.thralls or 0) > 0)
         and string.format("  %d thrall%s", r.thralls, (r.thralls == 1) and "" or "s") or ""
-      add(pagelib.trunc(string.format("%s @%s  %s+%dd%s%s%s",
-        r.ship, cc.tcase(r.target or "?"), C.yellow, r.daler or 0, pagelib.RESET,
+      -- Ship and target were unpadded, so the daler figure and the whole
+      -- cargo list slid with the length of each name. Both get a column, and
+      -- the daler is right-aligned so the digits stack.
+      add(pagelib.trunc(string.format("%-12s %-18s %s%6s%s%s%s",
+        r.ship or "?", "@" .. cc.tcase(r.target or "?"),
+        C.yellow, "+" .. tostring(r.daler or 0) .. "d", pagelib.RESET,
         goods_txt, thralls_txt), width))
     end
   end
@@ -222,6 +272,9 @@ local REFINERY_NAMES = {
   furriers_lodge = "Furrier's Lodge", smelter = "Smelter", smithy = "Smithy",
   mead_cellar = "Mead Cellar", weaponry = "Weaponry", armoury = "Armoury",
   goldsmith = "Goldsmith's Hall",
+  -- The three the server added later. Without these the rows fell back to the
+  -- raw id and rendered lowercase next to their properly-named siblings.
+  weaver = "Weaver", smokehouse = "Smokehouse", creamery = "Creamery",
 }
 
 local function wstock_row(width, ws, show_name)
@@ -236,14 +289,25 @@ local function wstock_row(width, ws, show_name)
     pct = 100
   end
   local name = show_name and cc.good_label(ws.good) or ""
-  return pagelib.trunc(string.format("%s%-14s%s %s%-16s%s %s %d  %d%%",
+  -- Amount and percentage are RIGHT-aligned to fixed widths. They were bare
+  -- %d, so every row's figures sat at a different column: "100  100%" and
+  -- "2929  100%" put the percentage four cells apart, and a column of stock
+  -- levels could not be read down. Amount is comma-grouped to match the
+  -- "[9,374 / 9,056]" in the section header.
+  return pagelib.trunc(string.format("%s%-14s%s %s%-16s%s %s %s  %s",
     cc.good_color(ws.good), name, pagelib.RESET, lcolor, label, pagelib.RESET,
-    pagelib.bar(12, pct, 100, lcolor), ws.amount or 0, pct), width)
+    pagelib.bar(12, pct, 100, lcolor),
+    pagelib.rjust(pagelib.fmt_num(ws.amount or 0), 7),
+    pagelib.rjust(pct .. "%", 4)), width)
 end
 
 local function warehouse_lines(add, width)
   local wh_tier = S.buildings and S.buildings["warehouse"] or 0
-  local wh_cap = WH_CAP[wh_tier] or 0
+  -- S.wh_cap (from WSTOCK's cap field) is the server's real capacity,
+  -- including steward/lager/star bonuses the static per-tier table below
+  -- knows nothing about -- LEGACY prefers it the same way
+  -- (guild_viking.lua:9626).
+  local wh_cap = S.wh_cap or WH_CAP[wh_tier] or 0
   local wh_used = 0
   for _, ws in ipairs(S.wstock or {}) do wh_used = wh_used + (ws.amount or 0) end
   if wh_cap > 0 then
@@ -271,12 +335,63 @@ local function warehouse_lines(add, width)
     for _, r in ipairs(S.refineries) do
       add(pagelib.trunc(string.format("%-16s [%d / %d]",
         REFINERY_NAMES[r.id] or r.id, r.stock or 0, r.cap or 0), width))
+
+      -- What the chain actually makes, and why it might be idle. The server
+      -- sends in/out/wstock on Guild.Refinery; an older server omits them, so
+      -- both lines are gated on the data being present rather than assumed.
+      if r.input ~= nil and r.input ~= "" then
+        add(pagelib.trunc("    " .. C.dim .. cc.good_label(r.input)
+          .. " -> " .. pagelib.RESET .. C.white
+          .. cc.good_label(r.output or "") .. pagelib.RESET, width))
+        -- Zero input in the warehouse is the usual reason a refinery with
+        -- capacity produces nothing, so it is coloured as a problem.
+        local have = r.wstock or 0
+        add(pagelib.trunc("    " .. C.dim .. "Warehouse: " .. pagelib.RESET
+          .. (have > 0 and C.bright_green or C.red) .. have .. pagelib.RESET
+          .. " " .. C.dim .. cc.good_label(r.input) .. pagelib.RESET, width))
+      end
+
       for _, g in ipairs(r.grades or {}) do
         local col = pagelib.pct_color(g.pct or 100, 100)
         add(pagelib.trunc(string.format("  %s%-14s%s %3d  %s",
           col, g.name, pagelib.RESET, g.qty or 0, pagelib.bar(12, g.pct or 100, 100, col)), width))
       end
     end
+  end
+end
+
+-- ---------------------------------------------------------------------------
+-- Matbur (cold larder), gated show_city_larder and on the building itself:
+-- the server stops sending larder/larder_stock once it is gone, so the state
+-- alone could show a demolished Matbur's last rows.
+-- ---------------------------------------------------------------------------
+
+-- "6.5 days" / "18 hours" from the server's hours of food; -1 = no settlers.
+local function larder_lasts(hours)
+  if not hours or hours < 0 then return "no settlers yet", C.dim end
+  local color = (hours < 24) and C.red or ((hours < 48) and C.yellow or C.bright_green)
+  if hours < 48 then return string.format("%d hour%s", hours, hours == 1 and "" or "s"), color end
+  return string.format("%.1f days", hours / 24), color
+end
+
+local function larder_lines(add, width)
+  local tier = S.buildings and S.buildings["matbur"] or 0
+  if tier <= 0 or not S.larder then return end
+  local h = S.larder
+  add(pagelib.header(width, string.format("Matbur  [%s / %s]",
+    pagelib.fmt_num(h.used or 0), pagelib.fmt_num(h.cap or 0))))
+  add(pagelib.kv(width, "Overflow:", h.overflow and "on" or "off",
+    h.overflow and C.bright_green or C.dim))
+  local lasts, lcolor = larder_lasts(h.hours)
+  add(pagelib.kv(width, "Feeds settlers:", lasts, lcolor))
+  if not S.larder_stock or #S.larder_stock == 0 then
+    add(pagelib.trunc(C.dim .. "Empty" .. pagelib.RESET, width))
+    return
+  end
+  local last_good = nil
+  for _, ls in ipairs(S.larder_stock) do
+    add(wstock_row(width, ls, ls.good ~= last_good))
+    last_good = ls.good
   end
 end
 
@@ -296,7 +411,12 @@ local PROD_BLDGS = {
 
 local function production_lines(add, width)
   local totals = {}
-  if S.production then
+  -- `next(S.production)`, not `S.production` alone: an EMPTY table is truthy
+  -- in Lua, and write_production sets S.production = {} before filling it. One
+  -- frame carrying no rows therefore latched an empty table for good, which
+  -- took the building-based estimate below out of reach -- it only ran when
+  -- the key had never arrived at all.
+  if S.production and next(S.production) ~= nil then
     for good, amt in pairs(S.production) do
       if amt ~= 0 then totals[good] = (totals[good] or 0) + amt end
     end
@@ -311,12 +431,33 @@ local function production_lines(add, width)
   end
   local has_prod = false
   for _, g in ipairs(PROD_GOOD_ORDER) do if totals[g] then has_prod = true; break end end
-  if not has_prod then return end
+
+  -- The tick countdown used to sit BELOW an early return on has_prod, so a
+  -- city with nothing to show that moment lost the timer as well -- and the
+  -- timer is the half you watch. It is the tick that is being counted, not
+  -- the goods: show the section whenever either is worth showing.
+  -- The tick is sent on every push now (Guild.City's "nexttick"), so its
+  -- absence is meaningful rather than an artefact of delta frames: nil means
+  -- nothing has arrived yet, -1 means no production tick has ever run, and
+  -- 0 or more is a real countdown. Show the section whenever either the tick
+  -- or the goods are worth showing -- the countdown is the half you watch,
+  -- and it used to sit below an early return that took it away exactly when
+  -- there was nothing produced that moment.
+  local tick = S.next_tick_in
+  local has_tick = tick ~= nil
+  if not has_prod and not has_tick then return end
 
   add(pagelib.header(width, "Production / Tick"))
-  if S.next_tick_in and S.next_tick_in > 0 then
-    add(pagelib.kv(width, "Next in:", cc.fmt_time(S.next_tick_in), C.bright_cyan))
+  if has_tick then
+    if tick > 0 then
+      add(pagelib.kv(width, "Next in:", cc.fmt_time(tick), C.bright_cyan))
+    elseif tick == 0 then
+      add(pagelib.kv(width, "Next in:", "due now", C.bright_cyan))
+    else
+      add(pagelib.kv(width, "Next in:", "no tick yet", C.dim))
+    end
   end
+  if not has_prod then return end
   local parts = {}
   for _, good in ipairs(PROD_GOOD_ORDER) do
     local qty = totals[good]
@@ -333,6 +474,14 @@ end
 -- ---------------------------------------------------------------------------
 
 local BLDG_LABELS = {
+  -- The buildings the server added after this table was ported. Without them
+  -- the fallback below turned "herbyrgi" into "Herbyrgi" (it is the Levy
+  -- Grounds) and "throne_room" into "Throne room". Names as vbuild prints them.
+  hiring_hall = "Hiring Hall", moat = "Moat", castle = "Castle",
+  herbyrgi = "Levy Grounds", throne_room = "Throne Room", prison = "Prison",
+  siege_workshop = "Siege Workshop", sheepfold = "Sheepfold", henhouse = "Henhouse",
+  piggery = "Piggery", byre = "Byre", stable = "Stable", butchery = "Butchery",
+  weaver = "Weaver", smokehouse = "Smokehouse", creamery = "Creamery",
   warehouse = "Warehouse", trading_post = "Trading Post", dock = "Dock",
   courier_post = "Courier Post", beacon = "Beacon", shadow_house = "Shadow-House",
   training_yard = "Training Yard", lumber_yard = "Lumber Yard", mine = "Mine",
@@ -343,7 +492,7 @@ local BLDG_LABELS = {
   farm = "Farm", apiary = "Apiary", mead_cellar = "Mead Cellar", longhouse = "Longhouse",
   garrison = "Garrison", palisade = "Palisade", watchtower = "Watchtower",
   mead_hall = "Mead Hall", thrall_pen = "Thrall Pen", muster_ground = "Muster Ground",
-  settler_plots = "Settler Plots", well = "Well",
+  settler_plots = "Settler Plots", well = "Well", matbur = "Matbur",
 }
 
 local function buildings_lines(add, width)
@@ -356,7 +505,9 @@ local function buildings_lines(add, width)
     local half = math.floor(width / 2)
     local function cell(bid)
       local label = BLDG_LABELS[bid] or cc.cap_first((bid:gsub("_", " ")))
-      return string.format("%s T%d", label, S.buildings[bid] or 1)
+      local stars = (S.building_stars or {})[bid] or 0
+      return string.format("%s T%d%s", label, S.buildings[bid] or 1,
+        stars > 0 and (" " .. string.rep("★", stars)) or "")
     end
     for i = 1, #bld_ids, 2 do
       local left = pagelib.trunc(cell(bld_ids[i]), half)
@@ -458,6 +609,41 @@ local function monuments_lines(add, width)
   end
 end
 
+-- The Court: master specialists who star a building past tier 5 (server
+-- builders.h _v_court()). Locked, it names the gate still shut; open, it
+-- shows the standing offer or the work under way, else today's chance.
+-- Countdowns run down from the frame's arrival time between frames.
+local function court_lines(add, width)
+  local c = S.court
+  if not c then return end
+  add(pagelib.header(width, "Court"))
+  if not c.unlocked then
+    add(pagelib.kv(width, "Specialists:", "need " .. tostring(c.need or "a mature realm"), C.dim))
+    return
+  end
+  local passed = math.max(0, os.time() - (c.at or os.time()))
+  local function label(b)
+    return BLDG_LABELS[b] or cc.cap_first((tostring(b or "?"):gsub("_", " ")))
+  end
+  if c.work then
+    local w = c.work
+    add(pagelib.kv(width, "Work:", string.format("%s to %d-star, %s left",
+      label(w.bldg), w.to, cc.fmt_time(w.secs - passed)), C.yellow))
+  elseif c.offer then
+    local o = c.offer
+    add(pagelib.kv(width, "Visitor:", string.format("%s, a %s", tostring(o.name),
+      tostring(o.title)), C.yellow))
+    add(pagelib.kv(width, "Offers:", string.format("%s to %d-star", label(o.bldg), o.to),
+      C.yellow))
+    add(pagelib.kv(width, "Price:", string.format("%s daler, %d fraegd",
+      pagelib.fmt_num(o.daler), o.fraegd), C.yellow))
+    add(pagelib.kv(width, "Leaves in:", cc.fmt_time(o.secs - passed), C.yellow))
+  else
+    add(pagelib.kv(width, "Visit chance:", string.format("%d%% a day", c.chance), C.dim))
+  end
+  add(pagelib.kv(width, "Fraegd:", tostring(c.fraegd), C.dim))
+end
+
 function M.lines(width)
   width = width or 80
   local lines = {}
@@ -499,6 +685,10 @@ function M.lines(width)
     warehouse_lines(add, width)
   end
 
+  if page_opts.get("show_city_larder") then
+    larder_lines(add, width)
+  end
+
   if page_opts.get("show_city_production") then
     production_lines(add, width)
   end
@@ -507,19 +697,42 @@ function M.lines(width)
     buildings_lines(add, width)
   end
 
+  if page_opts.get("show_city_court") then
+    court_lines(add, width)
+  end
+
   trade_routes_lines(add, width)
 
   if page_opts.get("show_city_monuments") then
     monuments_lines(add, width)
   end
 
-  -- City Plan grid: excluded per the task brief, replaced with one placeholder
-  -- line, gated the same as LEGACY (show_city_plan).
+  -- City Plan grid, inline -- where LEGACY drew it (guild_viking.lua:10338).
+  -- This page used to print a one-line pointer to the popup instead; the grid
+  -- itself lives in popups/cityplan.lua and is reused through inline_lines()
+  -- so the two views cannot drift apart. Gated the same as LEGACY
+  -- (show_city_plan), and pre_grid_lines() inside it emits its own header and
+  -- the "No data" line, so nothing extra is needed here.
+  -- With City Plan images on (GUI only), the plan is an image board, the
+  -- same hand-off pages/war.lua uses: its rows go in as lines and the board
+  -- tells tiles.render where to paint them.
+  local boards = {}
   if page_opts.get("show_city_plan") then
-    add(pagelib.trunc("City plan: /vik cityplan", width))
+    local plan = require("popups.cityplan")
+    local pre, rows, geom, post = plan.inline_board(width)
+    if pre then
+      for _, l in ipairs(pre) do add(l) end
+      boards[#boards + 1] = { geometry = geom, offset = #lines, mod = plan }
+      for _, l in ipairs(rows) do add(l) end
+      for _, l in ipairs(post) do add(l) end
+    else
+      for _, l in ipairs(plan.inline_lines(width)) do
+        add(l)
+      end
+    end
   end
 
-  return lines
+  return lines, nil, boards
 end
 
 return M

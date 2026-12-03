@@ -234,10 +234,13 @@ function M.on_load()
     if data.auto_use_ap_threshold then
       config.auto_use_ap_threshold = data.auto_use_ap_threshold
     end
-    if data.auto_use_cooldown_seconds then
-      config.auto_use_cooldown_seconds = data.auto_use_cooldown_seconds
-    end
+    if data.auto_use_cooldown_seconds then config.auto_use_cooldown_seconds = data.auto_use_cooldown_seconds end
   end
+  -- No output gags. The MUD's three-line status bar used to be hidden here
+  -- by triggers, which kept breaking as fmt_lib wrapped the bar mid-token
+  -- (and again whenever an ability suffix moved the wrap). The bar has an
+  -- in-game switch -- 'merc sethpbar off' -- so a player who has the GMCP
+  -- pane simply turns the text off at the source.
 
   protocol.on_apply(function(sub, mirror, merc, switched)
     state.apply(sub, mirror, merc, switched)

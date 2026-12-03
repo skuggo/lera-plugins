@@ -1,11 +1,15 @@
--- GMCP payload key -> MIP handler key, and the shared MIP decoder.
+-- GMCP payload key -> the internal handler key it routes to.
+--
+-- The handler keys are still the uppercase spellings the MIP wire used. That
+-- is deliberate: they are load-bearing in every handler module and in the
+-- census, and renaming them buys nothing behavioural. The MIP wire decoder
+-- that used to live at the bottom of this file is gone with the transport.
 --
 -- The map is a table of explicit entries rather than a naming rule because
 -- three keys break the rule: `queue` is renamed, and MONUMENTS and SROLES are
 -- each split across two GMCP keys. Everything else is the uppercase of its
 -- GMCP key, listed anyway so an unrecognized key is unmapped by construction
 -- and therefore counted rather than routed somewhere plausible.
-local util = require("util")
 
 local M = {}
 
@@ -28,17 +32,20 @@ M.COMPOSITE = {
   COURIER   = { "courier", "courier_tier" },
   SPY       = { "spy", "spy_scouts" },
   VARANG    = { "varang_out", "varang_in" },
-  VFIND     = { "vfind_hall", "vfind_posts", "vfind_offers", "vfind_auctions" },
+  VFIND     = { "vfind_hall", "vfind_posts", "vfind_offers", "vfind_auctions", "rneeds_c" },
   -- Guild.Trade. Three of these are the same depth-limit flattening raidlog
   -- uses: a cart's legs, a queued job's legs and a refinery's grade breakdown
   -- are containers, which a record used as a container element may not hold,
   -- so each travels as its own top-level array foreign-keyed back to its
   -- parent. MIP packed all three INSIDE their parent key, and the Trade pages
   -- render them, so they are rejoined here rather than dropped.
-  CARTS     = { "carts", "cart_legs" },
+  CARTS     = { "carts", "cart_legs", "cart_extra" },
   TQUEUE    = { "queue", "queue_legs" },
   REFINERY  = { "refinery", "refinery_grades" },
   WSTOCK    = { "wstock", "wstock_cap" },
+  -- Guild.Warehouse. The Matbur (cold larder): a flat header record plus its
+  -- rows in the wstock shape, split because a record may not nest a list.
+  LARDER    = { "larder", "larder_stock" },
   -- Guild.City. MONUMENTS was already declared composite (its cap and its name
   -- list are separate keys) and now has a writer. FARM is the same shape: MIP
   -- packed the meta into the plot list as a "meta|" pseudo-entry, GMCP gives it
@@ -55,6 +62,10 @@ M.COMPOSITE = {
   -- record and sends each as its own key -- per ship, keyed by `id`. voffers
   -- likewise splits the ship name off the offer list MIP packed together.
   VOYAGE    = { "voyage", "voyage_crew_traits", "voyage_ship_traits" },
+  -- vrelics travels as raw relic ids; the display names the Sea popup renders
+  -- arrive beside it in vrelic_names, keyed by those same ids. Composite so
+  -- one writer sees whichever halves a delta frame carried.
+  VRELICS   = { "vrelics", "vrelic_names" },
   LONGSHIP  = { "longship", "longship_crew_traits", "longship_ship_traits" },
   VOFFERS   = { "voffers", "voffers_ship" },
   -- The Sea Chart: a width/height/mode record plus its rows, which a record
@@ -71,6 +82,29 @@ M.COMPOSITE = {
   -- four MIP keys its data used to arrive on. It is declared composite for the
   -- ordinary reason: eleven GMCP keys, one writer, and a delta frame that may
   -- carry any subset of them.
+  -- staff's chunk keys plus its two counters reach one writer: a delta may
+  -- carry any subset, and the writer has to see them together to rebuild the
+  -- list in order without a half-applied frame blanking it.
+  -- One ROTATING slice per push, not the whole list: the server walks a cursor
+  -- so each push stays inside the page budget, and the client accumulates the
+  -- slices. staff_slices says how many there are, so a page can tell whether
+  -- it has seen a full set yet.
+  -- Both shapes are routed. The server sends one window per push under FIXED
+  -- keys -- <name>_page, starting at member <name>_from -- and older servers
+  -- rotate <name>_<n> slices, whose indices run to 23: a slice holds 4 staff
+  -- (3 hird) so it fits one PROTOCOL_FRAME_MAX page, and a roster at the
+  -- 95-staff cap is 24 slices. A key missing from these lists is not routed at
+  -- all, so a short list silently drops every part past it.
+  STAFF     = { "staff_total", "staff_slices", "staff_page", "staff_from",
+                "staff_0", "staff_1", "staff_2", "staff_3", "staff_4", "staff_5",
+                "staff_6", "staff_7", "staff_8", "staff_9", "staff_10", "staff_11",
+                "staff_12", "staff_13", "staff_14", "staff_15", "staff_16", "staff_17",
+                "staff_18", "staff_19", "staff_20", "staff_21", "staff_22", "staff_23" },
+  HIRD      = { "hird_total", "hird_slices", "hird_page", "hird_from",
+                "hird_0", "hird_1", "hird_2", "hird_3", "hird_4", "hird_5",
+                "hird_6", "hird_7", "hird_8", "hird_9", "hird_10", "hird_11",
+                "hird_12", "hird_13", "hird_14", "hird_15", "hird_16", "hird_17",
+                "hird_18", "hird_19", "hird_20", "hird_21", "hird_22", "hird_23" },
   VITALS    = { "hp", "sp", "points", "chain", "gxp", "tox", "fx",
                 "encounter", "target", "ledung", "bars" },
   -- Guild.Kingdom. army and dynasty each flatten a nested container out of
@@ -88,7 +122,7 @@ M.COMPOSITE = {
   -- reason CPEND is.
   WMAP      = { "campaign", "campaign_terrain", "campaign_units",
                 "campaign_queue", "campaign_prison", "campaign_prison_roster",
-                "campaign_siege" },
+                "campaign_siege", "campaign_siege_queue" },
   -- Guild.Map is composite in full, not per key. Its planes cannot be read
   -- without `enc` (which encoding packed them) and `legend` (what each code
   -- means), and its rows cannot be sized without `w` -- so routing the keys
@@ -97,7 +131,8 @@ M.COMPOSITE = {
   -- path exists for; the writer still treats every member as optional,
   -- because ordinary frames are deltas and a step sends `pos` alone.
   VMAP      = { "w", "h", "active", "pos", "legend", "legend_edge", "enc",
-                "terrain", "east", "south", "landmarks" },
+                "terrain", "east", "south", "landmarks", "landmark_rev",
+                "landmark_chunk", "landmark_chunks" },
   -- Guild.Livestock. bqueue is a sibling split of one server mapping
   -- (_v_bqueue()'s used/max/slots). lfind was three MIP values '!'-joined.
   BQUEUE = { "bqueue_used", "bqueue_max", "bqueue" },
@@ -130,6 +165,7 @@ M.COMPOSITE = {
 M.PACKAGE_KEY = {
   war = "BATTLE",
   tradegoods = "TGOODS",
+  tradequeue = "TQUEUE_STREAM",
 }
 
 -- The sub-package a Guild.* package name names, lowercased, or nil.
@@ -150,6 +186,7 @@ local MAP = {
   rbuild = "RBUILD", bdmg = "BDMG", upkeep = "UPKEEP", rupkeep = "RUPKEEP",
   cdtime = "CDTIME", raid = "RAID", heat = "HEAT", patrol = "PATROL",
   builds = "BUILDS", garrison = "GARRISON", buildings = "BUILDINGS",
+  court = "COURT",
   monuments_cap = "MONUMENTS", monuments_list = "MONUMENTS",
   cityplan = "CPLAN", cityplan_terrain = "CPLAN",
   cityplan_buildings = "CPLAN", cityplan_placeable = "CPLAN",
@@ -169,17 +206,39 @@ local MAP = {
 
   -- Guild.Roster. gneeds and rneeds are deliberately absent: they have no MIP
   -- counterpart and no consumer, so they stay counted under their own names.
-  staff = "STAFF", hird = "HIRD", bonds = "BONDS", train = "TRAIN",
+  -- staff arrives capped and chunked (staff_0, staff_1, ...) with its own
+  -- total/shown scalars, the same shape Guild.Market's order book uses: a
+  -- 64-staff roster does not fit a package's 8-page budget, so the server
+  -- sends a bounded prefix that SAYS it is one.
+  -- Each list arrives either as ONE window per push under fixed keys --
+  -- <name>_page records starting at member <name>_from -- or, from older
+  -- servers, as rotating <name>_<n> slices (indices to 23).
+  staff_total = "STAFF", staff_slices = "STAFF", staff_page = "STAFF", staff_from = "STAFF",
+  staff_0 = "STAFF", staff_1 = "STAFF", staff_2 = "STAFF", staff_3 = "STAFF", staff_4 = "STAFF",
+  staff_5 = "STAFF", staff_6 = "STAFF", staff_7 = "STAFF", staff_8 = "STAFF", staff_9 = "STAFF",
+  staff_10 = "STAFF", staff_11 = "STAFF", staff_12 = "STAFF", staff_13 = "STAFF", staff_14 = "STAFF",
+  staff_15 = "STAFF", staff_16 = "STAFF", staff_17 = "STAFF", staff_18 = "STAFF", staff_19 = "STAFF",
+  staff_20 = "STAFF", staff_21 = "STAFF", staff_22 = "STAFF", staff_23 = "STAFF",
+  hird_total = "HIRD", hird_slices = "HIRD", hird_page = "HIRD", hird_from = "HIRD",
+  hird_0 = "HIRD", hird_1 = "HIRD", hird_2 = "HIRD", hird_3 = "HIRD", hird_4 = "HIRD",
+  hird_5 = "HIRD", hird_6 = "HIRD", hird_7 = "HIRD", hird_8 = "HIRD", hird_9 = "HIRD",
+  hird_10 = "HIRD", hird_11 = "HIRD", hird_12 = "HIRD", hird_13 = "HIRD", hird_14 = "HIRD",
+  hird_15 = "HIRD", hird_16 = "HIRD", hird_17 = "HIRD", hird_18 = "HIRD", hird_19 = "HIRD",
+  hird_20 = "HIRD", hird_21 = "HIRD", hird_22 = "HIRD", hird_23 = "HIRD",
+  bonds = "BONDS", train = "TRAIN",
   thralls = "THRALLS", thrall_follower = "THRALL_FOLLOWER",
   courier = "COURIER", courier_tier = "COURIER",
   spy = "SPY", spy_scouts = "SPY",
   varang_out = "VARANG", varang_in = "VARANG",
   vfind_hall = "VFIND", vfind_posts = "VFIND",
   vfind_offers = "VFIND", vfind_auctions = "VFIND",
+  -- rneeds_c: the budget-safe compact form of rneeds (a rotating window of
+  -- unstaffed buildings, "target:stat[:trait];..."), read by the private
+  -- auto-roster alongside the vfind lists it acts on.
+  rneeds_c = "VFIND",
 
   -- Guild.State. The vitals block routes to the one VITALS writer declared
-  -- above; combat.lua's output-line triggers are the fallback for it now,
-  -- latched off once a frame arrives, rather than the sole source they were.
+  -- above; it is the only source now (the output-line triggers are gone).
   -- The attacker block stays with Char.Combat -- a purpose-built package that
   -- carries the enemy hp percent Guild.State's target group does not.
   hp = "VITALS", sp = "VITALS", points = "VITALS", chain = "VITALS",
@@ -199,6 +258,7 @@ local MAP = {
   campaign = "WMAP", campaign_terrain = "WMAP", campaign_units = "WMAP",
   campaign_queue = "WMAP", campaign_prison = "WMAP",
   campaign_prison_roster = "WMAP", campaign_siege = "WMAP",
+  campaign_siege_queue = "WMAP",
 
 
   -- Guild.TradeGoods. One key per lineage rather than one array: the flat list
@@ -212,10 +272,9 @@ local MAP = {
   tgoods_9 = "TGOODS", tgoods_10 = "TGOODS", tgoods_11 = "TGOODS",
   tgoods_12 = "TGOODS", tgoods_13 = "TGOODS", tgoods_14 = "TGOODS",
 
-  -- Guild.Voyage. vrelics is deliberately absent: GMCP carries relic IDs and
-  -- the display-name lookup is server-side logic the mudlib keeps in the MIP
-  -- serializer alone, so consuming it here would render raw ids. It stays on
-  -- MIP until the payload carries names.
+  -- Guild.Voyage. vrelics used to sit out here, because GMCP carried relic ids
+  -- and only the MIP serializer knew their display names. The payload carries
+  -- the names now, in vrelic_names, so it is a composite like the rest.
   voyage = "VOYAGE", voyage_crew_traits = "VOYAGE", voyage_ship_traits = "VOYAGE",
   longship = "LONGSHIP", longship_crew_traits = "LONGSHIP",
   longship_ship_traits = "LONGSHIP",
@@ -224,6 +283,7 @@ local MAP = {
   voyage_wait = "VOYAGE_WAIT", vresolve = "VRESOLVE", vqpath = "VQPATH",
   vsaga = "VSAGA", vmem = "VMEM", vcurios = "VCURIOS", vgoods = "VGOODS",
   vaids = "VAIDS", vrunes = "VRUNES", vboons = "VBOONS", vsailed = "VSAILED",
+  vrelics = "VRELICS", vrelic_names = "VRELICS",
   vspoils = "VSPOILS", vreagent = "VREAGENT", fleet_renown = "FLEET_RENOWN",
 
   -- Guild.Fleet
@@ -234,13 +294,15 @@ local MAP = {
   -- Guild.Map (all composite; see M.COMPOSITE above)
   w = "VMAP", h = "VMAP", active = "VMAP", pos = "VMAP", legend = "VMAP",
   legend_edge = "VMAP", enc = "VMAP", terrain = "VMAP", east = "VMAP",
-  south = "VMAP", landmarks = "VMAP",
+  south = "VMAP", landmarks = "VMAP", landmark_rev = "VMAP",
+  landmark_chunk = "VMAP", landmark_chunks = "VMAP",
 
   -- Guild.Trade
-  carts = "CARTS", cart_legs = "CARTS",
+  carts = "CARTS", cart_legs = "CARTS", cart_extra = "CARTS",
   queue = "TQUEUE", queue_legs = "TQUEUE",
   refinery = "REFINERY", refinery_grades = "REFINERY",
   wstock = "WSTOCK", wstock_cap = "WSTOCK",
+  larder = "LARDER", larder_stock = "LARDER",
   cidle = "CIDLE", cupg = "CUPG",
   routes = "ROUTES", blocks = "BLOCKS",
   market = "MARKET", incoming = "INCOMING", missions = "MISSIONS",
@@ -259,33 +321,6 @@ local MAP = {
 
 function M.mip_key(gmcp_key)
   return MAP[tostring(gmcp_key)]
-end
-
--- Decode MIP's wire form against a declared key order: records joined with
--- ";", fields with "|". This mirrors the server's _v_join(records, order),
--- which is what produces the string, so one decoder covers every key whose
--- MIP encoder is _v_join. A flat key is a one-record list.
---
--- A trailing ";" or a doubled ";;" makes util.split(val, ";") yield an empty
--- chunk -- unlike LEGACY's own val:gmatch("[^;]+"), which never produced one.
--- An empty chunk is skipped so it doesn't become a phantom empty record
--- (e.g. a trailing ";" on a SEVENTS/SPROJ value must not insert a blank
--- card). This is a record-level check only: an empty *field* within a real
--- chunk -- "1||" is one record with two empty fields -- is untouched.
-function M.zip(order, val)
-  local out = {}
-  if type(val) ~= "string" or val == "" then return out end
-  for _, chunk in ipairs(util.split(val, ";")) do
-    if chunk ~= "" then
-      local fields = util.split(chunk, "|")
-      local rec = {}
-      for i, name in ipairs(order) do
-        rec[name] = fields[i] or ""
-      end
-      out[#out + 1] = rec
-    end
-  end
-  return out
 end
 
 return M

@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="Wood",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[201]={["connections"]={},["exits"]={},["layer"]="default",["name"]="Glade",["path"]="players/w/glade",["x"]=0,["y"]=0,},},["version"]=1,}

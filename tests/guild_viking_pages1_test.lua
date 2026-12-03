@@ -119,9 +119,44 @@ if hp_idx then
         hp_line:find("#", 1, true) ~= nil and hp_line:find("%-%-") ~= nil, hp_line)
 end
 
+-- ---- Enemy line -------------------------------------------------------------
+-- The fixture sets en5="Wolf" (the wire's five-char truncation) alongside
+-- mob_name_full="Grey Wolf". The truncation must NOT be rendered: the Target
+-- line directly above already names the same mob in full, so "En:Wolf" was a
+-- worse copy of the line above it.
+do
+  local strip = function(t) return (t:gsub("\27%[[%d;]*m", "")) end
+  local enemy_idx = find_line(lines, "Enemy")
+  local status_line
+  for i = (enemy_idx or 1), #lines do
+    if strip(lines[i]):find("Status:", 1, true) then status_line = lines[i]; break end
+  end
+  check("stats: the Enemy block has a status line", status_line ~= nil, all)
+  if status_line then
+    local plain = strip(status_line)
+    check("stats: the redundant En: truncation is gone",
+          plain:find("En:", 1, true) == nil, plain)
+    check("stats: status, rounds and estimate all still render",
+          plain:find("Status:low", 1, true) ~= nil
+          and plain:find("Rounds:3", 1, true) ~= nil
+          and plain:find("Est:42%", 1, true) ~= nil, plain)
+    -- 42% falls in pct_color's red tier (> 0.25, <= 0.5). Asserted by tier
+    -- rather than by literal escape so the check survives a palette rename.
+    check("stats: the estimate is coloured by its percentage",
+          status_line:find(pagelib.C.red .. "42%", 1, true) ~= nil, status_line)
+    -- "low" is not numeric, so it gets the neutral colour rather than a
+    -- percentage ramp read off a string that has no number in it.
+    check("stats: a non-numeric status is left neutral",
+          status_line:find(pagelib.C.white .. "low", 1, true) ~= nil, status_line)
+  end
+end
+
 -- ---- section headers present, in order --------------------------------------
-local section_order = { "Vitals", "Ledung / Chain", "God", "Saga XP", "Enemy", "Active Effects",
-                         "Automation" }
+-- "Automation" is deliberately absent: that section renders only where the
+-- auto* modules are installed (the private plugin repo), and the private
+-- guild_viking_pages1_automation_test.lua asserts it there. The public base
+-- omits the header rather than drawing rows for features it does not carry.
+local section_order = { "Vitals", "Ledung / Chain", "God", "Saga XP", "Enemy", "Active Effects" }
 local last_idx = 0
 local order_ok = true
 local missing
@@ -189,111 +224,6 @@ check("combat.lua exports STFX_CAT_ORDER", type(combat.STFX_CAT_ORDER) == "table
 check("combat.lua exports STFX_CAT_LABELS", type(combat.STFX_CAT_LABELS) == "table"
       and combat.STFX_CAT_LABELS.Def == "Def")
 
--- =============================================================================
--- Automation section (Task 9, lera-only -- see pages/stats.lua's module
--- comment for the disclosure). Gated show_stats_automation, default true.
--- Pure read of autotrader.tick.status()/autoraid.settings()/
--- autovoyage.settings() via the page's own deferred-require accessors --
--- reached here only through require("autotrader.tick")/require("autoraid")/
--- require("autovoyage") directly (the same module singletons, since
--- require() caches by name), never by poking pages/stats.lua's internals.
--- =============================================================================
-local autotrade_tick_page = require("autotrader.tick")
-local autoraid_page = require("autoraid")
-local autovoyage_page = require("autovoyage")
-local autoherd_page = require("autoherd")
-
--- pagelib.kv colors the label and value separately (dim label, RESET, a
--- plain space, then the value's own color) -- so "Auto-Trade: off (...)" is
--- not one contiguous substring in the raw ANSI text (there is an escape
--- sequence between the colon and the space, and another between the space
--- and the value). Strip escapes and trim the row's own right-padding before
--- comparing exact content; find_line's plain substring search stays fine for
--- the label/header-only checks elsewhere in this file, where the substring
--- itself has no embedded escape.
-local function strip_and_trim(s)
-  return (s:gsub("\27%[[%d;]*m", ""):gsub("%s+$", ""))
-end
-local function find_row(lines_arr, label)
-  for _, l in ipairs(lines_arr) do
-    if l:find(label, 1, true) then return strip_and_trim(l) end
-  end
-  return nil
-end
-
-check("show_stats_automation defaults to true", page_opts.get("show_stats_automation") == true)
-
--- `lines` (captured above, before any of this section's toggling) already
--- reflects the all-off default: auto_trade/auto_raid/auto_voyage all false,
--- fresh idle tick state, no dispatch/log history yet.
-check("Automation section: Auto-Trade row, off by default, idle/no pending",
-      find_row(lines, "Auto-Trade:") == "Auto-Trade: off (phase=idle pending=0)", find_row(lines, "Auto-Trade:"))
-check("Automation section: Auto-Raid row, off by default, no dispatch yet",
-      find_row(lines, "Auto-Raid:") == "Auto-Raid: off (last: none)", find_row(lines, "Auto-Raid:"))
-check("Automation section: Auto-Voyage row, off by default, no log yet",
-      find_row(lines, "Auto-Voyage:") == "Auto-Voyage: off (last: none)", find_row(lines, "Auto-Voyage:"))
--- Auto-Herd is the only one of the four that spends the player's daler, and
--- it appeared in neither status surface -- so a user who enabled it had no
--- on-screen indication anywhere that it was running, while every non-spending
--- sibling had two.
-check("Automation section: Auto-Herd row, off by default, no log yet",
-      find_row(lines, "Auto-Herd:") == "Auto-Herd: off (last: none)", find_row(lines, "Auto-Herd:"))
-
--- Flipping page_opts flags on is reflected immediately (read at render time,
--- not cached) -- and each row picks up real state from the automation's own
--- module, not a copy: last_dispatch/log entries set through the SAME
--- singleton modules the page's deferred requires resolve to.
-page_opts.set("auto_trade", true)
-page_opts.set("auto_raid", true)
-page_opts.set("auto_voyage", true)
-page_opts.set("auto_herd", true)
-autoraid_page.settings().last_dispatch = { t = "09:00", target = "Bjorn", n = 3, convoy = true }
-autovoyage_page.settings().log = { "08:00 explore -> B4" }
-autoherd_page.settings().log = { { t = "07:30", desc = "stock sheep into sheepfold" } }
-local lines_on = stats_page.lines(WIDTH)
-check("Automation section: Auto-Trade row flips to ON",
-      find_row(lines_on, "Auto-Trade:") == "Auto-Trade: ON (phase=idle pending=0)",
-      find_row(lines_on, "Auto-Trade:"))
-check("Automation section: Auto-Raid row flips to ON and shows the last dispatch",
-      find_row(lines_on, "Auto-Raid:") == "Auto-Raid: ON (last: 3 ships -> Bjorn)",
-      find_row(lines_on, "Auto-Raid:"))
-check("Automation section: Auto-Voyage row flips to ON and shows the last log entry",
-      find_row(lines_on, "Auto-Voyage:") == "Auto-Voyage: ON (last: 08:00 explore -> B4)",
-      find_row(lines_on, "Auto-Voyage:"))
-check("Automation section: Auto-Herd row flips to ON and shows the last log entry",
-      find_row(lines_on, "Auto-Herd:")
-        == "Auto-Herd: ON (last: 07:30 stock sheep into sheepfold)",
-      find_row(lines_on, "Auto-Herd:"))
-
-page_opts.set("auto_trade", false)
-page_opts.set("auto_raid", false)
-page_opts.set("auto_voyage", false)
-page_opts.set("auto_herd", false)
-autoraid_page.settings().last_dispatch = nil
-autovoyage_page.settings().log = {}
-autoherd_page.settings().log = {}
-
--- Gate: show_stats_automation off removes the whole section, header and
--- rows alike -- and this is the one check a mutant that deletes the gate
--- (see the task report's mutant table) makes fail.
-page_opts.set("show_stats_automation", false)
-local lines_no_automation = stats_page.lines(WIDTH)
-check("Automation header disappears when show_stats_automation is off",
-      find_line(lines_no_automation, "Automation") == nil)
-check("Auto-Trade row disappears too",
-      find_line(lines_no_automation, "Auto-Trade:") == nil)
-page_opts.set("show_stats_automation", true)
-local lines_automation_back = stats_page.lines(WIDTH)
-check("Automation header reappears once the opt is back on",
-      find_line(lines_automation_back, "Automation") ~= nil)
-
--- Purity, implicitly: this harness defines no `mud` or `buffer` global at
--- all (only `ui.dirty` and `lera.render_pass`, see the top-of-file comment).
--- Every stats_page.lines() call above (including the ones just run with the
--- Automation section rendered in every flag combination) would have raised
--- an uncaught "attempt to index a nil value" error had the section called
--- mud.send or buffer.color_print -- it never did, which is the whole point
--- of a pure lines(width) builder (this file's own module comment).
 
 -- ---- width is respected: every emitted row's visible width <= width --------
 local width_ok = true
@@ -460,8 +390,14 @@ check("builds: pending build row shows aggregate mats progress (Mats 3/10)",
 -- same way pages/builds.lua's mat_row does.
 local expected_mat_color = pagelib.pct_color(3, 10)
 local expected_mat_bar = pagelib.bar(12, 3, 10, expected_mat_color)
-local expected_mat_row = pagelib.trunc(string.format("  %s%-12s%s %d/%d %s",
-  cc.good_color("timber"), cc.good_label("timber"), pagelib.RESET, 3, 10, expected_mat_bar), WIDTH)
+-- Mirrors mat_row's CURRENT composition: fixed good and ratio columns via
+-- pagelib.trunc, so the bar starts at the same column on every row regardless
+-- of how many digits the ratio has.
+local expected_mat_row = pagelib.trunc("  "
+  .. pagelib.trunc(cc.good_color("timber") .. cc.good_label("timber")
+                   .. pagelib.RESET, 13)
+  .. pagelib.trunc(pagelib.C.white .. "3/10" .. pagelib.RESET, 12)
+  .. expected_mat_bar, WIDTH)
 check("builds: timber mat row (3/10) matches the exact pagelib.bar output",
       find_line(builds_lines, expected_mat_row) ~= nil, builds_all)
 check("builds: pct_color(3,10) is the 'red' tier (0.3 is > 0.25, <= 0.5)",

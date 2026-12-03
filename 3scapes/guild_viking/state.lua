@@ -50,16 +50,13 @@ local state = {
   -- triggers scrape, or Guild.State's fx.stfx, which the mudlib pre-renders in
   -- the same format.
   stfx = {},
-  -- True once a Guild.State frame has written the vitals block. While set,
-  -- combat.lua's eight hp-bar triggers stop writing state (they stay
-  -- REGISTERED -- they are also what gags the prompt lines from the main
-  -- buffer). Per-connection, like the MIP per-key latch: cleared by
-  -- reset_connection so a reconnect that never negotiates GMCP falls back to
-  -- the triggers instead of freezing on the last connection's numbers.
+  -- True once a Guild.State frame has written the vitals block this
+  -- connection; cleared by reset_connection. (It used to stand the hp-bar
+  -- screen-scrape triggers down; those are gone -- GMCP is the only source.)
   vitals_gmcp = false,
   -- City / trade / farm / blot (from mip.viking_extra / send_mip_city)
   carts      = {},   -- { mode, good, village, return_in, amount, halfway_in, quality_pct, cart_id, tier, durability, cap, refit }
-  courier    = { tier = 0, runs = {} },  -- Courier Post: tier + { good, village, return_in, amount, cost, fee }
+  courier    = { tier = 0, runs = {} },  -- Courier Post: tier + { good, village, return_in, amount, cost, fee, gift, rep }
   spy        = { tier = 0, mode = "", village = "", secs = 0, sab_pct = 0, sab_secs = 0, cd_secs = 0, scouts = {} },  -- Shadow-House
   train      = { tier = 0, name = "", stat = "", trained = 0, secs = 0 },  -- Training Yard
   heat       = {},   -- shared lineage heat, values for lineage ids 1..13
@@ -67,7 +64,9 @@ local state = {
   cart_upgrades = {},  -- { cart_id, target_tier, secs_left, mats_total, mats_done, mats, target_refit, job_type }
   ships      = {},   -- { name, tier, state, target, return_in, ship_id, crew }
   wstock     = {},   -- { good, amount, freshness_pct }
-  cellar     = {},   -- { stock, cap, tier, lots={{qty, pct}, ...} }
+  wh_cap     = nil,  -- real warehouse capacity incl. steward/lager/star bonuses
+  larder     = nil,  -- Matbur header { tier, cap, used, overflow, food, hours } (nil until sent)
+  larder_stock = {}, -- Matbur rows, wstock shape { good, amount, freshness_pct, grade }
   market_orders = {},  -- { id, buyer, good, remaining, price, age_secs }
   vfind = { tier = 0, postings = {}, offers = {}, auctions = {} },
   incoming_fills = {},  -- { good, seller, amount, arrives_in }
@@ -160,8 +159,14 @@ local state = {
   mission_new_left = -1,  -- newbie errands remaining this period (-1 = unknown)
   bdmg     = {},   -- { bldg_id, pct }
   staff_list = {},  -- { name, assigned_to, stat_key, stats={combat=N,...}, trait, loyalty, age, arrive_at }
+  staff_total = 0,     -- how many staff the guild has
+  staff_slices = 0,    -- how many rotating slices that list is sent in
+  staff_parts = {}, -- { members, slices } accumulated across pushes (util.merge_roster)
   hird_list  = {},  -- { name, status, level, mode }
-  hird_by_id = {},  -- [id] = hird record (populated when server sends id-prefixed HIRD packet)
+  hird_by_id = {},    -- [id] = hird record; what Bonds resolves pair ids against
+  hird_total = 0,     -- how many hirdmadrs the guild has
+  hird_slices = 0,    -- how many rotating slices that list is sent in
+  hird_parts = {}, -- { members, slices } accumulated across pushes (util.merge_roster)
   bonds_list  = {},  -- { id_a, id_b, ticks, tier }
   standings   = {},  -- { [lin_id] = { name, score, label, is_own } }
   village_rep = {},  -- { [lin_id] = { name, rep, rank, next_at } }
@@ -183,7 +188,10 @@ local state = {
                    use_stock = false, auto_stock = 0, last_msg = "", show_n = 6, log = {},
                    stock_priority = true, pack = false, status = "", last_jobs = nil },
   route_upkeep = 0,  -- total road+fort maintenance cost, daler/tick (from RUPKEEP)
-  next_tick_in = 0, -- seconds until next trade/stock production tick
+  -- nil until Guild.City's "nexttick" arrives; then -1 ("no tick has ever
+  -- run"), 0 ("due now") or a real countdown. Starting at 0 made "nothing
+  -- has arrived" indistinguishable from "due this second".
+  next_tick_in = nil, -- seconds until next trade/stock production tick
   demand_cycle = "",
   demand_cycle_in = 0, -- seconds until next demand cycle shift
   -- Weather / season
@@ -211,7 +219,8 @@ local state = {
   voyage_goods = {},
   voyage_aids = {},
   voyage_runes = {},
-  voyage_relics = {},
+  voyage_relics = {},        -- rendered "Name xN" strings
+  voyage_relic_names = {},  -- relic id -> display name, from Guild.Voyage
   voyage_curios = {},
   voyage_reagents = 0,  -- Nikr's Bile phials secured this voyage (VREAGENT)
   -- Territory map (from send_mip_map / vtoggle mip_map)
@@ -228,6 +237,10 @@ local state = {
   vmap_south_edges = {}, -- [wire row + 1] = south edge passability string
   vmap_pois = {},   -- { type, name, x, y, owner }
   vmap_pois_keys = {},          -- { "x,y" = true } dedup lookup
+  vmap_landmark_rev = nil,
+  vmap_landmark_chunks = 0,
+  vmap_landmark_parts = {},
+  vmap_landmark_received = 0,
   -- 1 while the player is standing on the biome grid, 0 while vmap_px/py are
   -- the last position we saw them at. Starts at 1 because Guild.Map's first
   -- frame after connect is a full one and always carries it -- the value only
@@ -250,6 +263,9 @@ local state = {
 local M = { S = state }
 
 function M.reset_connection()
+  state.trade_queue_count = nil -- server evidence belongs to this connection
+  state.trade_queue_complete = false
+  state.trade_queue_stream, state.trade_queue_revision = nil, nil
   state.combat = false
   state.chain = 0
   state.bsdepth = 0
@@ -265,6 +281,12 @@ function M.reset_connection()
   -- Guild data itself is deliberately preserved across a reconnect, but the
   -- claim that it has ARRIVED this connection is not -- see the field comment.
   state.livestock_seen = false
+  -- Same for the rosters: the private auto-roster acts only once both have
+  -- arrived this connection (handlers/trade.lua, kingdom.lua set these).
+  state.staff_seen = false
+  state.hird_seen = false
+  state.herd_connection_epoch = (state.herd_connection_epoch or 0) + 1
+  state.herd_observed = {}
   -- The map planes themselves are left standing (a reconnect redraws them on
   -- the next Guild.Map push, and a blank map in the meantime helps nobody),
   -- but their decoding context is not: see the field comments above.
@@ -272,6 +294,10 @@ function M.reset_connection()
   state.vmap_legend = nil
   state.vmap_legend_edge = nil
   state.vmap_terrain_glyphs = nil
+  state.vmap_landmark_rev = nil
+  state.vmap_landmark_chunks = 0
+  state.vmap_landmark_parts = {}
+  state.vmap_landmark_received = 0
 end
 
 return M

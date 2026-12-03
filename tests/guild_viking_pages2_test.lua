@@ -34,34 +34,12 @@ local protocol = require("protocol")
 local RESERVED_KEYS = { _market_seam = true, _patterns = true, _gmcp = true,
                         _retired_keys = true, _retired_patterns = true }
 local city_handlers = require("handlers.city")
-for key, fn in pairs(city_handlers) do
-  if not RESERVED_KEYS[key] then
-    protocol.handler(key, fn)
-  end
-end
 for key, fn in pairs(city_handlers._gmcp or {}) do
   protocol.gmcp_handler(key, fn)
 end
-for _, k in ipairs(city_handlers._retired_keys or {}) do
-  protocol.retired_key(k)
-end
-for _, pat in ipairs(city_handlers._retired_patterns or {}) do
-  protocol.retired_pattern(pat)
-end
 local voyage_handlers = require("handlers.voyage")
-for key, fn in pairs(voyage_handlers) do
-  if not RESERVED_KEYS[key] then
-    protocol.handler(key, fn)
-  end
-end
 for key, fn in pairs(voyage_handlers._gmcp or {}) do
   protocol.gmcp_handler(key, fn)
-end
-for _, k in ipairs(voyage_handlers._retired_keys or {}) do
-  protocol.retired_key(k)
-end
-for _, pat in ipairs(voyage_handlers._retired_patterns or {}) do
-  protocol.retired_pattern(pat)
 end
 
 local S = state.S
@@ -161,6 +139,52 @@ check("Longships header present", find_line(city_lines, "Longships") ~= nil)
 check("a ship row shows the seeded ship name (Ravager)",
       city_all:find("Ravager", 1, true) ~= nil)
 
+-- ---- Longship row: colour AND column alignment ------------------------------
+-- The colours are new (LEGACY drew these fields plain), and every one of them
+-- wraps an already-padded field -- an escape inside a "%-12s" would have the
+-- padding count escape bytes and the columns would drift apart row by row.
+-- So this checks both halves: the hue is present, and two rows whose names
+-- differ in length still put Crew: in the same column.
+do
+  local strip = function(t) return (t:gsub("\27%[[%d;]*m", "")) end
+  gm("Guild.Fleet", { ships = {
+    { name = "Vasa", tier = 2, state = "raiding", target = "Imaird", secs = 8400,
+      crew = 8, held = 0, durability = 100, saga_title = "the Legendary",
+      saga_raids = 327 },
+    { name = "Enigheten", tier = 2, state = "raiding", target = "Imaird", secs = 8400,
+      crew = 8, held = 0, durability = 100 },
+  } })
+  local fleet = city_page.lines(WIDTH)
+  local short_row, long_row, saga_row
+  for _, l in ipairs(fleet) do
+    local plain = strip(l)
+    if plain:find("^Vasa ") then short_row = l end
+    if plain:find("^Enigheten ") then long_row = l end
+    if plain:find("the Legendary", 1, true) then saga_row = l end
+  end
+  check("ships: both rows rendered", short_row ~= nil and long_row ~= nil, joined(fleet))
+  if short_row and long_row then
+    check("ships: Crew: stacks despite differing name lengths",
+          strip(short_row):find("Crew:", 1, true) == strip(long_row):find("Crew:", 1, true),
+          strip(short_row) .. "\n" .. strip(long_row))
+    check("ships: the name carries a colour", short_row:find(pagelib.C.bright_white, 1, true) ~= nil,
+          short_row)
+    check("ships: the raid target carries the same yellow an Auto-Raid target does",
+          short_row:find(pagelib.C.yellow .. "Imaird", 1, true) ~= nil, short_row)
+  end
+  check("ships: the saga title is coloured and its raid count is not",
+        saga_row ~= nil and saga_row:find(pagelib.C.magenta .. "the Legendary", 1, true) ~= nil
+        and saga_row:find(pagelib.C.dim .. "(327 raids)", 1, true) ~= nil, saga_row)
+  -- A docked ship must not show a stale target.
+  gm("Guild.Fleet", { ships = { { name = "Vasa", tier = 2, state = "docked",
+    target = "Imaird", secs = 0, crew = 8, held = 0, durability = 100 } } })
+  local docked = joined(city_page.lines(WIDTH))
+  check("ships: a docked ship shows no target", strip(docked):find("-> Imaird", 1, true) == nil,
+        strip(docked))
+  gm("Guild.Fleet", { ships = { { name = "Ravager", tier = 2, state = "raiding",
+    target = "Vestergotland", secs = 90, crew = 8, held = 0, durability = 100 } } })
+end
+
 check("Raids header present", find_line(city_lines, "Raids") ~= nil)
 check("raid log row shows the seeded daler gain (+150d)",
       city_all:find("150", 1, true) ~= nil)
@@ -182,9 +206,11 @@ gm("Guild.Fleet", { ships = {
 S.autoraid = { convoy = false, ships = 5, target = "", last = 0 }
 local capped_lines = city_page.lines(WIDTH)
 local capped_all = joined(capped_lines)
-check("Raids: ship count is capped to the REAL ar_max_ships() (1), not the configured 5",
-      capped_all:find("1 Ships", 1, true) ~= nil and capped_all:find("5 Ships", 1, true) == nil,
-      capped_all)
+-- Without autoraid installed there is no Dock-derived cap to clamp to, so the
+-- public base shows the configured count as-is. The private repo, which has
+-- the module, asserts the clamped "1 Ships" in its own automation test.
+check("Raids: ship count shows the configured value when autoraid is absent",
+      capped_all:find("5 Ships", 1, true) ~= nil, capped_all)
 -- Restore the shared CITY-mode fixture for every later check in this file.
 gm("Guild.City", { buildings = { { id = "dock", tier = 2 },
                                  { id = "warehouse", tier = 3 } } })
@@ -213,8 +239,12 @@ check("Runic Monuments header present", find_line(city_lines, "Runic Monuments")
 check("monument row shows the seeded inscription",
       city_all:find("Saga of the North Wind", 1, true) ~= nil)
 
-check("city plan placeholder line present",
-      city_all:find("City plan: /vik cityplan", 1, true) ~= nil)
+-- The City page renders the plan inline now (popups.cityplan.inline_lines)
+-- rather than printing a pointer to /vik cityplan.
+check("city plan section present inline",
+      city_all:find("City Plan", 1, true) ~= nil)
+check("city page no longer points at the cityplan popup",
+      city_all:find("City plan: /vik cityplan", 1, true) == nil)
 
 -- ---- city page: mode separation (no trade-only headers) --------------------
 local trade_only_headers = {
@@ -400,6 +430,48 @@ do
 end
 page_opts.set("show_city_carts", true)
 
+-- ---- the Matbur (cold larder) on the City page ------------------------------
+-- Shown only while the building stands: the server stops sending larder once
+-- it is gone, so the state alone could show a demolished Matbur's last rows.
+page_opts.set("show_city_larder", true)
+S.buildings.matbur = 2
+S.larder = { tier = 2, cap = 500, used = 340, overflow = true, food = 410, hours = 156 }
+S.larder_stock = { { good = "grain", amount = 310, freshness_pct = 92, grade = "fresh" },
+                   { good = "bread", amount = 30, freshness_pct = 100 } }
+do
+  local l = city_page.lines(WIDTH)
+  local all = joined(l)
+  check("Matbur header shows used / cap", find_line(l, "Matbur  [340 / 500]") ~= nil, all)
+  check("Matbur shows how long it feeds the settlers", all:find("6.5 days", 1, true) ~= nil)
+  check("Matbur rows use the warehouse row (Grain, 92%)",
+        all:find("Grain", 1, true) ~= nil and all:find("92%", 1, true) ~= nil)
+  local width_ok = true
+  for _, row in ipairs(l) do
+    if pagelib.visible_width(row) > WIDTH then width_ok = false end
+  end
+  check("Matbur rows fit the page width", width_ok)
+  page_opts.set("show_city_larder", false)
+  check("Matbur hidden when show_city_larder is off",
+        find_line(city_page.lines(WIDTH), "Matbur  [") == nil)
+  page_opts.set("show_city_larder", true)
+  S.buildings.matbur = nil
+  check("Matbur hidden once the building is gone",
+        find_line(city_page.lines(WIDTH), "Matbur  [") == nil)
+end
+S.larder, S.larder_stock = nil, {}
+
+-- ---- a courier gift on the Trade page -----------------------------------------
+do
+  local saved = S.courier
+  S.courier = { tier = 2, runs = { { good = "grain", village = "Birka", return_in = 240,
+                                     amount = 10, cost = 0, fee = 0, gift = true, rep = 13 } } }
+  local all = joined(trade_page.lines(WIDTH))
+  check("a gift run reads 'gift ... -> town' with its rep",
+        all:find("gift 10", 1, true) ~= nil and all:find("Birka", 1, true) ~= nil
+        and all:find("+13 rep", 1, true) ~= nil, all)
+  S.courier = saved
+end
+
 -- ---- trade page: width discipline --------------------------------------------
 do
   local width_ok, widest = true, nil
@@ -408,6 +480,21 @@ do
     if vw > WIDTH then width_ok = false; widest = vw end
   end
   check("every trade row's visible width is <= the requested width", width_ok, widest)
+end
+
+-- ---- city page: names for the buildings added after the port -------------
+do
+  local saved = S.buildings
+  S.buildings = { herbyrgi = 2, throne_room = 1, siege_workshop = 3, creamery = 1 }
+  local all = joined(city_page.lines(WIDTH))
+  check("buildings: herbyrgi shows as the Levy Grounds",
+        all:find("Levy Grounds T2", 1, true) ~= nil, all)
+  check("buildings: throne_room is title-cased",
+        all:find("Throne Room T1", 1, true) ~= nil, all)
+  check("buildings: siege_workshop is title-cased",
+        all:find("Siege Workshop T3", 1, true) ~= nil, all)
+  check("buildings: creamery is named", all:find("Creamery T1", 1, true) ~= nil, all)
+  S.buildings = saved
 end
 
 if failures > 0 then os.exit(1) end

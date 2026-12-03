@@ -21,6 +21,17 @@ mud = { send = function(text) sent[#sent + 1] = tostring(text) end }
 
 buffer = { color_print = function() end }
 
+local added_triggers = {}
+local removed_triggers = {}
+trigger = {
+  add = function(pattern, _, opts)
+    local id = #added_triggers + 1
+    added_triggers[#added_triggers + 1] = { id = id, pattern = pattern, opts = opts }
+    return id
+  end,
+  remove = function(id) removed_triggers[#removed_triggers + 1] = id; return true end,
+}
+
 local saved
 store = {
   load = function() end,
@@ -76,6 +87,13 @@ local function ready_vitals(merc)
            stam = 90, stam_max = 100, ap = 85, ap_max = 100,
            target = "Orc", target_hp = 60 }
 end
+
+-- ---- no output gags -------------------------------------------------------
+-- The MUD's status bar is switched off in game ('merc sethpbar off'); the
+-- plugin installs no triggers to hide it.
+check("the plugin installs no output triggers",
+  #added_triggers == 0, "triggers=" .. #added_triggers)
+check("the omission API is gone", M.set_omit_status_lines == nil)
 
 -- ---- auto-use -------------------------------------------------------------
 -- Kills: dropping the auto_use_enabled guard. The ability is deliberately set

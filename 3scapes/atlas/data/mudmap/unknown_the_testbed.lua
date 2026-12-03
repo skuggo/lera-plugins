@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="Unknown: The Testbed",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[56877]={["connections"]={},["desc"]="Put code here to test it.",["exits"]={[1]="workroom",},["layer"]="default",["name"]="The Testbed",["path"]="players/oberon/test",["x"]=0,["y"]=0,},},["version"]=1,}
