@@ -49,6 +49,15 @@ room(tower, 12, "Top", { d = 11 })
 l = layout.build("Tower")
 check("up_and_down_change_z", at(l, 10) == "0,0,0" and at(l, 11) == "0,0,1" and at(l, 12) == "0,0,2")
 
+-- A slope ("downsouthwest", "upnortheast") is one compass step and one
+-- floor: it stays on the map, no submap.
+local slope = area("Slope")
+room(slope, 13, "Ledge", { downsouthwest = 14 })
+room(slope, 14, "Shelf", { upnortheast = 13 })
+l = layout.build("Slope")
+check("a_slope_is_a_step_and_a_floor", at(l, 13) == "0,0,0" and at(l, 14) == "-1,1,-1"
+  and l.rooms[14].submap == nil, at(l, 14))
+
 -- Two rooms that both claim east of 20.
 local yard = area("Yard")
 room(yard, 20, "Yard", { e = 21, s = 22 })
