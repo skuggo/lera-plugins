@@ -150,5 +150,18 @@ local one = {}
 for _, e in ipairs(lib.entries("8")) do one[#one + 1] = e.name end
 check("a_single_level_is_a_range_of_one", table.concat(one, ",") == "Wood", table.concat(one, ","))
 
+-- The game names an area differently from the shipped map (another .rating
+-- than the mirror had): the shipped area its walked rooms are in still fills
+-- the map. "Unknown" never does: it is many unrelated rooms.
+mp.import_area({ format = "atlas-area", version = 1, area = { name = "Town Gate" },
+  rooms = { [102] = { name = "Shop (walked)", exits = {}, connections = {} } }, links = {} })
+local edge = mp.get_area("Town Gate")
+check("a_renamed_area_finds_its_shipped_map_by_room", edge and edge.rooms[102] and edge.rooms[101])
+check("its_name_stays_the_games", edge and edge.name == "Town Gate")
+mp.import_area({ format = "atlas-area", version = 1, area = { name = "Unknown: Cellar" },
+  rooms = { [301] = { name = "Cellar", exits = {}, connections = {} } }, links = {} })
+local cellar = mp.get_area("Unknown: Cellar")
+check("an_unknown_group_takes_no_shipped_map", cellar and not cellar.rooms[102])
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

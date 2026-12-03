@@ -1505,6 +1505,7 @@ end
 local shipped = nil
 local shipped_loaded = {}   -- area name -> true once its data has loaded
 local shipped_views = {}    -- area name -> {gen, view}
+local alias_cache = {}      -- area name -> {gen, alias} (shipped_alias)
 
 -- Note that a shipped area's data has just loaded: layouts redraw.
 local function shipped_seen(name)
@@ -1519,7 +1520,7 @@ function M.set_shipped(layer)
   shipped = (layer and layer.available and layer.available()) and layer or nil
   shipped_room_of = function(id) return shipped and shipped.room(id) or nil end
   shipped_search = function(q) return shipped and shipped.search and shipped.search(q) or {} end
-  shipped_loaded, shipped_views = {}, {}
+  shipped_loaded, shipped_views, alias_cache = {}, {}, {}
   changed()
 end
 
@@ -1701,9 +1702,40 @@ function M.on_send(text)
   return text
 end
 
+-- The shipped area most of walked area `name`'s rooms are in, when the
+-- shipped map has none by that name: the game can name an area from a
+-- .rating the mirror lacked. Never for a generic name ("Unknown: ..."),
+-- whose rooms are unrelated. Kept per area generation.
+local function shipped_alias(name)
+  local real = map.areas[name]
+  if not (shipped and shipped.area_of_room and real) or is_generic(name) or name == UNGROUPED
+      or is_generic((name:match("^(.-):") or "")) then
+    return nil
+  end
+  local gen = area_generation[name] or 0
+  local hit = alias_cache[name]
+  if hit and hit.gen == gen then return hit.alias end
+  local votes, best, most = {}, nil, 0
+  for id in pairs(real.rooms or {}) do
+    local other = shipped.area_of_room(id)
+    if other and not is_generic(other) then
+      votes[other] = (votes[other] or 0) + 1
+      if votes[other] > most or (votes[other] == most and other < best) then
+        best, most = other, votes[other]
+      end
+    end
+  end
+  alias_cache[name] = { gen = gen, alias = best }
+  return best
+end
+
 -- The area named `name`, or nil.
 function M.get_area(name)
   local s = shipped and shipped.area(name)
+  if not s then
+    local alias = shipped_alias(name)
+    s = alias and shipped.area(alias)
+  end
   if not s then return map.areas[name] end
   shipped_seen(name)
   -- A view: its rooms are yours and the shipped ones; every other field is

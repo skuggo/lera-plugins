@@ -393,5 +393,31 @@ do
   ui.text_ansi = nil
 end
 
+-- Areas the game calls "Unknown" sit under one group, closed at first.
+do
+  area("Unknown: Cellar")
+  room(50, "Cellar", "Unknown: Cellar", {})
+  table.insert(waypoints, { name = "cellar", room_id = 50 })
+  local function rows_now()
+    local out = {}
+    for _, r in ipairs(tree.rows()) do out[#out + 1] = r end
+    return out
+  end
+  local group, inside
+  for _, r in ipairs(rows_now()) do
+    if r.kind == "group" and r.area == "Unknown" then group = r end
+    if r.kind == "area" and r.area == "Unknown: Cellar" then inside = r end
+  end
+  check("unknown_areas_have_a_group", group ~= nil and group.text:find("Unknown (1)", 1, true) ~= nil,
+    group and group.text)
+  check("the_group_starts_closed", group and group.open == false and inside == nil)
+  tree.toggle("Unknown")
+  for _, r in ipairs(rows_now()) do
+    if r.kind == "area" and r.area == "Unknown: Cellar" then inside = r end
+  end
+  check("opening_shows_its_areas_one_deeper", inside and inside.depth == 1, inside and inside.depth)
+  table.remove(waypoints)
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
