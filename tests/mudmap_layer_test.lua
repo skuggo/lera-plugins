@@ -106,9 +106,17 @@ local shipped_town = mp.shipped_info("Town")
 check("the_mapper_answers_a_shipped_realm", shipped_town and shipped_town.realm == "Fantasy"
   and mp.shipped_info("Nowhere") == nil)
 
--- The library shows levels, sorts by them and filters on a level range.
+-- The library shows levels, sorts by them and filters on a level range,
+-- for a wizard only: players never see an area's level in the game.
 plugin = { get = function(name) if name == "mapper" then return mp end end }
 local lib = require("atlas_library")
+local rating = require("atlas_rating")
+check("a_player_cannot_sort_by_level", lib.set_sort("level") == false)
+local player_search = {}
+for _, e in ipairs(lib.entries("20-40")) do player_search[#player_search + 1] = e.name end
+check("a_players_number_search_is_no_level_range", #player_search == 0,
+  table.concat(player_search, ","))
+rating.set_wizard(true)
 
 -- An area never walked is listed from the index alone: its file stays
 -- unread, and none of it counts as explored.

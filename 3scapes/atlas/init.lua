@@ -1267,7 +1267,7 @@ local function handle_command(args)
     toggle_library(rest)
   elseif cmd == "sort" then
     said = library.set_sort(words[2] or "") and ("[atlas] library sorted by " .. words[2])
-      or "[atlas] sort by visit, rating, level or name"
+      or "[atlas] sort by visit or name (a wizard also by level)"
     redraw()
   elseif cmd == "forget" and rest then
     said = library.forget(rest) and ("[atlas] forgot " .. rest) or ("[atlas] no map of " .. rest)
@@ -1359,7 +1359,7 @@ local function handle_command(args)
     if not cur then said = why else
       rating.reset()
       rating.ask(area, lera.time())
-      said = "[atlas] asking the rating of " .. area
+      said = "[atlas] asking the game about " .. area
     end
   elseif cmd == "room" then
     said = room_command(words)
@@ -1416,7 +1416,7 @@ local function register_command()
     name = "/atlas",
     usage = "/atlas [library [search]|go <waypoint|.place>|place <name> [waypoint]|pin <area>|"
       .. "follow|top|perf|mudmap|reset room|area|changing|mode [mode]|note <text>|name <text>|roomnote [text]|rating|"
-      .. "sort <visit|rating|level|name>|room forget|room move <area> [group]|"
+      .. "sort <visit|name|level>|room forget|room move <area> [group]|"
       .. "room exit <dir> forget|relayout [hand]|check [fix]|undo|backups|restore <day>|"
       .. "submap <name|main>|merge <a> <b>|"
       .. "links|relink <room> <command>|unlink <room>|forget <area>|export <area|all>|"
@@ -1430,8 +1430,8 @@ local function register_command()
       .. "are in is mapped; 'note' and 'name' label it (rooms the game files under "
       .. "'Unknown' are split into one area per connected group: 'name' gives one a name "
       .. "of your own); 'roomnote' notes the room you last "
-      .. "right-clicked (or stand in); 'rating' asks the game the area's rating again; "
-      .. "'sort' orders the library by last visit, rating or name; "
+      .. "right-clicked (or stand in); 'rating' asks the game the area's name again; "
+      .. "'sort' orders the library by last visit or name (a wizard also by level); "
       .. "'room' mends the room you right-clicked (or stand in): forget it, move it (or its "
       .. "group) to another area, or forget where one exit leads; 'relayout' lays the area "
       .. "out afresh ('hand' also clears hand-made submaps); 'check' lists what looks wrong "

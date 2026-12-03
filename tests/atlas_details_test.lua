@@ -152,12 +152,11 @@ local got = area_info[#area_info]
 check("the_answer_is_stored_on_the_area", got and got[1] == "Town" and got[2] == "rating"
   and got[3].words == "Easy as Pie" and got[3].low == 1200 and got[3].high == 45000
   and got[3].name == "Old Town" and got[3].coder == "Skuggis" and got[3].at == clock)
-check("rating_text_is_one_short_line", rating.text(town.rating) == "Easy as Pie, class 1200-45000")
+-- Players see no rating words or numbers in the atlas, only the name.
+check("a_player_sees_no_rating_text", rating.text(town.rating) == nil)
 check("a_rated_area_is_not_asked_again_soon", rating.wants("Town", clock + 60) == false)
 rating.reset()
 check("an_old_rating_is_asked_again", rating.wants("Town", clock + rating.REFRESH) == true)
-check("rank_orders_the_words", rating.rank({ words = "Easy as Pie" })
-  < rating.rank({ words = "Dangerous" }))
 
 -- An area with no rating, and a wizard's extra lines.
 areas.Keep = { name = "Keep", rooms = {}, mode = "fixed", submaps = {} }
@@ -210,29 +209,26 @@ library.set_query(nil)
 library.render(ui.rect(0, 0, 120, 20))
 local town_line
 for _, s in ipairs(written) do if s:find("^Town") then town_line = s end end
-check("library_line_shows_exits_left_and_rating", town_line
-  and town_line:find("1 left", 1, true) and town_line:find("Easy as Pie", 1, true), town_line)
+check("library_line_shows_exits_left_but_no_rating", town_line
+  and town_line:find("1 left", 1, true) and not town_line:find("Easy as Pie", 1, true)
+  and not town_line:find("class", 1, true), town_line)
 
 -- Sorting and the map title's summary.
 areas.Abyss = { name = "Abyss", rooms = {}, mode = "fixed", submaps = {}, last_seen = 9999,
   rating = { words = "Dangerous" } }
 check("sort_takes_only_known_orders", library.set_sort("size") == false)
-library.set_sort("rating")
-local order = {}
-for _, x in ipairs(library.entries()) do order[#order + 1] = x.name end
-check("sorted_by_rating_easy_first_unrated_last", order[1] == "Town" and order[2] == "Abyss",
-  table.concat(order, ","))
+check("there_is_no_rating_sort", library.set_sort("rating") == false)
 library.set_sort("visit")
-order = {}
+local order = {}
 for _, x in ipairs(library.entries()) do order[#order + 1] = x.name end
 check("sorted_by_visit_newest_first", order[1] == "Abyss", table.concat(order, ","))
 check("summary_for_the_map_title", library.summary("Town")
-  == "2 rooms, 67% explored, 1 exit left, Easy as Pie", library.summary("Town"))
+  == "2 rooms, 67% explored, 1 exit left", library.summary("Town"))
 fake_mapper.shipped_info = function(name)
   if name == "Town" then return { realm = "Chaos", creator = "Isaiah" } end
 end
 check("summary_names_the_realm_and_creator", library.summary("Town")
-  == "2 rooms, 67% explored, 1 exit left, Easy as Pie, Chaos, by Isaiah", library.summary("Town"))
+  == "2 rooms, 67% explored, 1 exit left, Chaos, by Isaiah", library.summary("Town"))
 local function names_for(q)
   local got = {}
   for _, x in ipairs(library.entries(q)) do got[#got + 1] = x.name end
