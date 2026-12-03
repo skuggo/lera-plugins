@@ -17,6 +17,7 @@ local DEFAULTS = {
   details = true,      -- the box beside the room under the pointer
   route_preview = true, -- the way a click would walk, drawn on the map
   interiors = true,    -- small interiors (towers, shops) beside their door, not as submaps
+  legend = true,       -- neighbouring areas as letters at their exits, named in a legend
 }
 local NAME_MODES = { "hover", "all", "off" }
 
