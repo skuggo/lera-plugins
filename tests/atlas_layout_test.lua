@@ -277,5 +277,55 @@ end
 check("a_conditional_link_beside_a_walked_exit_draws_once", to_road == 0, to_road)
 links[130] = nil
 
+-- Interiors on the map: a small submap is drawn beside the room it opens
+-- from, its shape kept, touching nothing else.
+do
+  local inn = area("Lane End")
+  room(inn, 400, "Street", { e = 401, enter = 402 })
+  room(inn, 401, "Lane", { w = 400 })
+  room(inn, 402, "Inn Hall", { out = 400, n = 403 })
+  room(inn, 403, "Inn Bar", { s = 402 })
+  layout.set_inline(true)
+  local li = layout.build("Lane End")
+  local hall, bar, street = li.rooms[402], li.rooms[403], li.rooms[400]
+  check("an_interior_joins_the_map", hall.submap == nil and bar.submap == nil
+    and next(li.submaps) == nil)
+  check("its_shape_is_kept", bar.x == hall.x and bar.y == hall.y - 1 and bar.z == hall.z)
+  local d = math.max(math.abs(hall.x - street.x), math.abs(hall.y - street.y))
+  check("it_sits_near_its_door", d >= 2 and d <= 6, d)
+  local cells, clash, touch = {}, false, false
+  for id, r in pairs(li.rooms) do
+    local k = r.x .. "," .. r.y .. "," .. r.z
+    if cells[k] then clash = true end
+    cells[k] = id
+  end
+  for _, id in ipairs({ 402, 403 }) do
+    local r = li.rooms[id]
+    for dx = -1, 1 do for dy = -1, 1 do
+      local other = cells[(r.x + dx) .. "," .. (r.y + dy) .. "," .. r.z]
+      if other and other ~= 402 and other ~= 403 then touch = true end
+    end end
+  end
+  check("it_overlaps_and_touches_nothing", not clash and not touch)
+  local entry
+  for _, c in ipairs(li.connectors) do if c.from == 400 and c.to == 402 then entry = c end end
+  check("its_door_link_is_on_the_map", entry and entry.cross == false and entry.long == true)
+  layout.set_inline(false)
+  local plain = layout.build("Lane End")
+  check("off_it_is_a_submap_again", plain.rooms[402].submap ~= nil)
+  -- The setting can be read each build.
+  local want = false
+  layout.set_inline(function() return want end)
+  check("a_function_setting_is_read_each_build", layout.build("Lane End").rooms[402].submap ~= nil)
+  want = true
+  check("and_follows_it_when_it_changes", layout.build("Lane End").rooms[402].submap == nil)
+  -- A hand-made submap stays one.
+  layout.set_inline(true)
+  layout.make_submap("Lane End", { 401 }, "Back")
+  li = layout.build("Lane End")
+  check("a_hand_made_submap_stays", li.rooms[401].submap == "Back")
+  layout.set_inline(false)
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

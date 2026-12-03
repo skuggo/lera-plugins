@@ -26,6 +26,7 @@ local settings = require("atlas_settings")
 settings.load()
 check("names_default_to_current_and_hovered", settings.get("names") == "hover")
 check("borders_default_on", settings.get("borders") == true)
+check("interiors_default_on_the_map", settings.get("interiors") == true)
 check("neighbours_setting_is_gone", settings.get("neighbours") == nil)
 settings.cycle("names")
 check("names_cycle_to_all", settings.get("names") == "all")
@@ -200,6 +201,14 @@ local fb = settings.colour_for("Forest")
 panel.click(rows, forest_row)
 local fa = settings.colour_for("Forest")
 check("clicking_an_area_row_changes_its_colour", not same(fa, fb))
+
+do
+  local listed = false
+  for _, r in ipairs(require("atlas_settings_panel").rows({})) do
+    if r.key == "interiors" then listed = true end
+  end
+  check("interiors_can_be_toggled_in_the_panel", listed)
+end
 
 if failures > 0 then
   print("FAILED: " .. failures)

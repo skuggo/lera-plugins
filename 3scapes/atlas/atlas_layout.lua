@@ -22,6 +22,13 @@ local hand_gen = 0
 -- stay on their map, because the submap they would start holds more of
 -- the area than the map it opens from (an "in" into a whole cave system).
 local kept_in = {}
+-- Whether small interiors are drawn on the map they open from (M.inline):
+-- a boolean, or a function giving one.
+local inline_on = false
+local function inline_now()
+  if type(inline_on) == "function" then return inline_on() == true end
+  return inline_on == true
+end
 
 -- Forget area `name`'s layout and the places its rooms kept, so the next
 -- draw lays it out afresh ('/atlas relayout').
@@ -200,7 +207,7 @@ end
 local function new_submap(l, area, name, entrance, parent)
   local saved = area.submaps and area.submaps[name]
   l.submaps[name] = { rooms = {}, entrance = entrance, parent = parent,
-    label = saved and saved.label or name }
+    label = saved and saved.label or name, hand = saved and saved.hand or nil }
 end
 
 -- Put room `id` at (x, y, z) of `sub`.
@@ -323,11 +330,147 @@ function M.build(name)
   -- The panel asks several times a frame; reuse until something changed.
   local gen = m.generation and m.generation(name)
   local hit = cache[name]
-  if gen and hit and hit.gen == gen and hit.hand_gen == hand_gen then return hit.layout end
+  local on = inline_now()
+  if gen and hit and hit.gen == gen and hit.hand_gen == hand_gen and hit.inline == on then
+    return hit.layout
+  end
   local l = M.compute(name, m, area)
-  if gen then cache[name] = { gen = gen, hand_gen = hand_gen, layout = l } end
+  -- The next layout starts from this one, before interiors are moved in.
   previous[name] = { hand_gen = hand_gen, mode = area.mode, layout = l }
+  if on then l = M.inline(l) end
+  if gen then cache[name] = { gen = gen, hand_gen = hand_gen, layout = l, inline = on } end
   return l
+end
+
+-- Draw small interiors on the map they open from (setting "interiors"):
+-- true, false, or a function read at each build.
+function M.set_inline(on)
+  inline_on = on
+end
+
+-- How far from its door an interior may be placed, in cells.
+local INLINE_REACH = 6
+
+-- Where interior `cells` (offsets from its entrance) fits on map `target`
+-- near `o` (the door room): an entrance spot whose every cell is free with
+-- a free cell all round it, nearest first. nil when none within reach.
+local function inline_spot(occ, target, o, cells)
+  local near = {}
+  for _, c in ipairs(cells) do
+    for dx = -1, 1 do
+      for dy = -1, 1 do near[#near + 1] = { c[1] + dx, c[2] + dy, c[3] } end
+    end
+  end
+  for r = 2, INLINE_REACH do
+    local ring = {}
+    for dx = -r, r do
+      for dy = -r, r do
+        if math.max(math.abs(dx), math.abs(dy)) == r then ring[#ring + 1] = { dx, dy } end
+      end
+    end
+    -- Nearest first, then a fixed order so the map is the same each build.
+    table.sort(ring, function(a, b)
+      local da, db = a[1] * a[1] + a[2] * a[2], b[1] * b[1] + b[2] * b[2]
+      if da ~= db then return da < db end
+      if a[2] ~= b[2] then return a[2] < b[2] end
+      return a[1] < b[1]
+    end)
+    for _, d in ipairs(ring) do
+      local ax, ay = o.x + d[1], o.y + d[2]
+      local fits = true
+      for _, c in ipairs(near) do
+        if occ[key(target, ax + c[1], ay + c[2], o.z + c[3])] then fits = false; break end
+      end
+      if fits then return ax, ay, o.z end
+    end
+  end
+  return nil
+end
+
+-- Layout `l` with its automatic submaps moved onto the map they open from,
+-- each beside its door room with its shape kept; one that does not fit
+-- (or a hand-made one) stays a submap. A new table; `l` is not changed.
+function M.inline(l)
+  local out = { rooms = {}, submaps = {}, connectors = {} }
+  for id, r in pairs(l.rooms) do
+    out.rooms[id] = { x = r.x, y = r.y, z = r.z, submap = r.submap }
+  end
+  for sub, info in pairs(l.submaps) do
+    out.submaps[sub] = { rooms = {}, entrance = info.entrance, parent = info.parent,
+      label = info.label, hand = info.hand }
+  end
+  local occ = {}
+  for id, r in pairs(out.rooms) do occ[key(r.submap, r.x, r.y, r.z)] = id end
+  -- Outer submaps first, so an inner one can follow its parent onto a map.
+  local function depth(sub)
+    local d, p = 0, out.submaps[sub] and out.submaps[sub].parent
+    while p and d < 50 do d = d + 1; p = out.submaps[p] and out.submaps[p].parent end
+    return d
+  end
+  local order = {}
+  for sub in pairs(out.submaps) do order[#order + 1] = sub end
+  table.sort(order, function(a, b)
+    local da, db = depth(a), depth(b)
+    if da ~= db then return da < db end
+    return a < b
+  end)
+  for _, sub in ipairs(order) do
+    local info = out.submaps[sub]
+    local entrance = info.entrance and out.rooms[info.entrance]
+    -- The door: the first room on the parent's map with a link into it.
+    local door
+    if entrance and not info.hand then
+      for _, c in ipairs(l.connectors) do
+        local from = out.rooms[c.from]
+        if c.to == info.entrance and from and from.submap == info.parent
+            and (not door or c.from < door) then
+          door = c.from
+        end
+      end
+    end
+    if door then
+      local cells, ids = {}, {}
+      for id, r in pairs(out.rooms) do
+        if r.submap == sub then
+          ids[#ids + 1] = id
+          cells[#cells + 1] = { r.x - entrance.x, r.y - entrance.y, r.z - entrance.z }
+        end
+      end
+      local o = out.rooms[door]
+      local ax, ay, az = inline_spot(occ, info.parent, o, cells)
+      if ax then
+        local ex, ey, ez = entrance.x, entrance.y, entrance.z
+        for _, id in ipairs(ids) do
+          local r = out.rooms[id]
+          occ[key(r.submap, r.x, r.y, r.z)] = nil
+          r.x, r.y, r.z = ax + (r.x - ex), ay + (r.y - ey), az + (r.z - ez)
+          r.submap = info.parent
+          occ[key(r.submap, r.x, r.y, r.z)] = id
+        end
+        for _, other in pairs(out.submaps) do
+          if other.parent == sub then other.parent = info.parent end
+        end
+        out.submaps[sub] = nil
+      end
+    end
+  end
+  for id, r in pairs(out.rooms) do
+    if r.submap and out.submaps[r.submap] then out.submaps[r.submap].rooms[id] = true end
+  end
+  for _, c in ipairs(l.connectors) do
+    local here, placed = out.rooms[c.from], out.rooms[c.to]
+    local n = {}
+    for k, v in pairs(c) do n[k] = v end
+    if here and placed then
+      local step = STEP[c.dir]
+      local exact = step and placed.submap == here.submap and placed.x == here.x + step[1]
+        and placed.y == here.y + step[2] and placed.z == here.z + step[3]
+      n.long = not exact and placed.submap == here.submap
+      n.cross = placed.submap ~= here.submap
+    end
+    out.connectors[#out.connectors + 1] = n
+  end
+  return out
 end
 
 -- Lay area `name` out afresh.
