@@ -18,12 +18,17 @@ local cache = {}
 -- starts from so rooms keep their place.
 local previous = {}
 local hand_gen = 0
+-- Area name -> {room id = true}: rooms an "enter" or magic link reaches that
+-- stay on their map, because the submap they would start holds more of
+-- the area than the map it opens from (an "in" into a whole cave system).
+local kept_in = {}
 
 -- Forget area `name`'s layout and the places its rooms kept, so the next
 -- draw lays it out afresh ('/atlas relayout').
 function M.forget(name)
   cache[name] = nil
   previous[name] = nil
+  kept_in[name] = nil
 end
 
 -- The room source: mapper, or a stand-in for tests.
@@ -169,6 +174,15 @@ end
 -- Which submap room `to` belongs in when reached from `from` by edge `e`,
 -- and whether it starts that submap. Hand edits first; grid areas keep
 -- everything on one map.
+-- A submap's name: its first room's, or for a room with no name of its own
+-- (one the game names at random) the way in: "via east".
+local function submap_base(m, e)
+  local room = m.get_room(e.to)
+  local name = room and room.name
+  if name and name ~= "" and name ~= "Unknown" then return name end
+  return "via " .. (e.command or e.dir or tostring(e.to))
+end
+
 local function target_submap(l, area, m, from, e, grid)
   local hand = hand_of(area, e.to)
   if hand == false then return nil, false end
@@ -176,9 +190,9 @@ local function target_submap(l, area, m, from, e, grid)
   local here = l.rooms[from].submap
   if grid then return here, false end
   if OUT_OF[e.dir] then return here and l.submaps[here].parent or nil, false end
+  if kept_in[area.name] and kept_in[area.name][e.to] then return here, false end
   if INTO[e.dir] or e.kind == "special" or (not STEP[e.dir] and e.kind == "exit") then
-    local room = m.get_room(e.to)
-    return fresh_name(l, room and room.name or tostring(e.to)), true
+    return fresh_name(l, submap_base(m, e)), true
   end
   return here, false
 end
@@ -347,7 +361,30 @@ local function lone_shipped(m, id)
   return #(m.links and m.links(id) or {}) == 0
 end
 
+local compute_once
+
+-- Lay area `name` out; a top-level submap that came out bigger than the map
+-- it opens from is folded into that map and the area laid out again.
 function M.compute(name, m, area)
+  local l = compute_once(name, m, area, false)
+  local main = 0
+  for _, r in pairs(l.rooms) do if r.submap == nil then main = main + 1 end end
+  local again = false
+  for sub, info in pairs(l.submaps) do
+    local count = 0
+    for _ in pairs(info.rooms) do count = count + 1 end
+    local hand = area.submaps and area.submaps[sub] and area.submaps[sub].hand
+    if info.parent == nil and not hand and info.entrance and count > main then
+      kept_in[name] = kept_in[name] or {}
+      kept_in[name][info.entrance] = true
+      again = true
+    end
+  end
+  if again then l = compute_once(name, m, area, true) end
+  return l
+end
+
+compute_once = function(name, m, area, fresh)
   incoming = incoming_of(m, area)
   local l = { rooms = {}, submaps = {}, connectors = {} }
   local occ = {}
@@ -359,7 +396,7 @@ function M.compute(name, m, area)
   -- Rooms already drawn keep their place: start from the last layout (unless
   -- a hand edit or a new mode asks for a fresh one) and add only new rooms
   -- around them, so walking into a new room never shuffles the map.
-  local prev = previous[name]
+  local prev = not fresh and previous[name]
   if prev and prev.hand_gen == hand_gen and prev.mode == area.mode then
     for sub, info in pairs(prev.layout.submaps) do
       if not l.submaps[sub] then new_submap(l, area, sub, info.entrance, info.parent) end
