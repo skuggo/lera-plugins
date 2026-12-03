@@ -193,6 +193,18 @@ local PLACE_COLOR = { home = "home", magic = "fantasy", fantasy = "fantasy", cha
 local ANSI = { home = "\27[1;33m", science = "\27[1;36m", chaos = "\27[1;31m",
   fantasy = "\27[1;32m" }
 
+-- The hub place each realm's areas hang under in the tree.
+local HUB_OF_REALM = { fantasy = "magic", chaos = "cha", science = "sci" }
+
+-- The hub place for area `name` from its realm in the game's area list
+-- ("Fantasy and Newbieland" counts as Fantasy), or nil.
+local function hub_of(m, name)
+  local info = m and m.shipped_info and m.shipped_info(name)
+  local realm = info and info.realm
+  if type(realm) ~= "string" then return nil end
+  return HUB_OF_REALM[(realm:match("^(%S+)") or ""):lower()]
+end
+
 -- The colour place `name` is drawn in ("home", "fantasy", "chaos",
 -- "science"), or nil.
 function M.place_color(name)
@@ -209,7 +221,7 @@ function M.rows()
   local rows = {}
   -- One area's row at `base`, and when open its places and submaps under it.
   local function add_area(name, base)
-    local list = by_area[name]
+    local list = by_area[name] or {}
     local open = is_open(name)
     rows[#rows + 1] = { kind = "area", depth = base, area = name, open = open,
       text = (open and "v " or "> ") .. area_names.label(mapper(), name) .. " (" .. #list .. ")" }
@@ -253,20 +265,31 @@ function M.rows()
       submaps_of(nil, base + 1)
     end
   end
-  -- Areas the game calls "Unknown" go under one group of their own.
-  local unknown = {}
-  for _, name in ipairs(names) do
-    if is_unknown(name) then unknown[#unknown + 1] = name else add_area(name, 0) end
+  -- Realm areas hang under their hub place in the Speedwalk tree (every
+  -- area of the realm, walked or not); the rest are listed after it.
+  local roots, total = M.speed_tree()
+  local in_tree = {}
+  local function mark(node)
+    in_tree[node.name] = true
+    for _, c in ipairs(node.children) do mark(c) end
   end
-  if #unknown > 0 then
-    local open = is_open(UNKNOWN)
-    rows[#rows + 1] = { kind = "group", depth = 0, area = UNKNOWN, open = open,
-      text = (open and "v " or "> ") .. UNKNOWN .. " (" .. #unknown .. ")" }
-    if open then
-      for _, name in ipairs(unknown) do add_area(name, 1) end
+  for _, r in ipairs(roots) do mark(r) end
+  local m = mapper()
+  local hub_areas = {}
+  for _, name in ipairs(m and m.areas and m.areas() or {}) do
+    local hub = not is_unknown(name) and hub_of(m, name)
+    if hub and in_tree[hub] then
+      hub_areas[hub] = hub_areas[hub] or {}
+      table.insert(hub_areas[hub], name)
     end
   end
-  local roots, total = M.speed_tree()
+  local under_hub = {}
+  for _, list in pairs(hub_areas) do
+    table.sort(list, function(a, b)
+      return area_names.label(m, a):lower() < area_names.label(m, b):lower()
+    end)
+    for _, name in ipairs(list) do under_hub[name] = true end
+  end
   if #roots > 0 then
     local open = expanded[SPEEDWALK] ~= false
     rows[#rows + 1] = { kind = "group", depth = 0, area = SPEEDWALK, open = open,
@@ -274,24 +297,42 @@ function M.rows()
     if open then
       local sw = speedwalk()
       local pinned = sw and sw.place_rooms and sw.place_rooms() or {}
-      local m = mapper()
       local cur = m and m.current_room and m.current_room()
       local function add(node, depth)
-        local kids = #node.children
+        local realm = hub_areas[node.name] or {}
+        local kids = #node.children + #realm
         local opened = kids > 0 and M.place_is_open(node.name, depth == 1)
         local arrow = kids == 0 and "  " or (opened and "v " or "> ")
         local where = pinned[node.name] and m and area_of(m, pinned[node.name])
         rows[#rows + 1] = { kind = "place", speedwalk = true, depth = depth, name = node.name,
-          room = pinned[node.name], children = node.size - 1, open = opened,
+          room = pinned[node.name], children = kids, open = opened,
           color = M.place_color(node.name),
-          text = arrow .. "." .. node.name .. (kids > 0 and (" (" .. (node.size - 1) .. ")") or "")
+          text = arrow .. "." .. node.name .. (kids > 0 and (" (" .. kids .. ")") or "")
             .. ((cur and pinned[node.name] == cur.id) and " @" or "")
             .. (where and ("  " .. where) or "") }
         if opened then
           for _, child in ipairs(node.children) do add(child, depth + 1) end
+          for _, name in ipairs(realm) do add_area(name, depth + 1) end
         end
       end
       for _, root in ipairs(roots) do add(root, 1) end
+    end
+  end
+  -- Areas the game calls "Unknown" go under one group of their own.
+  local unknown = {}
+  for _, name in ipairs(names) do
+    if is_unknown(name) then
+      unknown[#unknown + 1] = name
+    elseif not under_hub[name] then
+      add_area(name, 0)
+    end
+  end
+  if #unknown > 0 then
+    local open = is_open(UNKNOWN)
+    rows[#rows + 1] = { kind = "group", depth = 0, area = UNKNOWN, open = open,
+      text = (open and "v " or "> ") .. UNKNOWN .. " (" .. #unknown .. ")" }
+    if open then
+      for _, name in ipairs(unknown) do add_area(name, 1) end
     end
   end
   return rows
