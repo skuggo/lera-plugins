@@ -1267,7 +1267,7 @@ local function handle_command(args)
     toggle_library(rest)
   elseif cmd == "sort" then
     said = library.set_sort(words[2] or "") and ("[atlas] library sorted by " .. words[2])
-      or "[atlas] sort by visit, rating or name"
+      or "[atlas] sort by visit, rating, level or name"
     redraw()
   elseif cmd == "forget" and rest then
     said = library.forget(rest) and ("[atlas] forgot " .. rest) or ("[atlas] no map of " .. rest)
@@ -1416,7 +1416,7 @@ local function register_command()
     name = "/atlas",
     usage = "/atlas [library [search]|go <waypoint|.place>|place <name> [waypoint]|pin <area>|"
       .. "follow|top|perf|mudmap|reset room|area|changing|mode [mode]|note <text>|name <text>|roomnote [text]|rating|"
-      .. "sort <visit|rating|name>|room forget|room move <area> [group]|"
+      .. "sort <visit|rating|level|name>|room forget|room move <area> [group]|"
       .. "room exit <dir> forget|relayout [hand]|check [fix]|undo|backups|restore <day>|"
       .. "submap <name|main>|merge <a> <b>|"
       .. "links|relink <room> <command>|unlink <room>|forget <area>|export <area|all>|"

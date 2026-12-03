@@ -78,5 +78,34 @@ local bad = require("atlas_mudmap").new("fixtures.mudmap.")
 check("wrong_index_version_disables_the_layer", not bad.available())
 
 print = real_print
+-- Area levels from the index (each area's .rating), no area file read.
+check("an_area_level_comes_from_the_index", data.area_level("Town") == 30
+  and data.area_level("Ruin") == nil)
+check("the_mapper_answers_a_shipped_level", mp.shipped_level("Wood") == 8
+  and mp.shipped_level("Nowhere") == nil)
+
+-- The library shows levels, sorts by them and filters on a level range.
+plugin = { get = function(name) if name == "mapper" then return mp end end }
+local lib = require("atlas_library")
+check("the_library_sorts_by_level", lib.set_sort("level"))
+-- A walked area with no shipped level sorts after the levelled ones.
+mp.import_area({ format = "atlas-area", version = 1, area = { name = "Glade" },
+  rooms = { [901] = { name = "Clearing", exits = {}, connections = {} } }, links = {} })
+local order = {}
+for _, e in ipairs(lib.entries()) do
+  if e.name == "Town" or e.name == "Wood" or e.name == "Glade" then order[#order + 1] = e.name end
+end
+check("level_order_is_low_first_unknown_last", table.concat(order, ",") == "Wood,Town,Glade",
+  table.concat(order, ","))
+local town_entry
+for _, e in ipairs(lib.entries()) do if e.name == "Town" then town_entry = e end end
+check("an_entry_carries_its_level", town_entry and town_entry.level == 30)
+local ranged = {}
+for _, e in ipairs(lib.entries("20-40")) do ranged[#ranged + 1] = e.name end
+check("a_level_range_filters_the_list", table.concat(ranged, ",") == "Town", table.concat(ranged, ","))
+local one = {}
+for _, e in ipairs(lib.entries("8")) do one[#one + 1] = e.name end
+check("a_single_level_is_a_range_of_one", table.concat(one, ",") == "Wood", table.concat(one, ","))
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

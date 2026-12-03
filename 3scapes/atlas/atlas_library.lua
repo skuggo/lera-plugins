@@ -18,9 +18,10 @@ end
 local query = nil   -- the library popup's search
 local ROOMS_SHOWN = 40   -- room matches listed under a search
 -- How the areas are ordered: "visit" (last visited first), "rating" (easy
--- to deadly, unrated last) or "name".
+-- to deadly, unrated last), "level" (the shipped map's level, low first,
+-- none last) or "name".
 local sort_by = "visit"
-local SORTS = { visit = true, rating = true, name = true }
+local SORTS = { visit = true, rating = true, level = true, name = true }
 local shown_rows = {}
 local offset = 0     -- rows scrolled off the top
 local visible = 1    -- rows the popup has room for
@@ -42,6 +43,16 @@ local function explored(m, a)
   return visited / (visited + unvisited), unvisited
 end
 
+-- A search of "20-40" or "25" is a level range, not a name.
+local function level_range(q)
+  local lo, hi = (q or ""):match("^%s*(%d+)%s*%-%s*(%d+)%s*$")
+  if not lo then lo = (q or ""):match("^%s*(%d+)%s*$"); hi = lo end
+  if not lo then return nil end
+  lo, hi = tonumber(lo), tonumber(hi)
+  if lo > hi then lo, hi = hi, lo end
+  return lo, hi
+end
+
 local function matches(a, q)
   if not q or q == "" then return true end
   q = q:lower()
@@ -59,9 +70,17 @@ function M.entries(q)
   local m = mapper()
   if not m or not m.areas then return {} end
   local out = {}
+  local lo, hi = level_range(q)
   for _, name in ipairs(m.areas()) do
-    local a = m.get_area(name)
-    if a and matches(a, q) then
+    local level = m.shipped_level and m.shipped_level(name) or nil
+    local a
+    if lo then
+      a = level and level >= lo and level <= hi and m.get_area(name) or nil
+    else
+      a = m.get_area(name)
+      if a and not matches(a, q) then a = nil end
+    end
+    if a then
       local count = 0
       for _ in pairs(a.rooms) do count = count + 1 end
       local subs, keys, by_label = {}, {}, {}
@@ -75,13 +94,17 @@ function M.entries(q)
       local share, left = explored(m, a)
       out[#out + 1] = { name = name, display = a.display, rooms = count,
         explored = share, left = left, last_seen = a.last_seen or 0, mode = a.mode,
-        notes = a.notes, submaps = subs, submap_keys = keys, rating = a.rating }
+        notes = a.notes, submaps = subs, submap_keys = keys, rating = a.rating,
+        level = level }
     end
   end
   table.sort(out, function(x, y)
     if sort_by == "rating" then
       local rx, ry = rating.rank(x.rating) or math.huge, rating.rank(y.rating) or math.huge
       if rx ~= ry then return rx < ry end
+    elseif sort_by == "level" then
+      local lx, ly = x.level or math.huge, y.level or math.huge
+      if lx ~= ly then return lx < ly end
     elseif sort_by == "visit" and x.last_seen ~= y.last_seen then
       return x.last_seen > y.last_seen
     end
@@ -90,7 +113,7 @@ function M.entries(q)
   return out
 end
 
--- Order the list by `how` ("visit", "rating", "name"); false for another.
+-- Order the list by `how` ("visit", "rating", "level", "name"); false for another.
 function M.set_sort(how)
   if not SORTS[how] then return false end
   sort_by = how
@@ -352,8 +375,8 @@ local function age(seconds)
   return math.floor(seconds / 86400) .. "d"
 end
 
--- One line per area: name, rooms, explored and exits left, last visit,
--- mode and rating; submaps indented under their area. With a search, the
+-- One line per area: name, level (shipped map), rooms, explored and exits
+-- left, last visit, mode and rating; submaps indented under their area. With a search, the
 -- rooms whose name, note, description or monsters seen match follow.
 function M.render(rect)
   local x, y, w, h
@@ -364,9 +387,9 @@ function M.render(rect)
   local now = lera.time()
   for _, e in ipairs(M.entries(query)) do
     shown_rows[#shown_rows + 1] = { name = e.name }
-    local line = string.format("%-24s %5d rooms %3d%% %3d left  %4s  %s",
-      (e.display or e.name):sub(1, 24), e.rooms, math.floor(e.explored * 100 + 0.5),
-      e.left, age(now - e.last_seen), e.mode)
+    local line = string.format("%-24s %4s %5d rooms %3d%% %3d left  %4s  %s",
+      (e.display or e.name):sub(1, 24), e.level and ("L" .. e.level) or "", e.rooms,
+      math.floor(e.explored * 100 + 0.5), e.left, age(now - e.last_seen), e.mode)
     local rated = rating.text(e.rating)
     if rated then line = line .. "  " .. rated end
     if e.notes then line = line .. "  " .. e.notes end
