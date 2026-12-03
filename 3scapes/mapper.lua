@@ -1769,6 +1769,13 @@ end
 function M.areas()
   local names, seen = {}, {}
   for name in pairs(map.areas) do names[#names + 1] = name; seen[name] = true end
+  -- A shipped area you walked under the game's other name is listed once.
+  for name in pairs(map.areas) do
+    if not (shipped and shipped.area_rooms and shipped.area_rooms(name)) then
+      local alias = shipped_alias(name)
+      if alias then seen[alias] = true end
+    end
+  end
   for _, name in ipairs(shipped and shipped.area_names() or {}) do
     if not seen[name] then names[#names + 1] = name end
   end

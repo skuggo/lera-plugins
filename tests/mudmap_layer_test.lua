@@ -158,10 +158,18 @@ mp.import_area({ format = "atlas-area", version = 1, area = { name = "Town Gate"
 local edge = mp.get_area("Town Gate")
 check("a_renamed_area_finds_its_shipped_map_by_room", edge and edge.rooms[102] and edge.rooms[101])
 check("its_name_stays_the_games", edge and edge.name == "Town Gate")
+
 mp.import_area({ format = "atlas-area", version = 1, area = { name = "Unknown: Cellar" },
   rooms = { [301] = { name = "Cellar", exits = {}, connections = {} } }, links = {} })
 local cellar = mp.get_area("Unknown: Cellar")
 check("an_unknown_group_takes_no_shipped_map", cellar and not cellar.rooms[102])
+
+-- Walked under the game's name, the shipped name is not listed again.
+mp.import_area({ format = "atlas-area", version = 1, area = { name = "Wood's Edge" },
+  rooms = { [201] = { name = "Clearing", exits = {}, connections = {} } }, links = {} })
+local listed_names = {}
+for _, n in ipairs(mp.areas()) do listed_names[n] = true end
+check("the_shipped_name_is_not_listed_twice", listed_names["Wood's Edge"] and not listed_names["Wood"])
 
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
