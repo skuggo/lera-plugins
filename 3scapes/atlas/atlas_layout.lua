@@ -354,7 +354,7 @@ local INLINE_REACH = 6
 -- Where interior `cells` (offsets from its entrance) fits on map `target`
 -- near `o` (the door room): an entrance spot whose every cell is free with
 -- a free cell all round it, nearest first. nil when none within reach.
-local function inline_spot(occ, target, o, cells)
+local function inline_spot(occ, target, o, cells, ok)
   local near = {}
   for _, c in ipairs(cells) do
     for dx = -1, 1 do
@@ -381,7 +381,7 @@ local function inline_spot(occ, target, o, cells)
       for _, c in ipairs(near) do
         if occ[key(target, ax + c[1], ay + c[2], o.z + c[3])] then fits = false; break end
       end
-      if fits then return ax, ay, o.z end
+      if fits and ok(ax, ay, o.z) then return ax, ay, o.z end
     end
   end
   return nil
@@ -437,7 +437,31 @@ function M.inline(l)
         end
       end
       local o = out.rooms[door]
-      local ax, ay, az = inline_spot(occ, info.parent, o, cells)
+      -- Every link between the interior and the map it joins must stay
+      -- short, not only the door's: one that leads out far away would
+      -- cross the map.
+      local inside = {}
+      for _, id in ipairs(ids) do inside[id] = true end
+      local outer = {}
+      for _, c in ipairs(l.connectors) do
+        local a, b = c.from, c.to
+        if inside[b] and not inside[a] then a, b = b, a end
+        local other = out.rooms[b]
+        if inside[a] and not inside[b] and other and other.submap == info.parent then
+          outer[#outer + 1] = { a, other }
+        end
+      end
+      local function short(ax, ay, az)
+        for _, pair in ipairs(outer) do
+          local r = out.rooms[pair[1]]
+          local x, y = ax + (r.x - entrance.x), ay + (r.y - entrance.y)
+          if math.max(math.abs(x - pair[2].x), math.abs(y - pair[2].y)) > INLINE_REACH then
+            return false
+          end
+        end
+        return true
+      end
+      local ax, ay, az = inline_spot(occ, info.parent, o, cells, short)
       if ax then
         local ex, ey, ez = entrance.x, entrance.y, entrance.z
         for _, id in ipairs(ids) do
