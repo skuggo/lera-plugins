@@ -73,6 +73,17 @@ function M.new(prefix)
     return type(entry) == "table" and tonumber(entry.level) or nil
   end
 
+  -- Shipped area `name`'s realm and creator from the game's area list,
+  -- as { realm =, creator = }, or nil (index only; none for hidden areas).
+  function L.area_info(name)
+    local entry = index and index.areas[name]
+    if type(entry) ~= "table" then return nil end
+    local realm, creator = entry.realm, entry.creator
+    if type(realm) ~= "string" and type(creator) ~= "string" then return nil end
+    return { realm = type(realm) == "string" and realm or nil,
+             creator = type(creator) == "string" and creator or nil }
+  end
+
   -- Every shipped area name.
   function L.area_names()
     local out = {}

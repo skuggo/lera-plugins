@@ -1545,6 +1545,12 @@ function M.shipped_level(name)
   return shipped and shipped.area_level and shipped.area_level(name) or nil
 end
 
+-- Shipped area `name`'s { realm =, creator = } from the game's area list,
+-- or nil.
+function M.shipped_info(name)
+  return shipped and shipped.area_info and shipped.area_info(name) or nil
+end
+
 -- The shipped map's own note on room `id` (what it cannot show: exits or
 -- texts that change), or nil. Kept for rooms you have walked too.
 function M.shipped_about(id)

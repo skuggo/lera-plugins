@@ -68,13 +68,24 @@ local function level_range(q)
   return lo, hi
 end
 
-local function matches(a, q)
+-- Area `name`'s { realm =, creator = } from the shipped map, or nil.
+local function info_of(m, name)
+  return m and m.shipped_info and m.shipped_info(name) or nil
+end
+
+-- Whether area `a` matches `q` by name, display name, notes, or the realm
+-- and creator in `info` (from info_of).
+local function matches(a, q, info)
   if not q or q == "" then return true end
   q = q:lower()
   -- Not ipairs over {name, display, notes}: a missing display name would
   -- end the loop before the notes.
   for _, key in ipairs({ "name", "display", "notes" }) do
     local field = a[key]
+    if type(field) == "string" and field:lower():find(q, 1, true) then return true end
+  end
+  for _, key in ipairs({ "realm", "creator" }) do
+    local field = info and info[key]
     if type(field) == "string" and field:lower():find(q, 1, true) then return true end
   end
   return false
@@ -95,10 +106,10 @@ function M.entries(q)
     local a
     if wanted and not own and total then
       -- Never walked: listed by name from the index, its file left unread.
-      if lo or matches({ name = name }, q) then out[#out + 1] = index_entry(name, total, level) end
+      if lo or matches({ name = name }, q, info_of(m, name)) then out[#out + 1] = index_entry(name, total, level) end
     elseif wanted then
       a = m.get_area(name)
-      if a and not lo and not matches(a, q) then a = nil end
+      if a and not lo and not matches(a, q, info_of(m, name)) then a = nil end
     end
     if a then
       local count = 0
@@ -145,8 +156,8 @@ function M.sort()
   return sort_by
 end
 
--- "42 rooms, 85% explored, 3 exits left, Easy as Pie": area `name` in one
--- line, for the map's title; nil for an area not mapped.
+-- "42 rooms, 85% explored, 3 exits left, Easy as Pie, Chaos, by Isaiah":
+-- area `name` in one line, for the map's title; nil for an area not mapped.
 function M.summary(name)
   local m = mapper()
   local a = m and m.get_area and m.get_area(name)
@@ -158,6 +169,9 @@ function M.summary(name)
   if left > 0 then out = out .. ", " .. left .. (left == 1 and " exit" or " exits") .. " left" end
   local r = a.rating and a.rating.words
   if r then out = out .. ", " .. r end
+  local info = info_of(m, name)
+  if info and info.realm then out = out .. ", " .. info.realm end
+  if info and info.creator then out = out .. ", by " .. info.creator end
   return out
 end
 

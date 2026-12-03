@@ -228,6 +228,19 @@ for _, x in ipairs(library.entries()) do order[#order + 1] = x.name end
 check("sorted_by_visit_newest_first", order[1] == "Abyss", table.concat(order, ","))
 check("summary_for_the_map_title", library.summary("Town")
   == "2 rooms, 67% explored, 1 exit left, Easy as Pie", library.summary("Town"))
+fake_mapper.shipped_info = function(name)
+  if name == "Town" then return { realm = "Chaos", creator = "Isaiah" } end
+end
+check("summary_names_the_realm_and_creator", library.summary("Town")
+  == "2 rooms, 67% explored, 1 exit left, Easy as Pie, Chaos, by Isaiah", library.summary("Town"))
+local function names_for(q)
+  local got = {}
+  for _, x in ipairs(library.entries(q)) do got[#got + 1] = x.name end
+  return table.concat(got, ",")
+end
+check("an_area_is_found_by_its_realm", names_for("chaos") == "Town", names_for("chaos"))
+check("an_area_is_found_by_its_creator", names_for("isaiah") == "Town", names_for("isaiah"))
+fake_mapper.shipped_info = nil
 
 -- A room with several submaps gets one small "[+N]" tag; their names are
 -- listed by entered_from, in label order.
