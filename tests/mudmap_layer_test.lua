@@ -79,6 +79,19 @@ local bad = require("atlas_mudmap").new("fixtures.mudmap.")
 check("wrong_index_version_disables_the_layer", not bad.available())
 
 print = real_print
+-- Rooms never walked are searched by name, or by kind ("shop"), from the
+-- search index: no area file is read for it.
+required = {}
+local function found_ids(q)
+  local ids = {}
+  for _, f in ipairs(mp.search_rooms(q)) do ids[#ids + 1] = f.id .. "=" .. f.why end
+  return table.concat(ids, ",")
+end
+check("an_unwalked_room_is_found_by_name", found_ids("grove") == "201=map", found_ids("grove"))
+check("the_search_reads_no_area_file", required["fixtures.mudmap.wood"] == nil)
+check("a_room_is_found_by_its_kind", found_ids("shop") == "102=map: shop", found_ids("shop"))
+check("a_walked_room_is_found_once", found_ids("gate") == "101=name", found_ids("gate"))
+
 -- Area levels from the index (each area's .rating), no area file read.
 check("an_area_level_comes_from_the_index", data.area_level("Town") == 30
   and data.area_level("Ruin") == nil)

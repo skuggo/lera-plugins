@@ -39,6 +39,28 @@ function M.new(prefix)
     return type(entry) == "table" and entry.changing == true
   end
 
+  -- Rooms whose name holds `q`, or whose kind ("shop", "pub", "guild") is
+  -- `q`: { id, name, area, kind } each. The search index loads on the first
+  -- search; area files are never read for it.
+  local search = nil
+  function L.search(q)
+    if search == nil then
+      local fine, data = pcall(require, prefix .. "search_index")
+      search = (fine and type(data) == "table" and data.format == "mudmap-search"
+        and data.version == 1 and type(data.names) == "table") and data or false
+    end
+    if not search or type(q) ~= "string" or not q:find("%S") then return {} end
+    q = q:lower()
+    local kinds = type(search.kinds) == "table" and search.kinds or {}
+    local out = {}
+    for id, name in pairs(search.names) do
+      if name:lower():find(q, 1, true) or kinds[id] == q then
+        out[#out + 1] = { id = id, name = name, area = L.area_of_room(id), kind = kinds[id] }
+      end
+    end
+    return out
+  end
+
   -- How many rooms shipped area `name` has, or nil (index only).
   function L.area_rooms(name)
     local entry = index and index.areas[name]

@@ -470,6 +470,8 @@ local mismatches = {}
 
 -- The shipped map's room `id` (atlas_mudmap), once set_shipped gives one.
 local shipped_room_of = function() return nil end
+-- The shipped map's rooms matching a search (atlas_mudmap search), once set.
+local shipped_search = function() return {} end
 
 local function note_mismatch(id, area, what)
   area = area or UNGROUPED
@@ -965,6 +967,13 @@ function M.search_rooms(q)
       end
     end
     if why then out[#out + 1] = { id = id, name = room.name, area = room.area, why = why } end
+  end
+  -- Rooms you never walked, from the shipped map: by name or kind.
+  for _, f in ipairs(shipped_search(q)) do
+    if not map.rooms[f.id] then
+      out[#out + 1] = { id = f.id, name = f.name, area = f.area,
+        why = f.kind and ("map: " .. f.kind) or "map" }
+    end
   end
   table.sort(out, function(a, b)
     local ra, rb = rank[a.why] or 4, rank[b.why] or 4
@@ -1509,6 +1518,7 @@ end
 function M.set_shipped(layer)
   shipped = (layer and layer.available and layer.available()) and layer or nil
   shipped_room_of = function(id) return shipped and shipped.room(id) or nil end
+  shipped_search = function(q) return shipped and shipped.search and shipped.search(q) or {} end
   shipped_loaded, shipped_views = {}, {}
   changed()
 end
