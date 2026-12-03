@@ -1513,6 +1513,11 @@ function M.set_shipped(layer)
   changed()
 end
 
+-- Shipped area `name`'s level (from its .rating), or nil.
+function M.shipped_level(name)
+  return shipped and shipped.area_level and shipped.area_level(name) or nil
+end
+
 -- The shipped map's own note on room `id` (what it cannot show: exits or
 -- texts that change), or nil. Kept for rooms you have walked too.
 function M.shipped_about(id)

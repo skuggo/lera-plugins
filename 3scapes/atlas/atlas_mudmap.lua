@@ -39,6 +39,12 @@ function M.new(prefix)
     return type(entry) == "table" and entry.changing == true
   end
 
+  -- Shipped area `name`'s level from its .rating, or nil (index only).
+  function L.area_level(name)
+    local entry = index and index.areas[name]
+    return type(entry) == "table" and tonumber(entry.level) or nil
+  end
+
   -- Every shipped area name.
   function L.area_names()
     local out = {}
