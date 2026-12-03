@@ -195,5 +195,16 @@ mp.import_area({ format = "atlas-area", version = 1, area = { name = "Unknown: M
 local keep = mp.get_area("Unknown: My Keep")
 check("a_walked_unknown_group_gets_its_shipped_rooms", keep and keep.rooms[701] and keep.rooms[702])
 
+-- The library skips shipped Unknown groups you never walked (a room or two
+-- each, workrooms and the like) unless you search for them.
+do
+  local fresh = {}
+  for _, e in ipairs(lib.entries()) do fresh[e.name] = true end
+  check("an_unwalked_unknown_group_is_not_listed", not fresh["Unknown: Lone Shed"])
+  local found = {}
+  for _, e in ipairs(lib.entries("shed")) do found[e.name] = true end
+  check("searching_finds_it", found["Unknown: Lone Shed"])
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

@@ -103,6 +103,9 @@ function M.entries(q)
     local total = m.shipped_room_count and m.shipped_room_count(name) or nil
     local own = not m.has_own_area or m.has_own_area(name)
     local wanted = true
+    -- Shipped Unknown groups you never walked (a room or two each, mostly
+    -- workrooms) show only when searched for.
+    if not own and name:sub(1, 9) == "Unknown: " and (not q or q == "") then wanted = false end
     if lo then wanted = level ~= nil and level >= lo and level <= hi end
     local a
     if wanted and not own and total then
