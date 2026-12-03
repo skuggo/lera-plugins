@@ -20,6 +20,7 @@ local ROWS = {
   { key = "link_labels", label = "Link commands" },
   { key = "details", label = "Room details" },
   { key = "route_preview", label = "Route preview" },
+  { key = "interiors", label = "Interiors on the map" },
 }
 
 -- The panel's rows for a map showing `areas` (this area first, then its

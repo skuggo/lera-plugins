@@ -99,6 +99,8 @@ check("submaps_list_under_their_area", town and #town.submaps == 1 and town.subm
 
 local atlas = require("init")
 atlas.on_load()
+-- These cases list and open submaps: keep interiors as submaps.
+require("atlas_settings").set("interiors", false)
 library.pick("Haugheim")
 local shown_area = atlas.showing()
 check("picking_an_area_pins_it_in_the_panel", shown_area == "Haugheim" and atlas.is_pinned())

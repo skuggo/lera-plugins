@@ -128,6 +128,8 @@ ui.text = function(r, s) texts[#texts + 1] = { y = r.y, x = r.x, text = s } end
 
 local atlas = require("init")
 atlas.on_load()
+-- These cases are about submaps in the tree: keep interiors as submaps.
+require("atlas_settings").set("interiors", false)
 local tree = require("atlas_tree")
 local real_print = print
 local function quiet(fn)
@@ -327,6 +329,7 @@ check("set_here_ties_the_place_to_this_room", pins.guild == 1)
 package.loaded["init"] = nil
 local panel = require("init")
 panel.on_load()
+require("atlas_settings").set("interiors", false)
 panel.toggle_tree()
 current, current_place = 1, nil
 texts = {}

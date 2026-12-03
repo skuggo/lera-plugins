@@ -54,6 +54,8 @@ ui = stubs.ui({ vectors = false })
 ui.dirty = function() end
 local atlas = require("init")
 atlas.on_load()
+-- These cases are about submaps: keep interiors as submaps, not on the map.
+require("atlas_settings").set("interiors", false)
 -- The layout cases below click at fixed spots of a map that fills the pane;
 -- the details strip (tested at the end) is off for them.
 require("atlas_settings").set("details", false)
