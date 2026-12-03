@@ -338,5 +338,43 @@ do
   layout.set_inline(false)
 end
 
+-- A grid area never stacks two rooms on one cell: one whose cell is taken
+-- goes to the nearest free one.
+do
+  local g = area("Clash Grid", "grid")
+  room(g, 700, "A", { e = 701, s = 702 })
+  room(g, 701, "B", { w = 700, s = 703 })
+  room(g, 702, "C", { n = 700, e = 704 })
+  room(g, 703, "D", { n = 701 })
+  room(g, 704, "E", { w = 702 })
+  local lg = layout.build("Clash Grid")
+  local cells, stacked = {}, false
+  for _, r in pairs(lg.rooms) do
+    local k = r.x .. "," .. r.y .. "," .. r.z
+    if cells[k] then stacked = true end
+    cells[k] = true
+  end
+  check("a_grid_never_stacks_rooms", not stacked)
+end
+
+-- A room with an empty name that does not fit starts a submap with a real
+-- name ("" is the main map's key: the two would share cells).
+do
+  local blk = area("Block2")
+  for i = 0, 8 do
+    for j = 0, 8 do
+      local conn = {}
+      if i < 8 then conn.e = 1100 + (i + 1) * 9 + j end
+      if j < 8 then conn.s = 1100 + i * 9 + j + 1 end
+      room(blk, 1100 + i * 9 + j, "Cell", conn)
+    end
+  end
+  rooms[1100 + 4 * 9 + 4].connections.n = 1300
+  room(blk, 1300, "", {})
+  local lb = layout.build("Block2")
+  check("an_unnamed_room_never_starts_a_submap_called_nothing",
+    lb.rooms[1300].submap ~= nil and lb.rooms[1300].submap ~= "", lb.rooms[1300].submap)
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

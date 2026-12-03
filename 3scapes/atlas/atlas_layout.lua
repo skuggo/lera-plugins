@@ -260,8 +260,13 @@ local function flood(l, occ, area, m, start, grid, waiting)
   local function take(id, e)
     local sub, x, y, z, starts = aim(l, occ, area, m, id, e, grid)
     if starts then new_submap(l, area, sub, e.to, l.rooms[id].submap) end
-    if starts or grid or not occ[key(sub, x, y, z)] then
+    if starts or not occ[key(sub, x, y, z)] then
       place(l, occ, e.to, sub, x, y, z)
+      queue[#queue + 1] = e.to
+    elseif grid then
+      -- A grid keeps every room on its map; a taken cell moves it aside.
+      local fx, fy = nearest_free(occ, sub, x, y, z)
+      place(l, occ, e.to, sub, fx, fy, z)
       queue[#queue + 1] = e.to
     else
       waiting[#waiting + 1] = { from = id, edge = e }
@@ -306,8 +311,7 @@ local function place_waiting(l, occ, area, m, grid, waiting)
       local sub, x, y, z = aim(l, occ, area, m, id, e, grid)
       local fx, fy = nearest_free(occ, sub, x, y, z)
       if math.max(math.abs(fx - x), math.abs(fy - y)) > TANGLE and hand_of(area, e.to) == nil then
-        local room = m.get_room(e.to)
-        sub = fresh_name(l, room and room.name or tostring(e.to))
+        sub = fresh_name(l, submap_base(m, e))
         new_submap(l, area, sub, e.to, l.rooms[id].submap)
         fx, fy, z = 0, 0, 0
       end
