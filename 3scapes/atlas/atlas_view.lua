@@ -11,6 +11,7 @@
 -- panel centre. Coordinates are fractional cells local to the pane, the unit
 -- the vector API takes.
 local layout = require("atlas_layout")
+local area_names = require("atlas_names")
 
 local M = {}
 
@@ -338,11 +339,10 @@ end
 
 -- Exits from shown rooms into another area. The map shows one area at a
 -- time: such an exit is a line one step out in the other area's colour,
--- with that area's name at its end (clickable: it opens the area). A name
--- already written close by for the same area is not written again, so an
--- edge with many exits reads once. Returns the set of border room ids,
+-- with that area's name at its end (clickable: it opens the area). Each
+-- neighbour is named once a floor, however many exits lead there, so the
+-- map does not fill with its name. Returns the set of border room ids,
 -- which the caller rims in this area's colour.
-local NAME_GAP = 3
 local function draw_borders(rect, cam, l, m, area, submap, hover)
   local border, named = {}, {}
   local ids = {}
@@ -367,15 +367,15 @@ local function draw_borders(rect, cam, l, m, area, submap, hover)
         local ax, ay = M.project(cam, r.x, r.y, r.z)
         local ex, ey = M.project(cam, nx, ny, r.z)
         ui.line(rect, ax, ay, ex, ey, { color = colour, width = 1.5 })
+        -- Each neighbour is named once a floor; its other exits keep their
+        -- coloured line (pointing at one names it).
         local near = false
         for _, n in ipairs(named) do
-          if n.area == other and n.z == r.z and math.abs(n.x - nx) + math.abs(n.y - ny) < NAME_GAP then
-            near = true
-          end
+          if n.area == other and n.z == r.z then near = true end
         end
         if not near then
           named[#named + 1] = { area = other, x = nx, y = ny, z = r.z }
-          label(rect, ex + 0.5, ey - 0.5, other, { color = colour })
+          label(rect, ex + 0.5, ey - 0.5, area_names.label(m, other), { color = colour })
           hits[#hits + 1] = { x = ex + 1, y = ey, area = other }
         end
         hits[#hits + 1] = { x = ex, y = ey, area = other }

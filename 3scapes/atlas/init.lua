@@ -22,6 +22,7 @@ local settings = require("atlas_settings")
 local settings_panel = require("atlas_settings_panel")
 local hover = require("atlas_hover")
 local rating = require("atlas_rating")
+local area_names = require("atlas_names")
 local repair = require("atlas_repair")
 local perf = require("atlas_perf")
 
@@ -233,7 +234,7 @@ local function crumb_parts()
   -- Your own name for the area ('/atlas name') when it has one.
   local m = mapper()
   local a = m and m.get_area and m.get_area(shown.area)
-  table.insert(parts, 1, { text = a and a.display or shown.area, submap = false })
+  table.insert(parts, 1, { text = a and a.display or area_names.plain(shown.area), submap = false })
   return parts
 end
 
@@ -556,7 +557,7 @@ function M.leads_to(id)
     if dest and dest.area and dest.area ~= room.area and not seen_area[dest.area] then
       seen_area[dest.area] = true
       local a = m.get_area and m.get_area(dest.area)
-      out[#out + 1] = { area = dest.area, label = a and a.display or dest.area, dir = dir }
+      out[#out + 1] = { area = dest.area, label = a and a.display or area_names.plain(dest.area), dir = dir }
     end
   end
   return out

@@ -7,6 +7,7 @@
 -- last there, and the way there from where you stand. Each line is
 -- {text, colour key}; atlas_view draws them.
 local M = {}
+local area_names = require("atlas_names")
 
 -- The box's width in cells, its frame included.
 M.WIDTH = 46
@@ -113,7 +114,7 @@ function M.lines(m, id, opts)
   local now = opts.now or 0
   local out = {}
   local area = m.get_area and room.area and m.get_area(room.area)
-  local area_name = area and area.display or room.area or "Ungrouped"
+  local area_name = area and area.display or area_names.plain(room.area) or "Ungrouped"
   if opts.width then
     -- A wide strip: name, area and where you stand to it on one line, so
     -- nothing that matters falls off the bottom.

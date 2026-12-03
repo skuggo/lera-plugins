@@ -210,6 +210,30 @@ do
   check("interiors_can_be_toggled_in_the_panel", listed)
 end
 
+-- A neighbouring area is named once on a floor, however many exits lead
+-- there; its colour markup never shows.
+do
+  rooms[2].connections.e = 20
+  room(20, "Road", "Town", { w = 2, e = 21 })
+  room(21, "Road", "Town", { w = 20, e = 22 })
+  room(22, "Road", "Town", { w = 21, e = 23 })
+  room(23, "Road", "Town", { w = 22, e = 24 })
+  room(24, "Far Gate", "Town", { w = 23, n = 25, s = 26 })
+  room(25, "Deep Wood", "Forest", { s = 24 })
+  room(26, "Shop", "@hired:Grocery Store@", { n = 24 })
+  layout.forget("Town")
+  cam.zoom = 3
+  draw()
+  local forests, raw, clean = 0, false, false
+  for _, d in ipairs(stubs.drawn("label")) do
+    if d.text == "Forest" then forests = forests + 1 end
+    if d.text:find("@", 1, true) then raw = true end
+    if d.text == "Grocery Store" then clean = true end
+  end
+  check("a_neighbour_is_named_once_a_floor", forests == 1, forests)
+  check("colour_markup_is_not_shown", not raw and clean)
+end
+
 if failures > 0 then
   print("FAILED: " .. failures)
   os.exit(1)
