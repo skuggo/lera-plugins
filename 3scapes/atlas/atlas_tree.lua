@@ -175,8 +175,13 @@ function M.speed_tree()
   return roots, total
 end
 
+-- Places drawn in colour so they stand out: home and the realm hubs.
+local PLACE_COLOR = { home = "home", science = "science", chaos = "chaos", fantasy = "fantasy" }
+local ANSI = { home = "\27[1;33m", science = "\27[1;36m", chaos = "\27[1;31m",
+  fantasy = "\27[1;32m" }
+
 -- The tree as rows: {kind = "area"|"submap"|"waypoint"|"place"|"group",
--- depth, text, area, name, room, open}.
+-- depth, text, area, name, room, open, color}.
 function M.rows()
   local by_area = collect()
   local names = {}
@@ -245,6 +250,7 @@ function M.rows()
         local where = pinned[node.name] and m and area_of(m, pinned[node.name])
         rows[#rows + 1] = { kind = "place", speedwalk = true, depth = depth, name = node.name,
           room = pinned[node.name], children = node.size - 1, open = opened,
+          color = PLACE_COLOR[node.name:lower()],
           text = arrow .. "." .. node.name .. (kids > 0 and (" (" .. (node.size - 1) .. ")") or "")
             .. ((cur and pinned[node.name] == cur.id) and " @" or "")
             .. (where and ("  " .. where) or "") }
@@ -653,7 +659,12 @@ function M.render(x, y, w, h)
     local line = lines[offset + i]
     if not line then break end
     shown[i] = line
-    ui.text(ui.rect(x, y + i - 1, w - 1, 1), cut(line.text, w - 1))
+    local code = line.row and ANSI[line.row.color or ""]
+    if code and ui.text_ansi then
+      ui.text_ansi(ui.rect(x, y + i - 1, w - 1, 1), code .. cut(line.text, w - 1) .. "\27[0m")
+    else
+      ui.text(ui.rect(x, y + i - 1, w - 1, 1), cut(line.text, w - 1))
+    end
   end
   -- The separator between tree and map.
   for i = 0, h - 1 do ui.text(ui.rect(x + w - 1, y + i, 1, 1), "|") end

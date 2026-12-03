@@ -372,5 +372,26 @@ do
   check("area_info_works_without_the_package_global", ok and type(lines) == "table", lines)
 end
 
+-- The realm hubs and home stand out in colour; other places stay plain.
+do
+  tree.show_info(nil)
+  local hub, plain
+  for _, r in ipairs(tree.rows()) do
+    if r.kind == "place" and r.name == "home" then hub = r end
+    if r.kind == "place" and r.name == "bank" then plain = r end
+  end
+  check("home_is_coloured", hub and hub.color == "home", hub and hub.color)
+  check("an_ordinary_place_is_not", plain and plain.color == nil)
+  local coloured = {}
+  ui.text_ansi = function(r, s) coloured[#coloured + 1] = s end
+  tree.render(0, 0, tree.WIDTH, 80)
+  local found = false
+  for _, s in ipairs(coloured) do
+    if s:find(".home", 1, true) and s:find("\27%[") then found = true end
+  end
+  check("home_is_drawn_in_colour", found, table.concat(coloured, " | "))
+  ui.text_ansi = nil
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
