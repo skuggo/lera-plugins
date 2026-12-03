@@ -16,6 +16,9 @@ local SEEN_SHOWN = 4
 
 -- `text` broken into lines of at most `w` characters, on spaces where it
 -- can; a word longer than a line is cut.
+-- What the map knows a room is, in words (mapper.shipped_kind).
+M.KIND_TEXT = { shop = "A shop.", pub = "A pub.", guild = "A guild or advancement room." }
+
 function M.wrap(text, w)
   local out, line = {}, ""
   for word in tostring(text or ""):gmatch("%S+") do
@@ -140,6 +143,8 @@ function M.lines(m, id, opts)
   local seen = seen_text(room, now)
   if seen then add_wrapped(out, seen, "monster", 2, w) end
   if room.note then add_wrapped(out, "Note: " .. room.note, "note", 3, w) end
+  local kind = m.shipped_kind and M.KIND_TEXT[m.shipped_kind(id) or ""]
+  if kind then add(out, kind:sub(1, w), "note") end
   local about = m.shipped_about and m.shipped_about(id)
   if about then add_wrapped(out, "Map: " .. about, "muted", 3, w) end
   if opts.width then return out end

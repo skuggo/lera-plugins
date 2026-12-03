@@ -87,7 +87,12 @@ local COLOR = {
   both = { r = 105, g = 140, b = 200, a = 255 },
   -- A room whose exits differed from the map's on a visit: a "!" beside it.
   changed = { r = 235, g = 70, b = 60, a = 255 },
+  -- A shop, pub or guild room (the shipped map): its letter beside it.
+  kind = { r = 240, g = 215, b = 120, a = 255 },
 }
+
+-- The letter beside a room the shipped map knows the kind of.
+local KIND_MARK = { shop = "$", pub = "P", guild = "G" }
 
 -- The details strip's colour for each kind of line (atlas_hover's keys).
 local HOVER_COLOUR = {
@@ -654,6 +659,10 @@ function M.draw(rect, area, submap, cam, opts)
       if want("stairs") and stairs[o.id] and (pointed or M.one_floor(cam)) then
         label(rect, cx + BOX * cam.zoom, cy - 1, stairs[o.id], { color = COLOR.label })
       end
+      -- Shops, pubs and guild rooms: a letter, once close enough to read.
+      local kmark = want("kinds") and (close or pointed) and m.shipped_kind
+        and KIND_MARK[m.shipped_kind(o.id) or ""]
+      if kmark then label(rect, cx + BOX * cam.zoom, cy, kmark, { color = COLOR.kind }) end
       -- Names: "hover" where you stand and point; "all" every room once
       -- zoomed in (the pointer's only, zoomed out); "off" none.
       local names = want("names")

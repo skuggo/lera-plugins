@@ -53,6 +53,7 @@ check("a_walked_room_wins", walked and walked.name == "Gate (walked)", walked an
 check("the_shipped_note_stays_for_a_walked_room",
   mp.shipped_about(101) == "Some exits are only there at times.", mp.shipped_about and mp.shipped_about(101))
 check("a_room_without_a_shipped_note_has_none", mp.shipped_about(102) == nil)
+check("a_shipped_room_kind_is_known", mp.shipped_kind(102) == "shop" and mp.shipped_kind(101) == nil)
 local cmds = {}
 for _, l in ipairs(mp.links(101)) do cmds[l.command] = (cmds[l.command] or 0) + 1 end
 check("shipped_links_join_walked_ones", cmds["climb wall"] == 1 and cmds["knock"] == 1)

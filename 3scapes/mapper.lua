@@ -1523,6 +1523,13 @@ function M.has_own_area(name)
   return map.areas[name] ~= nil
 end
 
+-- What the shipped map says room `id` is: "shop", "pub" or "guild" (from
+-- the standard room it is built on), or nil.
+function M.shipped_kind(id)
+  local s = shipped_room_of(tonumber(id))
+  return s and s.kind or nil
+end
+
 -- Shipped area `name`'s level (from its .rating), or nil.
 function M.shipped_level(name)
   return shipped and shipped.area_level and shipped.area_level(name) or nil
