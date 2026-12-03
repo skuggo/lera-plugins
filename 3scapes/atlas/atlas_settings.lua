@@ -43,18 +43,21 @@ local values, colours = {}, {}
 -- no file access, and the map's own file stays small.
 local backups = {}
 M.BACKUPS_KEPT = 3
+-- Routes '/atlas routes make' made (atlas_autoroutes), registered again
+-- each session: {hub, name, room, path, back}.
+local autoroutes = {}
 
 local function save()
   if not (store and store.set and store.save) then return end
   local s = {}
   for k, v in pairs(values) do s[k] = v end
-  store.set({ settings = s, colours = colours, backups = backups })
+  store.set({ settings = s, colours = colours, backups = backups, autoroutes = autoroutes })
   store.save()
 end
 
 -- Read the store; anything missing or of the wrong type takes its default.
 function M.load()
-  values, colours, backups = {}, {}, {}
+  values, colours, backups, autoroutes = {}, {}, {}, {}
   local data = {}
   if store and store.load and store.get then
     store.load()
@@ -69,11 +72,26 @@ function M.load()
       backups[#backups + 1] = bk
     end
   end
+  for _, r in ipairs(type(data.autoroutes) == "table" and data.autoroutes or {}) do
+    if type(r) == "table" and type(r.name) == "string" and type(r.path) == "string" then
+      autoroutes[#autoroutes + 1] = r
+    end
+  end
   for name, c in pairs(type(data.colours) == "table" and data.colours or {}) do
     if type(c) == "table" and tonumber(c.r) and tonumber(c.g) and tonumber(c.b) then
       colours[name] = { r = c.r, g = c.g, b = c.b }
     end
   end
+end
+
+-- The routes made by '/atlas routes make'.
+function M.autoroutes()
+  return autoroutes
+end
+
+function M.set_autoroutes(list)
+  autoroutes = type(list) == "table" and list or {}
+  save()
 end
 
 -- The backups, newest first: {day, at, data}.

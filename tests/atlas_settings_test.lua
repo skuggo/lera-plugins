@@ -253,6 +253,14 @@ do
   check("clicking_a_legend_line_picks_its_area", type(hit) == "table" and hit.area == "Forest")
 end
 
+-- Routes made by '/atlas routes make' are kept in the store.
+do
+  settings.set_autoroutes({ { hub = "magic", name = "elf_wood", room = 2, path = "e", back = "w" } })
+  settings.load()
+  local kept = settings.autoroutes()
+  check("made_routes_survive_a_reload", #kept == 1 and kept[1].name == "elf_wood" and kept[1].back == "w")
+end
+
 if failures > 0 then
   print("FAILED: " .. failures)
   os.exit(1)

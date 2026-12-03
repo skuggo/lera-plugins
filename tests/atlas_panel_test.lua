@@ -312,6 +312,8 @@ atlas.command("restore 2026-11-30")
 check("restore_hands_mapper_the_days_copy", calls[#calls] == "restore 2026-11-30")
 atlas.pin("Town", nil)
 check("relayout_lays_out_afresh", atlas.command("relayout"):find("laid out afresh", 1, true) ~= nil)
+check("routes_reports_what_it_would_make", (atlas.command("routes") or ""):find("route", 1, true) ~= nil,
+  atlas.command("routes"))
 atlas.command("relayout hand")
 check("relayout_hand_clears_hand_edits", calls[#calls] == "hand Town")
 check("check_says_when_all_is_well", atlas.command("check"):find("no problems", 1, true) ~= nil,

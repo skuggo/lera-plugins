@@ -22,6 +22,7 @@ local settings = require("atlas_settings")
 local settings_panel = require("atlas_settings_panel")
 local hover = require("atlas_hover")
 local rating = require("atlas_rating")
+local autoroutes = require("atlas_autoroutes")
 local area_names = require("atlas_names")
 local repair = require("atlas_repair")
 local perf = require("atlas_perf")
@@ -1354,6 +1355,20 @@ local function handle_command(args)
       said = "[atlas] " .. room.name .. (rest and (": " .. rest) or ": note cleared")
       redraw()
     end
+  elseif cmd == "routes" then
+    -- A speedwalk place for each realm area with none: from its hub and back.
+    local plans = autoroutes.plan()
+    if words[2] == "make" then
+      local n = autoroutes.make(plans)
+      settings.set_autoroutes(autoroutes.saved())
+      said = "[atlas] made " .. n .. " route" .. (n == 1 and "" or "s") .. " from the realm hubs"
+    else
+      local names = {}
+      for i = 1, math.min(8, #plans) do names[#names + 1] = plans[i].hub .. " -> " .. plans[i].name end
+      said = "[atlas] " .. #plans .. " area route" .. (#plans == 1 and "" or "s")
+        .. " can be made" .. (#names > 0 and (": " .. table.concat(names, ", ")
+        .. (#plans > #names and ", ..." or "")) or "") .. "; '/atlas routes make' makes them"
+    end
   elseif cmd == "rating" then
     -- Ask the game again for the area you stand in.
     local cur, area, why = here()
@@ -1417,7 +1432,7 @@ local function register_command()
     name = "/atlas",
     usage = "/atlas [library [search]|go <waypoint|.place>|place <name> [waypoint]|pin <area>|"
       .. "follow|top|perf|mudmap|reset room|area|changing|mode [mode]|note <text>|name <text>|roomnote [text]|rating|"
-      .. "sort <visit|name|level>|room forget|room move <area> [group]|"
+      .. "sort <visit|name|level>|routes [make]|room forget|room move <area> [group]|"
       .. "room exit <dir> forget|relayout [hand]|check [fix]|undo|backups|restore <day>|"
       .. "submap <name|main>|merge <a> <b>|"
       .. "links|relink <room> <command>|unlink <room>|forget <area>|export <area|all>|"
@@ -1433,6 +1448,8 @@ local function register_command()
       .. "of your own); 'roomnote' notes the room you last "
       .. "right-clicked (or stand in); 'rating' asks the game the area's name again; "
       .. "'sort' orders the library by last visit or name (a wizard also by level); "
+      .. "'routes' lists the speedwalk routes it can make from the realm hubs (magic, cha, sci) "
+      .. "to areas with no place yet, and back; 'routes make' makes them; "
       .. "'room' mends the room you right-clicked (or stand in): forget it, move it (or its "
       .. "group) to another area, or forget where one exit leads; 'relayout' lays the area "
       .. "out afresh ('hand' also clears hand-made submaps); 'check' lists what looks wrong "
@@ -1462,6 +1479,7 @@ end
 -- moment and are neither walking a route nor fighting.
 local RATING_DELAY_MS = 2000
 local rating_timer = nil
+local autoroutes_restored = false
 function M.maybe_ask_rating()
   local m = mapper()
   local cur = m and m.current_room and m.current_room()
@@ -1516,6 +1534,11 @@ local function watch_rooms()
       local rid = roominfo.room_id and roominfo.room_id()
       if rid and rid > 0 then
         check_room()
+        if not autoroutes_restored then
+          -- Speedwalk is loaded by the first room: register the routes kept.
+          autoroutes_restored = true
+          autoroutes.restore(settings.autoroutes())
+        end
         route.on_room(rid)
         tree.on_room(rid)
         tree.maybe_tie()
