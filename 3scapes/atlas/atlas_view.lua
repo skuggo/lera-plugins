@@ -29,7 +29,10 @@ end
 
 -- A display setting, or its default when there are no settings.
 local DEFAULT = { names = "hover", borders = true, waypoints = true,
-  stairs = true, stubs = true, link_labels = true }
+  stairs = true, stubs = true, link_labels = true, legend = true }
+
+-- Letters for the neighbouring areas in the legend, in order.
+local LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 local function want(key)
   if settings and settings.get then
     local v = settings.get(key)
@@ -350,6 +353,31 @@ local function draw_borders(rect, cam, l, m, area, submap, hover)
     if shown(cam, r, submap) then ids[#ids + 1] = id end
   end
   table.sort(ids)
+  -- With the legend, each neighbour gets a letter (in name order) drawn at
+  -- every exit into it; the names are listed once in the legend.
+  local legend = want("legend")
+  local letter_of, order = {}, {}
+  if legend then
+    local seen = {}
+    for _, id in ipairs(ids) do
+      local room = m.get_room(id)
+      for _, to in pairs(room and room.connections or {}) do
+        local dest = m.get_room(to)
+        local other = dest and dest.area
+        if other and other ~= area and not seen[other] then
+          seen[other] = true
+          order[#order + 1] = other
+        end
+      end
+    end
+    table.sort(order, function(a, b)
+      return area_names.label(m, a):lower() < area_names.label(m, b):lower()
+    end)
+    for i, other in ipairs(order) do
+      local k = (i - 1) % #LETTERS + 1
+      letter_of[other] = LETTERS:sub(k, k)
+    end
+  end
   for _, id in ipairs(ids) do
     local r, room = l.rooms[id], m.get_room(id)
     local dirs = {}
@@ -367,9 +395,13 @@ local function draw_borders(rect, cam, l, m, area, submap, hover)
         local ax, ay = M.project(cam, r.x, r.y, r.z)
         local ex, ey = M.project(cam, nx, ny, r.z)
         ui.line(rect, ax, ay, ex, ey, { color = colour, width = 1.5 })
+        if legend then
+          label(rect, ex + 0.5, ey - 0.5, letter_of[other], { color = colour })
+          hits[#hits + 1] = { x = ex + 1, y = ey, area = other }
+        end
         -- Each neighbour is named once a floor; its other exits keep their
         -- coloured line (pointing at one names it).
-        local near = false
+        local near = legend
         for _, n in ipairs(named) do
           if n.area == other and n.z == r.z then near = true end
         end
@@ -382,7 +414,34 @@ local function draw_borders(rect, cam, l, m, area, submap, hover)
       end
     end
   end
-  return border
+  return border, legend and order or nil, letter_of
+end
+
+-- The legend: each neighbour's letter and name in its colour, top right of
+-- the map, as many as fit (then "+N more"). A line is clickable like a
+-- name on the map.
+local function draw_legend(rect, m, rw, rh, order, letter_of)
+  if not order or #order == 0 then return end
+  local lines = {}
+  for _, other in ipairs(order) do
+    lines[#lines + 1] = { text = letter_of[other] .. " " .. area_names.label(m, other), area = other }
+  end
+  local room = math.max(1, rh - 3)
+  if #lines > room then
+    local more = #lines - (room - 1)
+    for i = #lines, room, -1 do lines[i] = nil end
+    lines[#lines + 1] = { text = "+" .. more .. " more" }
+  end
+  local width = 0
+  for _, ln in ipairs(lines) do width = math.max(width, #ln.text) end
+  local x = math.max(1, rw - width - 2)
+  for i, ln in ipairs(lines) do
+    local colour = ln.area and area_colour(ln.area) or COLOR.label
+    label(rect, x, i, ln.text, { color = colour })
+    if ln.area then
+      hits[#hits + 1] = { x = x + #ln.text / 2, y = i, area = ln.area, wide = #ln.text / 2 }
+    end
+  end
 end
 
 -- "waypoint home, place .bank": the waypoints of room `id` (from mapper)
@@ -599,8 +658,11 @@ function M.draw(rect, area, submap, cam, opts)
   if want("stubs") then draw_unvisited(rect, cam, l, m, submap) end
   draw_links(rect, cam, l, submap, opts.hover, m)
   if opts.path then draw_path(rect, cam, l, submap, opts.path) end
-  local border = want("borders") and draw_borders(rect, cam, l, m, area, submap, opts.hover)
-    or {}
+  local border, legend_order, letter_of = false, nil, nil
+  if want("borders") then
+    border, legend_order, letter_of = draw_borders(rect, cam, l, m, area, submap, opts.hover)
+  end
+  border = border or {}
   local rim = area_colour(area)
 
   -- Rooms far to near, so nearer floors cover the ones behind.
@@ -682,6 +744,7 @@ function M.draw(rect, area, submap, cam, opts)
   draw_jumps(rect, cam, l, m, submap, opts.hover)
   if submap then draw_way_in(rect, cam, l, m, submap) end
   draw_compass(rect, cam)
+  draw_legend(rect, m, rw, rh, legend_order, letter_of)
   for _, a in ipairs(labels) do M.draw_label(a[1], a[2], a[3], a[4], a[5]) end
   labels = {}
   return true

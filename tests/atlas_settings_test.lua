@@ -223,6 +223,7 @@ do
   room(26, "Shop", "@hired:Grocery Store@", { n = 24 })
   layout.forget("Town")
   cam.zoom = 3
+  settings.set("legend", false)
   draw()
   local forests, raw, clean = 0, false, false
   for _, d in ipairs(stubs.drawn("label")) do
@@ -232,6 +233,24 @@ do
   end
   check("a_neighbour_is_named_once_a_floor", forests == 1, forests)
   check("colour_markup_is_not_shown", not raw and clean)
+  -- The legend (default): a letter in the area's colour at each exit, and
+  -- the names once, in a legend in the map's corner.
+  settings.set("legend", true)
+  draw()
+  local forest_c = settings.colour_for("Forest")
+  local letter, legend_line, bare = 0, nil, false
+  for _, d in ipairs(stubs.drawn("label")) do
+    if #d.text == 1 and d.text:match("%u") and d.opts and same(d.opts.color, forest_c) then
+      letter = letter + 1
+    end
+    if d.text:match("^%u Forest$") then legend_line = d end
+    if d.text == "Forest" then bare = true end
+  end
+  check("legend_is_on_by_default", settings.get("legend") == true)
+  check("each_exit_gets_its_areas_letter", letter == 2, letter)
+  check("the_legend_names_the_letter", legend_line ~= nil and not bare)
+  local hit = legend_line and view.pick(legend_line.x + 2, legend_line.y)
+  check("clicking_a_legend_line_picks_its_area", type(hit) == "table" and hit.area == "Forest")
 end
 
 if failures > 0 then
