@@ -115,7 +115,9 @@ function M.new(prefix)
       id = tonumber(id)
       rooms[id] = { id = id, name = r.name or "Unknown", area = name,
         exits = r.exits or {}, connections = r.connections or {},
-        x = tonumber(r.x) or 0, y = tonumber(r.y) or 0, layer = r.layer or "default",
+        x = tonumber(r.x) or 0, y = tonumber(r.y) or 0, z = tonumber(r.z) or 0,
+        -- A grid room's x/y/z are its true place on its grid (mapper.grid_at).
+        grid = r.grid == true or nil, layer = r.layer or "default",
         virtual = false, last_seen = 0, desc = r.desc, shipped = true,
         changing = r.changing == true or nil,
         about = type(r.about) == "string" and r.about or nil,

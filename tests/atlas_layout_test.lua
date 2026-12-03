@@ -376,5 +376,21 @@ do
     lb.rooms[1300].submap ~= nil and lb.rooms[1300].submap ~= "", lb.rooms[1300].submap)
 end
 
+-- Rooms whose grid place the mudlib gives (shipped grid rooms) sit there,
+-- not where their exits would push them.
+do
+  local ga = area("Lab Grid", "grid")
+  room(ga, 1201, "Cell A", { e = 1202 })
+  room(ga, 1202, "Cell B", { w = 1201 })
+  room(ga, 1203, "Cell C", {})
+  local at_of = { [1201] = { x = 0, y = 0, z = 0 }, [1202] = { x = 1, y = 0, z = 0 },
+    [1203] = { x = 5, y = 3, z = 1 } }
+  fake.grid_at = function(id) return at_of[id] end
+  local lg = layout.build("Lab Grid")
+  check("a_grid_room_sits_at_its_grid_place", at(lg, 1203) == "5,3,1" and at(lg, 1202) == "1,0,0",
+    at(lg, 1203))
+  fake.grid_at = nil
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

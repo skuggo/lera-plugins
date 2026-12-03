@@ -182,5 +182,10 @@ mp.import_area({ format = "atlas-area", version = 1, area = { name = "Unknown" }
 local unk = mp.get_area("Unknown")
 check("a_walked_unknown_takes_no_shipped_rooms", unk and unk.rooms[600] and not unk.rooms[501])
 
+-- A shipped grid room's place on its grid reaches the layout.
+local g102 = mp.grid_at(102)
+check("a_grid_rooms_place_is_known", g102 and g102.x == 0 and g102.y == -1 and g102.z == 0)
+check("a_room_off_any_grid_has_none", mp.grid_at(201) == nil)
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
