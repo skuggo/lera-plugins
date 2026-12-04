@@ -24,7 +24,8 @@ local function moves(m, id, include_unusable)
     out[#out + 1] = { to = dest, command = dir, learned = false }
   end
   for _, link in ipairs(m.links and m.links(id) or {}) do
-    if link.usable ~= false or include_unusable then
+    -- A transport (board, wait, get off) is no step a walk can take.
+    if link.kind ~= "transport" and (link.usable ~= false or include_unusable) then
       out[#out + 1] = { to = link.to, command = link.command, learned = true }
     end
   end

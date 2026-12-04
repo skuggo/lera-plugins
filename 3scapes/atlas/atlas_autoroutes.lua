@@ -40,8 +40,12 @@ local function moves(m, id)
   for dir, dest in pairs(room and room.connections or {}) do
     out[#out + 1] = { to = dest, command = dir }
   end
+  -- A transport (a train or shuttle you board and wait on) is no step a
+  -- speedwalk can take.
   for _, link in ipairs(m.links and m.links(id) or {}) do
-    if link.usable ~= false then out[#out + 1] = { to = link.to, command = link.command } end
+    if link.usable ~= false and link.kind ~= "transport" then
+      out[#out + 1] = { to = link.to, command = link.command }
+    end
   end
   table.sort(out, function(a, b)
     if a.command ~= b.command then return a.command < b.command end
