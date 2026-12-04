@@ -11,12 +11,16 @@ local M = {}
 
 -- How long a step may take before the walk gives up on it.
 local STEP_TIMEOUT_MS = 4000
+-- How long a walk waits in place after sending what opens a way.
+local OPEN_WAIT_MS = 1000
 
 local function mapper()
   return plugin.get("mapper")
 end
 
--- Each way out of room `id`: {to, command, learned}.
+-- Each way out of room `id`: {to, command, learned, open, sometimes}. A
+-- conditional link is there only sometimes: `open` is what opens it, when
+-- the map knows.
 local function moves(m, id, include_unusable)
   local out = {}
   local room = m.get_room(id)
@@ -26,7 +30,9 @@ local function moves(m, id, include_unusable)
   for _, link in ipairs(m.links and m.links(id) or {}) do
     -- A transport (board, wait, get off) is no step a walk can take.
     if link.kind ~= "transport" and (link.usable ~= false or include_unusable) then
-      out[#out + 1] = { to = link.to, command = link.command, learned = true }
+      local sometimes = link.kind == "conditional" or nil
+      out[#out + 1] = { to = link.to, command = link.command, learned = true,
+        open = sometimes and link.open or nil, sometimes = sometimes }
     end
   end
   -- A fixed order keeps the same route from one search to the next.
@@ -93,13 +99,15 @@ local function nearest(m, reached, target)
 end
 
 -- The shortest route from room `from` to room `to`: {steps = commands,
--- rooms = rooms reached after each step, learned = per step}. nil, a reason
--- and the nearest reachable room when there is none.
+-- rooms = rooms reached after each step, learned = per step, stay = steps
+-- that open a way and leave you where you are, pause = steps taken only
+-- once you say so (a way there only sometimes, its opener unknown)}. nil, a
+-- reason and the nearest reachable room when there is none.
 function M.find(from, to)
   local m = mapper()
   if not m then return nil, "mapper is not loaded" end
   if not m.get_room(to) then return nil, "that room is not on the map" end
-  if from == to then return { steps = {}, rooms = {}, learned = {} } end
+  if from == to then return { steps = {}, rooms = {}, learned = {}, stay = {}, pause = {} } end
   local prev, how = search(m, from)
   if prev[to] == nil then
     local near = nearest(m, prev, to)
@@ -108,15 +116,23 @@ function M.find(from, to)
     if room then reason = reason .. "; the nearest known room is " .. room.name end
     return nil, reason, near
   end
-  local steps, rooms, learned = {}, {}, {}
+  local list = {}
   local id = to
   while id ~= from do
-    table.insert(steps, 1, how[id].command)
-    table.insert(rooms, 1, id)
-    table.insert(learned, 1, how[id].learned)
+    local mv = how[id]
+    table.insert(list, 1, { step = mv.command, room = id, learned = mv.learned,
+      pause = mv.sometimes and not mv.open or nil })
+    if mv.open then
+      table.insert(list, 1, { step = mv.open, room = prev[id], learned = false, stay = true })
+    end
     id = prev[id]
   end
-  return { steps = steps, rooms = rooms, learned = learned }
+  local r = { steps = {}, rooms = {}, learned = {}, stay = {}, pause = {} }
+  for i, e in ipairs(list) do
+    r.steps[i], r.rooms[i], r.learned[i] = e.step, e.room, e.learned
+    r.stay[i], r.pause[i] = e.stay, e.pause
+  end
+  return r
 end
 
 local DIRECTION = { n = true, s = true, e = true, w = true, ne = true, nw = true, se = true,
@@ -155,7 +171,26 @@ local function send_next()
     stop("arrived")
     return
   end
+  -- A way there only sometimes, and nothing known that opens it: wait for
+  -- you to open it and walk to the same room again.
+  if walk.route.pause[i] and walk.resumed ~= i then
+    walk.paused = i
+    print("[atlas] walk paused before '" .. step .. "': that way is only there sometimes. "
+      .. "Open it, then walk to the same room again.")
+    return
+  end
   mud.send(step)
+  -- What opens a way leaves you where you are: go on after a moment.
+  if walk.route.stay[i] then
+    local this = walk
+    local function go_on()
+      if walk ~= this or walk.index ~= i then return end
+      walk.index = i + 1
+      send_next()
+    end
+    if timer and timer.after then walk.timer = timer.after(OPEN_WAIT_MS, go_on) else go_on() end
+    return
+  end
   if timer and timer.after then
     local this = walk
     walk.timer = timer.after(STEP_TIMEOUT_MS, function()
@@ -178,6 +213,12 @@ function M.walk(from, to)
     print("[atlas] " .. why)
     return false, why
   end
+  -- A walk paused before a way that is only sometimes there goes on.
+  if walk and walk.paused and walk.to == to then
+    walk.resumed, walk.paused = walk.paused, nil
+    send_next()
+    return true
+  end
   local r, why = M.find(from, to)
   if not r then
     print("[atlas] " .. why)
@@ -185,7 +226,7 @@ function M.walk(from, to)
   end
   stop(nil)
   if #r.steps == 0 then return true end
-  walk = { route = r, index = 1, from = from }
+  walk = { route = r, index = 1, from = from, to = to }
   print("[atlas] walking " .. M.steps_string(r))
   send_next()
   return true

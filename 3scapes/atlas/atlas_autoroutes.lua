@@ -44,7 +44,11 @@ local function moves(m, id)
   -- speedwalk can take.
   for _, link in ipairs(m.links and m.links(id) or {}) do
     if link.usable ~= false and link.kind ~= "transport" then
-      out[#out + 1] = { to = link.to, command = link.command }
+      -- A way there only sometimes: what opens it first, or a pause
+      -- ('..' goes on) when the map does not know.
+      local first = nil
+      if link.kind == "conditional" then first = link.open or ".pause" end
+      out[#out + 1] = { to = link.to, command = link.command, first = first }
     end
   end
   table.sort(out, function(a, b)
@@ -66,14 +70,15 @@ local function walk_to(m, from, wanted)
     if id ~= from and room and wanted(room) then
       local steps = {}
       while id ~= from do
-        table.insert(steps, 1, how[id])
+        table.insert(steps, 1, how[id].command)
+        if how[id].first then table.insert(steps, 1, how[id].first) end
         id = prev[id]
       end
       return queue[head - 1], steps
     end
     for _, mv in ipairs(moves(m, id)) do
       if prev[mv.to] == nil and m.get_room(mv.to) then
-        prev[mv.to], how[mv.to] = id, mv.command
+        prev[mv.to], how[mv.to] = id, mv
         queue[#queue + 1] = mv.to
       end
     end
