@@ -661,6 +661,8 @@ learn_from_move = function(from, to)
   for _, dest in pairs(room.connections or {}) do
     if dest == to then return end
   end
+  -- Into a room whose way in is a moving Chaos object: last boot's spot.
+  if not M.keeps_link(from, to) then return end
   local kind = DIRECTIONS[normalize_dir(p.command)] and "hidden" or "special"
   local new = add_link(from, to, p.command, kind)
   last_learned = { from = from, to = to, command = p.command, at = lera.time(), new = new }
@@ -1621,10 +1623,34 @@ local function shipped_seen(name)
   end
 end
 
+-- The shipped map's room `id`, or nil.
+function M.shipped_room(id)
+  return shipped_room_of(tonumber(id))
+end
+
+-- Whether a link from room `from` to room `to` is worth keeping: not one
+-- from another area into a room reached through a Chaos object that lies in
+-- a random Chaos town room each boot or wanders (shipped moving_entry). Such
+-- a link points at last boot's spot: no line, no route.
+function M.keeps_link(from, to)
+  local t = shipped_room_of(tonumber(to))
+  if not (t and t.moving_entry) then return true end
+  local f = map.rooms[from] or shipped_room_of(tonumber(from))
+  local into = (map.rooms[to] and map.rooms[to].area) or t.area
+  return f ~= nil and f.area == into
+end
+
 -- Use `layer` (atlas_mudmap.new()) for rooms not walked; nil turns it off.
 function M.set_shipped(layer)
   shipped = (layer and layer.available and layer.available()) and layer or nil
   shipped_room_of = function(id) return shipped and shipped.room(id) or nil end
+  -- Links learned before into a moving way in go (see keeps_link).
+  for from, list in pairs(map.links) do
+    for i = #list, 1, -1 do
+      if not M.keeps_link(from, list[i].to) then table.remove(list, i) end
+    end
+    if #list == 0 then map.links[from] = nil end
+  end
   shipped_search = function(q) return shipped and shipped.search and shipped.search(q) or {} end
   shipped_loaded, shipped_views, alias_cache = {}, {}, {}
   changed()
