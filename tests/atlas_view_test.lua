@@ -438,5 +438,24 @@ do
   links[900] = nil
 end
 
+-- A transport link (board, wait, get off) draws dashed in its own colour.
+do
+  local tl = { name = "Rail Town", rooms = {}, mode = "fixed", submaps = {} }
+  areas["Rail Town"] = tl
+  rooms[950] = { id = 950, name = "Platform A", area = "Rail Town", connections = { e = 951 }, exits = {} }
+  rooms[951] = { id = 951, name = "Platform B", area = "Rail Town", connections = { w = 950 }, exits = {} }
+  tl.rooms[950], tl.rooms[951] = true, true
+  links[950] = { { to = 951, command = "ride the tram", kind = "transport", usable = true } }
+  stubs.clear()
+  view.draw(rect, "Rail Town", nil, view.camera(), { current = 950 })
+  local dashed = false
+  for _, d in ipairs(stubs.drawn("line")) do
+    if d.opts and d.opts.dash and d.opts.dash > 0 and d.opts.color and view.colour_of_kind
+      and d.opts.color == view.colour_of_kind("transport") then dashed = true end
+  end
+  check("a_transport_draws_dashed_in_its_colour", dashed)
+  links[950] = nil
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

@@ -84,5 +84,21 @@ do
 end
 check("restore_says_whether_speedwalk_was_there", auto.restore({}) == true)
 
+-- A transport (a train you board and wait on) is never part of a route.
+do
+  rooms[7] = { id = 7, name = "Far Station", area = "Far Isle", connections = {} }
+  realm["Far Isle"] = "Fantasy"
+  local real_areas = fake_mapper.areas
+  fake_mapper.areas = function() return { "Deep Wood", "Elf Wood", "Far Isle", "Hubtown", "Orc Pit" } end
+  links[1] = { { to = 7, command = "ride the train", kind = "transport", usable = true } }
+  links[7] = { { to = 1, command = "ride the train", kind = "transport", usable = true } }
+  pinned = { magic = 1, orcs = 4 }
+  local far
+  for _, p in ipairs(auto.plan()) do if p.area == "Far Isle" then far = p end end
+  check("no_route_rides_a_transport", far == nil)
+  links[1], links[7] = nil, nil
+  fake_mapper.areas = real_areas
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

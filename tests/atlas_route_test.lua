@@ -115,5 +115,14 @@ started = quiet(function() return route.walk(1, 5) end)
 check("a_walk_starts_once_the_fight_is_over", started == true and #sent == 1)
 route.stop()
 
+-- A transport (board a train, wait, get off) is never a step of a route.
+do
+  local saved = links[5]
+  links[5] = { { to = 6, command = "ride the train", kind = "transport", usable = true } }
+  local none = route.find(1, 6)
+  check("a_route_never_rides_a_transport", none == nil)
+  links[5] = saved
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
