@@ -133,6 +133,13 @@ l = layout.build("Street")
 check("a_special_link_starts_a_submap", l.rooms[44].submap ~= nil
   and l.rooms[44].submap ~= l.rooms[42].submap)
 links[41] = nil
+-- So does a gated one (only some may pass: it was a special link first).
+links[41] = { { to = 44, command = "enter mirror 1", kind = "gated", usable = true } }
+room(street, 44, "Treehouse", { s = 41 })
+l = layout.build("Street")
+check("a_gated_link_starts_a_submap", l.rooms[44].submap ~= nil
+  and l.rooms[44].submap ~= l.rooms[42].submap)
+links[41] = nil
 
 -- Hand edits: a submap made by hand outlives a rebuild and beats the rules.
 check("make_submap_takes_rooms", layout.make_submap("Town", { 2, 6 }, "Northside") == true)

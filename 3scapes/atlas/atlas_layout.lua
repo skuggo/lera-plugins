@@ -198,7 +198,7 @@ local function target_submap(l, area, m, from, e, grid)
   if grid then return here, false end
   if OUT_OF[e.dir] then return here and l.submaps[here].parent or nil, false end
   if kept_in[area.name] and kept_in[area.name][e.to] then return here, false end
-  if INTO[e.dir] or e.kind == "special" or (not STEP[e.dir] and e.kind == "exit") then
+  if INTO[e.dir] or e.kind == "special" or e.kind == "gated" or (not STEP[e.dir] and e.kind == "exit") then
     return fresh_name(l, submap_base(m, e)), true
   end
   return here, false
