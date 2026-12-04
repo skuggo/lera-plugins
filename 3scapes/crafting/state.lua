@@ -108,6 +108,12 @@ local function apply_info(m)
   rec.bonus_logistics = num(b.logistics)
   rec.bonus_soul_cap = num(b.soul_cap)
   rec.bonus_soul_gain = num(b.soul_gain)
+  -- The refine mode ('crefine mode'): name, how many times a unit's raws,
+  -- fuel and time, and its chance (%) of one grade better.
+  if type(m.refine) == "table" then
+    rec.refine = { mode = tostring(m.refine.mode or "balanced"), mult = num(m.refine.mult) or 1,
+      chance = num(m.refine.chance) or 0 }
+  end
   rec.upgrade_tiers = {}
   if type(m.upgrade_tiers) ~= "table" then return end
   for _, row in ipairs(m.upgrade_tiers) do
