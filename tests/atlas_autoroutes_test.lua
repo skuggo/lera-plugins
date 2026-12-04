@@ -100,6 +100,22 @@ do
   fake_mapper.areas = real_areas
 end
 
+-- A gated way (newbie mirrors) is never part of a route.
+do
+  rooms[9] = { id = 9, name = "Mirror Land", area = "Mirror Land", connections = {} }
+  realm["Mirror Land"] = "Fantasy"
+  local real_areas = fake_mapper.areas
+  fake_mapper.areas = function() return { "Deep Wood", "Elf Wood", "Hubtown", "Mirror Land", "Orc Pit" } end
+  links[1] = { { to = 9, command = "enter mirror 1", kind = "gated", usable = true } }
+  links[9] = { { to = 1, command = "out", kind = "special", usable = true } }
+  pinned = { magic = 1, orcs = 4 }
+  local hit
+  for _, p in ipairs(auto.plan()) do if p.area == "Mirror Land" then hit = p end end
+  check("no_route_takes_a_gated_way", hit == nil)
+  links[1], links[9] = nil, nil
+  fake_mapper.areas = real_areas
+end
+
 -- A conditional link: its opener goes first, or a pause when none is known.
 do
   check("a_path_opens_a_conditional_link_first",

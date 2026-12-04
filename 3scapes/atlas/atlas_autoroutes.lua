@@ -41,9 +41,10 @@ local function moves(m, id)
     out[#out + 1] = { to = dest, command = dir }
   end
   -- A transport (a train or shuttle you board and wait on) is no step a
-  -- speedwalk can take.
+  -- speedwalk can take, nor a gated way only some may pass (the newbie
+  -- mirrors).
   for _, link in ipairs(m.links and m.links(id) or {}) do
-    if link.usable ~= false and link.kind ~= "transport" then
+    if link.usable ~= false and link.kind ~= "transport" and link.kind ~= "gated" then
       -- A way there only sometimes: what opens it first, or a pause
       -- ('..' goes on) when the map does not know.
       local first = nil
