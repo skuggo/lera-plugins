@@ -124,5 +124,39 @@ do
   links[5] = saved
 end
 
+-- A conditional link with a known opener: the walk sends the opener, waits
+-- a moment in the same room, then takes the link.
+do
+  local saved = links[5]
+  links[5] = { { to = 6, command = "down", kind = "conditional", open = "move pillar", usable = true } }
+  local r = route.find(5, 6)
+  check("a_route_opens_a_conditional_link_first", r and #r.steps == 2 and r.steps[1] == "move pillar"
+    and r.steps[2] == "down" and r.rooms[1] == 5 and r.rooms[2] == 6, r and table.concat(r.steps, ","))
+  sent, timers = {}, {}
+  quiet(function() route.walk(5, 6) end)
+  check("the_opener_is_sent_first", sent[1] == "move pillar" and #sent == 1)
+  quiet(fire_timers)
+  check("then_the_way_it_opened", sent[2] == "down" and route.is_walking())
+  quiet(function() route.on_room(6) end)
+  check("and_the_walk_arrives", not route.is_walking())
+  links[5] = saved
+end
+
+-- A conditional link nobody knows how to open: the walk pauses before it,
+-- and walking to the same room again goes on from there.
+do
+  local saved = links[5]
+  links[5] = { { to = 6, command = "down", kind = "conditional", usable = true } }
+  sent, timers, printed = {}, {}, {}
+  quiet(function() route.walk(5, 6) end)
+  check("a_walk_pauses_before_a_way_that_is_only_sometimes_there", #sent == 0 and route.is_walking()
+    and table.concat(printed, " "):find("paused", 1, true) ~= nil, table.concat(printed, " "))
+  quiet(function() route.walk(5, 6) end)
+  check("walking_there_again_goes_on", sent[1] == "down")
+  quiet(function() route.on_room(6) end)
+  check("and_arrives", not route.is_walking())
+  links[5] = saved
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

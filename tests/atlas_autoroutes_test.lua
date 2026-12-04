@@ -100,5 +100,27 @@ do
   fake_mapper.areas = real_areas
 end
 
+-- A conditional link: its opener goes first, or a pause when none is known.
+do
+  check("a_path_opens_a_conditional_link_first",
+    auto.path_string({ "e", "move pillar", "d" }) == "e(move pillar)d", auto.path_string({ "e", "move pillar", "d" }))
+  rooms[7] = { id = 7, name = "Crypt", area = "Crypt", connections = {} }
+  rooms[8] = { id = 8, name = "Vault", area = "Vault", connections = {} }
+  realm["Crypt"], realm["Vault"] = "Fantasy", "Fantasy"
+  local real_areas = fake_mapper.areas
+  fake_mapper.areas = function() return { "Crypt", "Deep Wood", "Elf Wood", "Hubtown", "Orc Pit", "Vault" } end
+  links[1] = { { to = 7, command = "down", kind = "conditional", open = "move pillar", usable = true },
+    { to = 8, command = "up", kind = "conditional", usable = true } }
+  links[7] = { { to = 1, command = "up", kind = "special", usable = true } }
+  links[8] = { { to = 1, command = "down", kind = "special", usable = true } }
+  pinned = { magic = 1, orcs = 4 }
+  local got = {}
+  for _, p in ipairs(auto.plan()) do got[p.area] = p.path end
+  check("a_route_sends_the_opener_before_a_conditional_link", got.Crypt == "(move pillar)d", got.Crypt)
+  check("a_route_pauses_before_a_conditional_link_with_no_opener", got.Vault == "(.pause)u", got.Vault)
+  links[1], links[7], links[8] = nil, nil, nil
+  fake_mapper.areas = real_areas
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
