@@ -216,5 +216,11 @@ local hut = mp.get_area("Unknown: Hut Row")
 check("a_single_shared_room_takes_no_shipped_map", hut and hut.rooms[991] and hut.rooms[702]
   and not hut.rooms[701])
 
+-- A room reached through a moving Chaos object: no link into it from
+-- outside its area is kept (it would point at last boot's spot).
+check("a_moving_entry_is_known", mp.shipped_room(201) and mp.shipped_room(201).moving_entry == true)
+check("no_link_into_a_moving_entry_from_another_area", mp.keeps_link(101, 201) == false)
+check("links_inside_an_area_are_kept", mp.keeps_link(101, 102) == true)
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

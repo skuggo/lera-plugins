@@ -118,6 +118,8 @@ function M.new(prefix)
         x = tonumber(r.x) or 0, y = tonumber(r.y) or 0, z = tonumber(r.z) or 0,
         -- A grid room's x/y/z are its true place on its grid (mapper.grid_at).
         grid = r.grid == true or nil, layer = r.layer or "default",
+        -- Reached through a Chaos object that moves (mapper.keeps_link).
+        moving_entry = r.moving_entry == true or nil,
         virtual = false, last_seen = 0, desc = r.desc, shipped = true,
         changing = r.changing == true or nil,
         about = type(r.about) == "string" and r.about or nil,
