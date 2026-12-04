@@ -28,8 +28,10 @@ local function moves(m, id, include_unusable)
     out[#out + 1] = { to = dest, command = dir, learned = false }
   end
   for _, link in ipairs(m.links and m.links(id) or {}) do
-    -- A transport (board, wait, get off) is no step a walk can take.
-    if link.kind ~= "transport" and (link.usable ~= false or include_unusable) then
+    -- A transport (board, wait, get off) is no step a walk can take, nor a
+    -- gated way only some may pass (the newbie mirrors).
+    if link.kind ~= "transport" and link.kind ~= "gated"
+        and (link.usable ~= false or include_unusable) then
       local sometimes = link.kind == "conditional" or nil
       out[#out + 1] = { to = link.to, command = link.command, learned = true,
         open = sometimes and link.open or nil, sometimes = sometimes }

@@ -124,6 +124,14 @@ do
   links[5] = saved
 end
 
+-- A gated way (the newbie mirrors, level 1-4 only) is never a step either.
+do
+  local saved = links[5]
+  links[5] = { { to = 6, command = "enter mirror 5", kind = "gated", usable = true } }
+  check("a_route_never_takes_a_gated_way", route.find(1, 6) == nil)
+  links[5] = saved
+end
+
 -- A conditional link with a known opener: the walk sends the opener, waits
 -- a moment in the same room, then takes the link.
 do

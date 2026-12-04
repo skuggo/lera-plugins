@@ -75,6 +75,8 @@ local COLOR = {
   conditional = { r = 235, g = 200, b = 90, a = 255 },
   -- A train or shuttle between stations: board, wait, get off.
   transport = { r = 110, g = 190, b = 140, a = 255 },
+  -- A way only some may pass (the newbie mirrors): drawn, never walked.
+  gated = { r = 170, g = 150, b = 210, a = 255 },
   faded = { r = 150, g = 150, b = 150, a = 80 },
   unvisited = { r = 120, g = 120, b = 120, a = 90 },
   -- A compass exit never walked: a ghost box with a "?" where it leads.
@@ -262,7 +264,7 @@ local function draw_links(rect, cam, l, submap, hover, m)
       local ax, ay = M.project(cam, a.x, a.y, a.z)
       local bx, by = M.project(cam, b.x, b.y, b.z)
       local learned = c.kind == "hidden" or c.kind == "special" or c.kind == "conditional"
-        or c.kind == "transport"
+        or c.kind == "transport" or c.kind == "gated"
       local color = not c.usable and COLOR.faded
         or (c.kind ~= "exit" and COLOR[c.kind]) or COLOR.edge
       -- A link between rooms that are not neighbours on the map is a jump:
