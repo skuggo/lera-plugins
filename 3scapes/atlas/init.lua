@@ -1566,7 +1566,12 @@ local function watch_rooms()
           -- once speedwalk has its routes (tried again on each room).
           local sw = plugin.get("speedwalk")
           local flatten = speedwalk_flatten()
-          local n = flatten and repin.run(mapper(), sw, flatten)
+          -- 'guild' lands in the hall of the character's guild.
+          give_mudmap()
+          local halls = mudmap and mudmap.guild_halls and mudmap.guild_halls() or {}
+          local stats = plugin.get("player_stats")
+          local guild = stats and stats.guild and stats.guild()
+          local n = flatten and repin.run(mapper(), sw, flatten, halls, guild)
           if n then
             repinned = true
             if n > 0 then print("[atlas] " .. n .. " speedwalk places pinned where their walks end") end

@@ -3,8 +3,13 @@
 -- From the place pinned at home, every speedwalk route is replayed on the
 -- map, step by step. A route the map can follow to its end pins its place
 -- to the room it ends in, and the routes from that place are replayed in
--- turn. A route with a command the map does not know (an action, a guild
--- teleport) keeps the pin it had: where it ends cannot be known.
+-- turn. A route with a command the map does not know (an action) keeps the
+-- pin it had: where it ends cannot be known.
+--
+-- 'guild' (or 'nofollow guild') from home is the house guild portal: it
+-- lands in the walking character's guild hall. A place named after a guild
+-- ('knights', 'morphs') is that guild's hall; any other walk through it is
+-- followed only when the character's guild is known.
 local M = {}
 
 -- The long names of the short compass commands, both ways.
@@ -36,13 +41,31 @@ local function ride(m, id)
   end
 end
 
+-- Place names that are not the guild's name with an s.
+local GUILD_ALIAS = { morph = "changeling", morphs = "changeling" }
+
+-- The guild place `name` is the hall of, from `halls` (guild -> room), or nil.
+function M.guild_of(name, halls)
+  name = tostring(name or ""):lower()
+  if not halls then return nil end
+  local plain = name:gsub("s$", "")
+  local plain_es = name:gsub("es$", "")
+  for _, g in ipairs({ GUILD_ALIAS[name] or name, name, plain, plain_es }) do
+    if halls[g] then return g end
+  end
+end
+
 -- Where `commands` from room `from` end, or nil when a step cannot be
 -- followed on the map. A pause waits out a ride (a ferry, a portal's
--- drift): where the room has a 'wait' way, it is taken.
-function M.replay(m, from, commands)
+-- drift): where the room has a 'wait' way, it is taken. A guild step goes
+-- to room `hall` (nil when not known).
+function M.replay(m, from, commands, hall)
   local at = from
   for _, cmd in ipairs(commands) do
-    if cmd == ".pause" then
+    if cmd == "guild" or cmd == "nofollow guild" then
+      if not hall then return nil end
+      at = hall
+    elseif cmd == ".pause" then
       at = ride(m, at) or at
     elseif cmd:sub(1, 1) ~= "." then
       local to = step(m, at, cmd)
@@ -54,9 +77,10 @@ function M.replay(m, from, commands)
 end
 
 -- Re-pin every place a route from home reaches. `flatten` turns a path
--- string into commands. Returns the number of pins changed, or nil when
--- speedwalk has no routes or home is not pinned yet.
-function M.run(m, sw, flatten)
+-- string into commands; `halls` (guild -> room) and `my_guild` (the
+-- character's) place guild steps. Returns the number of pins changed, or
+-- nil when speedwalk has no routes or home is not pinned yet.
+function M.run(m, sw, flatten, halls, my_guild)
   if not (m and sw and sw.routes and sw.place_rooms and sw.pin_place) then return nil end
   local routes = sw.routes()
   local pins = sw.place_rooms()
@@ -74,7 +98,9 @@ function M.run(m, sw, flatten)
     for _, r in ipairs(from[place] or {}) do
       if not found[r.to] then
         local ok, commands = pcall(flatten, r.path_str or "")
-        local at = ok and type(commands) == "table" and M.replay(m, found[place], commands)
+        local g = M.guild_of(r.to, halls) or M.guild_of(my_guild, halls)
+        local hall = g and halls[g]
+        local at = ok and type(commands) == "table" and M.replay(m, found[place], commands, hall)
         if at then
           found[r.to] = at
           queue[#queue + 1] = r.to
