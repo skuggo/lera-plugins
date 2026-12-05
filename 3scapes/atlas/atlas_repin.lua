@@ -34,10 +34,11 @@ local function step(m, id, cmd)
   return verb and c[verb] or nil
 end
 
--- The room a timed ride from room `id` ends in (its one 'wait' way), or nil.
+-- The room a timed ride from room `id` ends in (its one 'wait' way), or
+-- nil. One only some players get (a prison) is gated and not taken.
 local function ride(m, id)
   for _, link in ipairs(m.links and m.links(id) or {}) do
-    if link.command == "wait" then return link.to end
+    if link.command == "wait" and link.kind ~= "gated" then return link.to end
   end
 end
 
@@ -101,6 +102,9 @@ function M.run(m, sw, flatten, halls, my_guild)
         local g = M.guild_of(r.to, halls) or M.guild_of(my_guild, halls)
         local hall = g and halls[g]
         local at = ok and type(commands) == "table" and M.replay(m, found[place], commands, hall)
+        -- A room that moves you on by itself (a timed drop) has done so
+        -- before the next walk starts; a walk ending in a pause rode already.
+        if at and commands[#commands] ~= ".pause" then at = ride(m, at) or at end
         if at then
           found[r.to] = at
           queue[#queue + 1] = r.to
