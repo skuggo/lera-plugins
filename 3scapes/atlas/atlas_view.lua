@@ -29,7 +29,7 @@ end
 
 -- A display setting, or its default when there are no settings.
 local DEFAULT = { names = "hover", borders = true, waypoints = true,
-  stairs = true, stubs = true, link_labels = true, legend = true }
+  stairs = true, stubs = true, link_labels = true, legend = true, kinds = true }
 
 -- Letters for the neighbouring areas in the legend, in order.
 local LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
@@ -95,12 +95,24 @@ local COLOR = {
   both = { r = 105, g = 140, b = 200, a = 255 },
   -- A room whose exits differed from the map's on a visit: a "!" beside it.
   changed = { r = 235, g = 70, b = 60, a = 255 },
-  -- A shop, pub or guild room (the shipped map): its letter beside it.
-  kind = { r = 240, g = 215, b = 120, a = 255 },
+  -- A shop, pub or guild room (the shipped map): its box in the kind's
+  -- colour, its letter inside.
+  shop = { r = 80, g = 160, b = 90, a = 255 },
+  pub = { r = 195, g = 125, b = 55, a = 255 },
+  guild = { r = 175, g = 75, b = 95, a = 255 },
+  -- Marks inside a box: light on a dark lid, dark on a bright one.
+  mark_light = { r = 245, g = 245, b = 245, a = 255 },
+  mark_dark = { r = 25, g = 25, b = 30, a = 255 },
 }
 
--- The letter beside a room the shipped map knows the kind of.
+-- The letter inside a room the shipped map knows the kind of.
 local KIND_MARK = { shop = "$", pub = "P", guild = "G" }
+
+-- The colour marks inside a box of colour `fill` are written in.
+local function mark_colour(fill)
+  local lum = 0.3 * fill.r + 0.59 * fill.g + 0.11 * fill.b
+  return lum > 150 and COLOR.mark_dark or COLOR.mark_light
+end
 
 -- The details strip's colour for each kind of line (atlas_hover's keys).
 local HOVER_COLOUR = {
@@ -738,9 +750,12 @@ function M.draw(rect, area, submap, cam, opts)
     local cx, cy = M.project(cam, o.r.x, o.r.y, o.r.z)
     -- Off the pane: nothing to draw, and the scene's room is better spent.
     if cx > -margin and cx < rw + margin and cy > -margin and cy < rh + margin then
-      draw_box(rect, cam, o.id, o.r.x, o.r.y, o.r.z,
-        o.id == opts.current and COLOR.current or COLOR[kinds[o.id] or "room"],
-        border[o.id] and rim or nil)
+      -- Fill: where you stand, else a shop, pub or guild, else a waypoint
+      -- or place, else a plain room.
+      local kind = want("kinds") and m.shipped_kind and m.shipped_kind(o.id)
+      local fill = o.id == opts.current and COLOR.current
+        or (KIND_MARK[kind or ""] and COLOR[kind]) or COLOR[kinds[o.id] or "room"]
+      draw_box(rect, cam, o.id, o.r.x, o.r.y, o.r.z, fill, border[o.id] and rim or nil)
       hits[#hits + 1] = { x = cx, y = cy, room = o.id }
       -- Its exits changed since it was mapped: a red "!", a click on it
       -- asks what to reset.
@@ -750,15 +765,16 @@ function M.draw(rect, area, submap, cam, opts)
         hits[#hits + 1] = { x = bx, y = by, changed = o.id }
       end
       local pointed = o.id == opts.hover
-      -- One floor shown: every stair is marked, the floors it leads to are
-      -- hidden. In 3D only the pointed room's.
+      -- Inside the box: a shop, pub or guild letter once close enough to
+      -- read, then the stairs. One floor shown: every stair is marked, the
+      -- floors it leads to are hidden. In 3D only the pointed room's.
+      local mark = ((close or pointed) and KIND_MARK[kind or ""]) or ""
       if want("stairs") and stairs[o.id] and (pointed or M.one_floor(cam)) then
-        label(rect, cx + BOX * cam.zoom, cy - 1, stairs[o.id], { color = COLOR.label })
+        mark = mark .. stairs[o.id]
       end
-      -- Shops, pubs and guild rooms: a letter, once close enough to read.
-      local kmark = want("kinds") and (close or pointed) and m.shipped_kind
-        and KIND_MARK[m.shipped_kind(o.id) or ""]
-      if kmark then label(rect, cx + BOX * cam.zoom, cy, kmark, { color = COLOR.kind }) end
+      if mark ~= "" then
+        label(rect, cx - #mark / 2, cy, mark, { color = mark_colour(fill) })
+      end
       -- Names: "hover" where you stand and point; "all" every room once
       -- zoomed in (the pointer's only, zoomed out); "off" none.
       local names = want("names")

@@ -15,7 +15,7 @@ local ROWS = {
   { key = "borders", label = "Area borders" },
   { key = "waypoints", label = "Waypoints" },
   { key = "stairs", label = "Stair marks" },
-  { key = "kinds", label = "Shop, pub and guild marks" },
+  { key = "kinds", label = "Shop, pub and guild colours" },
   { key = "stubs", label = "Unwalked exits" },
   { key = "link_labels", label = "Link commands" },
   { key = "details", label = "Room details" },
