@@ -399,5 +399,28 @@ do
   fake.grid_at = nil
 end
 
+-- A book entered from the path ('open journal'): its pages turn by named
+-- ways that lead back ('page2' on, 'page1' back): one submap, not one per page.
+do
+  local lib = area("Lib")
+  -- The grounds are bigger than the book (a bigger submap is kept on the map).
+  room(lib, 400, "Path", { e = 401 })
+  room(lib, 401, "Courtyard", { w = 400, e = 402 })
+  room(lib, 402, "Gate", { w = 401, e = 403 })
+  room(lib, 403, "Lawn", { w = 402 })
+  room(lib, 410, "Lore: Page 1", { page2 = 411, withdraw = 400 })
+  room(lib, 411, "Lore: Page 2", {})
+  room(lib, 412, "Lore: Page 3", {})
+  links[400] = { { to = 410, command = "open journal", kind = "special", usable = true } }
+  links[411] = { { to = 410, command = "page1", kind = "hidden", usable = true },
+    { to = 412, command = "bugfree", kind = "hidden", usable = true } }
+  links[412] = { { to = 411, command = "page2", kind = "hidden", usable = true } }
+  local b = layout.build("Lib")
+  local s1, s2, s3 = b.rooms[410].submap, b.rooms[411].submap, b.rooms[412].submap
+  check("a_book_is_one_submap", s1 ~= nil and s1 == s2 and s2 == s3,
+    tostring(s1) .. "/" .. tostring(s2) .. "/" .. tostring(s3))
+  check("the_way_into_the_book_still_starts_it", b.rooms[400].submap == nil and s1 ~= nil)
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
