@@ -818,6 +818,19 @@ end
 --------------------------------------------------------------------------------
 
 -- The room place `name` was pinned to, or nil.
+-- A command you type: once a walk to a place has sent its last step, the
+-- place is pinned where you stand now, before your command moves you on
+-- (the Nexus is one step past the entrance to Fantasy).
+function M.on_input(text)
+  local p = pin_pending
+  if p and p.room and #walk_queue == 0 and not walk_paused then
+    if p.timer and timer and timer.cancel then timer.cancel(p.timer) end
+    place_rooms[p.place] = p.room
+    pin_pending = nil
+  end
+  return text
+end
+
 function M.place_room(name)
   return place_rooms[name]
 end
