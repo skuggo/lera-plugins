@@ -84,7 +84,9 @@ do
 end
 check("restore_says_whether_speedwalk_was_there", auto.restore({}) == true)
 
--- A transport (a train you board and wait on) is never part of a route.
+-- A transport (a train you board and wait on) is boarded, then the walk
+-- pauses until you go on ('..') when it arrives; a timed one ('wait') is
+-- only the pause.
 do
   rooms[7] = { id = 7, name = "Far Station", area = "Far Isle", connections = {} }
   realm["Far Isle"] = "Fantasy"
@@ -95,7 +97,13 @@ do
   pinned = { magic = 1, orcs = 4 }
   local far
   for _, p in ipairs(auto.plan()) do if p.area == "Far Isle" then far = p end end
-  check("no_route_rides_a_transport", far == nil)
+  check("a_ride_is_boarded_then_paused", far and far.path == "(ride the train)(.pause)",
+    far and far.path)
+  check("the_way_back_rides_too", far and far.back == "(ride the train)(.pause)", far and far.back)
+  links[1] = { { to = 7, command = "wait", kind = "transport", usable = true } }
+  far = nil
+  for _, p in ipairs(auto.plan()) do if p.area == "Far Isle" then far = p end end
+  check("a_timed_ride_is_only_the_pause", far and far.path == "(.pause)", far and far.path)
   links[1], links[7] = nil, nil
   fake_mapper.areas = real_areas
 end

@@ -46,6 +46,15 @@ check("a_walk_with_an_unknown_command_keeps_its_pin", pins.shop == 99, pins.shop
 check("an_exit_taken_with_a_word_is_followed", pins.fan == 7, pins.fan)
 check("it_says_how_many_changed", n == 4, n)
 check("a_second_run_changes_nothing", repin.run(m, sw, flatten) == 0)
+-- A pause waits out a ride: the room's 'wait' way is taken.
+rooms[8] = { id = 8, connections = { board = 9 } }
+rooms[9] = { id = 9, connections = {} }
+rooms[10] = { id = 10, connections = {} }
+links[9] = { { to = 10, command = "wait", kind = "transport" } }
+rooms[1].connections.docks = 8
+routes[#routes + 1] = { from = "home", to = "isle", path_str = "docks board .pause" }
+repin.run(m, sw, flatten)
+check("a_pause_rides_to_where_the_ride_ends", pins.isle == 10, pins.isle)
 pins.home = nil
 check("without_home_it_waits", repin.run(m, sw, flatten) == nil)
 
