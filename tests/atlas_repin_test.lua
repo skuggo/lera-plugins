@@ -78,6 +78,27 @@ check("guild_names", repin.guild_of("morphs", halls) == "changeling"
   and repin.guild_of("knights", halls) == "knight" and repin.guild_of("witches", halls) == "witch",
   repin.guild_of("morphs", halls))
 
+-- A walk that ends in a room that moves you on by itself (Hell's freefall)
+-- ends where it drops you: the next walk starts there.
+rooms[40] = { id = 40, connections = {} }
+rooms[41] = { id = 41, connections = { nw = 42 } }
+rooms[42] = { id = 42, connections = {} }
+links[40] = { { to = 41, command = "wait", kind = "transport" } }
+rooms[1].connections.fall = 40
+routes[#routes + 1] = { from = "home", to = "pit", path_str = "fall" }
+routes[#routes + 1] = { from = "pit", to = "lair", path_str = "nw" }
+repin.run(m, sw, flatten)
+check("a_walk_ending_in_a_drop_ends_below", pins.pit == 41 and pins.lair == 42,
+  tostring(pins.pit) .. " " .. tostring(pins.lair))
+
+-- A timed move only some players get (Pinnacle's prison) is not taken.
+rooms[50] = { id = 50, connections = {} }
+links[50] = { { to = 51, command = "wait", kind = "gated" } }
+rooms[1].connections.gate = 50
+routes[#routes + 1] = { from = "home", to = "gatehouse", path_str = "gate" }
+repin.run(m, sw, flatten)
+check("a_gated_drop_is_not_taken", pins.gatehouse == 50, pins.gatehouse)
+
 pins.home = nil
 check("without_home_it_waits", repin.run(m, sw, flatten) == nil)
 

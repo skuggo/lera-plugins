@@ -1,1 +1,0 @@
-return {["area"]={["mode"]="fixed",["name"]="Chaos Mines",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[60531]={["connections"]={},["desc"]="SOMETHING BAD HAPPENED GRAB A WIZ!!!",["exits"]={[1]="chute",},["layer"]="default",["name"]="A musty mine shaft",["path"]="items/crafting/rooms/mines/rooms/l0r22",["x"]=0,["y"]=0,},},["version"]=1,}
