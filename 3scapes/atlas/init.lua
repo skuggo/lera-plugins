@@ -1377,12 +1377,13 @@ local function handle_command(args)
       redraw()
     end
   elseif cmd == "routes" then
-    -- A speedwalk place for each realm area with none: from its hub and back.
+    -- A speedwalk place for each listed area with none: in from the closest
+    -- place, back to the place nearest from there.
     local plans = autoroutes.plan()
     if words[2] == "make" then
       local n = autoroutes.make(plans)
       settings.set_autoroutes(autoroutes.saved())
-      said = "[atlas] made " .. n .. " route" .. (n == 1 and "" or "s") .. " from the realm hubs"
+      said = "[atlas] made " .. n .. " route" .. (n == 1 and "" or "s") .. " from the closest places"
     else
       local names = {}
       for i = 1, math.min(8, #plans) do names[#names + 1] = plans[i].hub .. " -> " .. plans[i].name end
@@ -1469,8 +1470,8 @@ local function register_command()
       .. "of your own); 'roomnote' notes the room you last "
       .. "right-clicked (or stand in); 'rating' asks the game the area's name again; "
       .. "'sort' orders the library by last visit or name (a wizard also by level); "
-      .. "'routes' lists the speedwalk routes it can make from the realm hubs (magic, cha, sci) "
-      .. "to areas with no place yet, and back; 'routes make' makes them; "
+      .. "'routes' lists the speedwalk routes it can make to areas with no place yet, in from "
+      .. "the closest place and back to the nearest one; 'routes make' makes them; "
       .. "'room' mends the room you right-clicked (or stand in): forget it, move it (or its "
       .. "group) to another area, or forget where one exit leads; 'relayout' lays the area "
       .. "out afresh ('hand' also clears hand-made submaps); 'check' lists what looks wrong "
