@@ -184,6 +184,57 @@ do
   check("every_chained_group_is_split_once_the_same_way", ok and not twice)
 end
 
+-- ---- the shipped map knows the area ---------------------------------------------
+-- Rooms the game files under "Unknown" that the mudlib map places in a real
+-- area (the Pinnacle's science entrance: Foundation) go there, not into a
+-- one-room group of their own.
+local shipped_rooms = {
+  [50] = { id = 50, name = "Science Gate", area = "Foundation", connections = {} },
+  [51] = { id = 51, name = "Odd Hut", area = "Unknown", connections = {} },
+}
+local layer = { available = function() return true end,
+  room = function(id) return shipped_rooms[id] end,
+  area = function() return nil end,
+  area_of_room = function(id) return shipped_rooms[id] and shipped_rooms[id].area end }
+mp = fresh(nil)
+mp.set_shipped(layer)
+enter(50, "Science Gate", "Unknown", { "w" }, { w = 52 })
+check("a_shipped_area_wins_over_unknown", mp.get_room(50).area == "Foundation"
+  and mp.get_room(50).raw_area == nil, mp.get_room(50).area)
+check("no_one_room_group_is_made", mp.get_area("Unknown: Science Gate") == nil)
+enter(51, "Odd Hut", "Unknown", {}, {})
+check("a_shipped_unknown_room_still_splits", mp.get_room(51).area == "Unknown: Odd Hut",
+  mp.get_room(51).area)
+enter(53, "Nowhere", "Unknown", {}, {})
+check("an_unshipped_room_still_splits", mp.get_room(53).area == "Unknown: Nowhere")
+
+-- A map saved before: its one-room groups move once the shipped map is there.
+local before = {
+  version = 2,
+  areas = {
+    ["Unknown: Science Gate"] = { name = "Unknown: Science Gate", mode = "fixed" },
+    ["Unknown: Marked"] = { name = "Unknown: Marked", mode = "fixed" },
+  },
+  rooms = {
+    ["50"] = { id = 50, name = "Science Gate", area = "Unknown: Science Gate",
+      raw_area = "Unknown", connections = {} },
+    ["54"] = { id = 54, name = "Marked", area = "Unknown: Marked",
+      raw_area = "Unknown", connections = {} },
+  },
+}
+mp = fresh(before)
+mp.set_shipped(layer)
+check("a_saved_group_moves_to_its_shipped_area", mp.get_room(50).area == "Foundation"
+  and mp.get_room(50).raw_area == nil, mp.get_room(50).area)
+check("the_emptied_group_is_gone", mp.get_area("Unknown: Science Gate") == nil)
+check("the_shipped_area_holds_the_room", mp.get_area("Foundation")
+  and mp.get_area("Foundation").rooms[50])
+check("an_unshipped_group_stays", mp.get_room(54).area == "Unknown: Marked"
+  and mp.get_area("Unknown: Marked") ~= nil)
+mp.save()
+mp = fresh(stored)
+check("the_move_survives_a_save", mp.get_room(50).area == "Foundation")
+
 if failures > 0 then
   print(failures .. " failure(s)")
   os.exit(1)
