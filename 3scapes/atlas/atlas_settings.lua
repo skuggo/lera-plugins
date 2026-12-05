@@ -18,6 +18,7 @@ local DEFAULTS = {
   route_preview = true, -- the way a click would walk, drawn on the map
   interiors = true,    -- small interiors (towers, shops) beside their door, not as submaps
   legend = true,       -- neighbouring areas as letters at their exits, named in a legend
+  high_mortal = false, -- walks and made routes may take ways only high mortals pass
 }
 local NAME_MODES = { "hover", "all", "off" }
 

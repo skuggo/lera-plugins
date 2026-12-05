@@ -18,6 +18,15 @@ local function mapper()
   return plugin.get("mapper")
 end
 
+-- Whether walks may take ways only high mortals pass (the atlas setting).
+local high_mortal = function() return false end
+function M.set_high_mortal(fn) high_mortal = fn end
+
+-- A gated way is a step only for a high mortal, through a high-mortal gate.
+local function passable(link)
+  return link.kind ~= "gated" or (link.hm == true and high_mortal() == true)
+end
+
 -- Each way out of room `id`: {to, command, learned, open, sometimes}. A
 -- conditional link is there only sometimes: `open` is what opens it, when
 -- the map knows.
@@ -29,8 +38,9 @@ local function moves(m, id, include_unusable)
   end
   for _, link in ipairs(m.links and m.links(id) or {}) do
     -- A transport (board, wait, get off) is no step a walk can take, nor a
-    -- gated way only some may pass (the newbie mirrors).
-    if link.kind ~= "transport" and link.kind ~= "gated"
+    -- gated way only some may pass (the newbie mirrors), unless it is a
+    -- high mortal's and the atlas is in high-mortal mode.
+    if link.kind ~= "transport" and passable(link)
         and (link.usable ~= false or include_unusable) then
       local sometimes = link.kind == "conditional" or nil
       out[#out + 1] = { to = link.to, command = link.command, learned = true,

@@ -18,6 +18,10 @@ local saved = {}   -- the routes made: {hub, name, room, path, back}
 local function mapper() return plugin.get("mapper") end
 local function speedwalk() return plugin.get("speedwalk") end
 
+-- Whether routes may take ways only high mortals pass (the atlas setting).
+local high_mortal = function() return false end
+function M.set_high_mortal(fn) high_mortal = fn end
+
 -- Commands `steps` in speedwalk syntax: "2e(ne)(climb tree)d".
 function M.path_string(steps)
   local out, i = {}, 1
@@ -42,9 +46,10 @@ local function moves(m, id)
   end
   -- A transport (a train or shuttle you board and wait on) is no step a
   -- speedwalk can take, nor a gated way only some may pass (the newbie
-  -- mirrors).
+  -- mirrors), unless a high mortal's in high-mortal mode.
   for _, link in ipairs(m.links and m.links(id) or {}) do
-    if link.usable ~= false and link.kind ~= "transport" and link.kind ~= "gated" then
+    local gate_ok = link.kind ~= "gated" or (link.hm == true and high_mortal() == true)
+    if link.usable ~= false and link.kind ~= "transport" and gate_ok then
       -- A way there only sometimes: what opens it first, or a pause
       -- ('..' goes on) when the map does not know.
       local first = nil

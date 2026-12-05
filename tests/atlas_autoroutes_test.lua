@@ -112,6 +112,12 @@ do
   local hit
   for _, p in ipairs(auto.plan()) do if p.area == "Mirror Land" then hit = p end end
   check("no_route_takes_a_gated_way", hit == nil)
+  links[1] = { { to = 9, command = "portal desert", kind = "gated", hm = true, usable = true } }
+  auto.set_high_mortal(function() return true end)
+  hit = nil
+  for _, p in ipairs(auto.plan()) do if p.area == "Mirror Land" then hit = p end end
+  check("high_mortal_mode_routes_through_a_high_mortal_way", hit ~= nil)
+  auto.set_high_mortal(function() return false end)
   links[1], links[9] = nil, nil
   fake_mapper.areas = real_areas
 end

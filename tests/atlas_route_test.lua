@@ -129,6 +129,14 @@ do
   local saved = links[5]
   links[5] = { { to = 6, command = "enter mirror 5", kind = "gated", usable = true } }
   check("a_route_never_takes_a_gated_way", route.find(1, 6) == nil)
+  -- A high-mortal gate ('portal desert'): taken only in high-mortal mode.
+  links[5] = { { to = 6, command = "portal desert", kind = "gated", hm = true, usable = true } }
+  check("a_high_mortal_way_is_not_taken_by_default", route.find(1, 6) == nil)
+  route.set_high_mortal(function() return true end)
+  check("high_mortal_mode_takes_a_high_mortal_way", route.find(1, 6) ~= nil)
+  links[5] = { { to = 6, command = "enter mirror 5", kind = "gated", usable = true } }
+  check("high_mortal_mode_still_skips_other_gates", route.find(1, 6) == nil)
+  route.set_high_mortal(function() return false end)
   links[5] = saved
 end
 

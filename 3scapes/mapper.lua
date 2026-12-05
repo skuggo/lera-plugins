@@ -2048,7 +2048,8 @@ function M.links(room_id)
   for _, link in ipairs(shipped and shipped.links(room_id) or {}) do
     if not have[tostring(link.to) .. "|" .. tostring(link.command)] then
       out[#out + 1] = { to = link.to, command = link.command, kind = link.kind or "special",
-        open = link.open, boot = 0, learned_at = 0, fails = 0, usable = true, shipped = true }
+        open = link.open, hm = link.hm, boot = 0, learned_at = 0, fails = 0, usable = true,
+        shipped = true }
     end
   end
   return out
