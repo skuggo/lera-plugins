@@ -14,6 +14,8 @@ local LETTER = { n = "n", s = "s", e = "e", w = "w", u = "u", d = "d", north = "
   south = "s", east = "e", west = "w", up = "u", down = "d" }
 
 local saved = {}   -- the routes made: {hub, name, room, path, back}
+-- Rooms of an area tried, nearest first, for one with a way back.
+local BACK_TRIES = 3
 
 local function mapper() return plugin.get("mapper") end
 local function speedwalk() return plugin.get("speedwalk") end
@@ -124,12 +126,21 @@ function M.plan()
     local hub_room = hub and pinned[hub]
     local name = place_name(area)
     if hub_room and not has_place[area] and name ~= "" and not pinned[name] then
-      local room, steps = walk_to(m, hub_room, function(r) return r.area == area end)
-      if room then
+      -- The nearest room of the area with a way back to the hub: one a
+      -- way in leads to may have none (a portal's far side), so a few
+      -- more are tried.
+      local tried = {}
+      for _ = 1, BACK_TRIES do
+        local room, steps = walk_to(m, hub_room, function(r)
+          return r.area == area and not tried[r.id]
+        end)
+        if not room then break end
+        tried[room] = true
         local _, back = walk_to(m, room, function(r) return r.id == hub_room end)
         if back then
           out[#out + 1] = { hub = hub, area = area, name = name, room = room,
             path = M.path_string(steps), back = M.path_string(back) }
+          break
         end
       end
     end
