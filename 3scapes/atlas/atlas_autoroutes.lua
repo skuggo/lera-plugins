@@ -1,14 +1,14 @@
 -- atlas_autoroutes: a speedwalk place for every realm area that has none.
 --
--- Each realm's areas (from the game's area list: Fantasy, Chaos, Science)
--- hang under a hub place (magic, cha, sci). For an area with no speedwalk
--- place in it, the route from its hub to the area's nearest room, and back,
--- is found on the map (walked rooms and the shipped map) and registered as
--- a place named after the area. Routes made are kept in the atlas store
--- and registered again each session (speedwalk keeps none itself).
+-- For an area of the game's area list with no speedwalk place in it, the
+-- route in starts from the closest place there is (any pinned speedwalk
+-- place: one search from all of them at once finds the area's nearest room
+-- and the place nearest to it), and the way back goes to whichever place is
+-- nearest from that room, which may be another one. Both are found on the
+-- map (walked rooms and the shipped map) and registered, the area's room
+-- pinned as a place named after the area. Routes made are kept in the atlas
+-- store and registered again each session (speedwalk keeps none itself).
 local M = {}
-
-local HUB_OF_REALM = { fantasy = "magic", chaos = "cha", science = "sci" }
 -- Moves the speedwalk syntax writes as one letter (with a count).
 local LETTER = { n = "n", s = "s", e = "e", w = "w", u = "u", d = "d", north = "n",
   south = "s", east = "e", west = "w", up = "u", down = "d" }
@@ -102,12 +102,49 @@ local function walk_to(m, from, wanted)
   return nil
 end
 
--- The hub place for area `name` from its realm, or nil.
-local function hub_of(m, name)
+-- Whether `name` is an area of the game's area list (it has a realm).
+local function listed(m, name)
   local info = m.shipped_info and m.shipped_info(name)
-  local realm = info and info.realm
-  if type(realm) ~= "string" then return nil end
-  return HUB_OF_REALM[(realm:match("^(%S+)") or ""):lower()]
+  return info ~= nil and type(info.realm) == "string"
+end
+
+-- One search from every room of `sources` (room -> place) at once. For each
+-- room reached: the room it was reached from and how, and the place the
+-- search started at; and the rooms in the order reached (nearest first).
+local function spread(m, sources)
+  local prev, how, origin, order = {}, {}, {}, {}
+  local starts = {}
+  for id in pairs(sources) do starts[#starts + 1] = id end
+  table.sort(starts)
+  local queue, head = {}, 1
+  for _, id in ipairs(starts) do
+    prev[id], origin[id] = false, sources[id]
+    queue[#queue + 1] = id
+  end
+  while queue[head] do
+    local id = queue[head]
+    head = head + 1
+    order[#order + 1] = id
+    for _, mv in ipairs(moves(m, id)) do
+      if prev[mv.to] == nil and m.get_room(mv.to) then
+        prev[mv.to], how[mv.to], origin[mv.to] = id, mv, origin[id]
+        queue[#queue + 1] = mv.to
+      end
+    end
+  end
+  return prev, how, origin, order
+end
+
+-- The commands from the search's start to room `id`.
+local function steps_to(prev, how, id)
+  local steps = {}
+  while prev[id] do
+    if how[id].after then table.insert(steps, 1, how[id].after) end
+    table.insert(steps, 1, how[id].command)
+    if how[id].first then table.insert(steps, 1, how[id].first) end
+    id = prev[id]
+  end
+  return steps
 end
 
 -- A place name for area `name`: "Elf Wood" -> "elf_wood".
@@ -116,44 +153,92 @@ local function place_name(name)
   return s
 end
 
--- The routes to make: {hub, area, name, room, path, back} for each realm
--- area with no speedwalk place in it whose hub has a room and a known way
--- there and back.
+-- The routes to make: {hub, back_to, area, name, room, path, back} for each
+-- listed area with no speedwalk place in it: in from the closest place
+-- (hub), back to the place nearest from there (back_to). Routes made
+-- before are planned again (a closer place may be pinned since).
 function M.plan()
   local m, sw = mapper(), speedwalk()
   if not (m and sw and sw.place_rooms) then return {} end
-  local pinned = sw.place_rooms()
-  local has_place = {}
-  for _, id in pairs(pinned) do
+  local ours = {}
+  for _, p in ipairs(saved) do ours[p.name] = true end
+  -- The places to start from: every pinned place but the ones made here,
+  -- that speedwalk can get to from home (when it lists its routes).
+  local reach = nil
+  if sw.routes then
+    local from = {}
+    for _, r in ipairs(sw.routes() or {}) do
+      if r.from and r.to and not ours[r.to] then
+        from[r.from] = from[r.from] or {}
+        table.insert(from[r.from], r.to)
+      end
+    end
+    reach = { home = true }
+    local queue, head = { "home" }, 1
+    while queue[head] do
+      for _, to in ipairs(from[queue[head]] or {}) do
+        if not reach[to] then reach[to] = true; queue[#queue + 1] = to end
+      end
+      head = head + 1
+    end
+  end
+  local sources, has_place, taken = {}, {}, {}
+  local pins, names = sw.place_rooms(), {}
+  for name in pairs(pins) do names[#names + 1] = name end
+  table.sort(names)
+  for _, name in ipairs(names) do
+    local id = pins[name]
+    if not ours[name] then
+      taken[name] = true
+      local r = m.get_room(id)
+      if r and (not reach or reach[name]) then
+        sources[id] = sources[id] or name
+        if r.area then has_place[r.area] = true end
+      end
+    end
+  end
+  if next(sources) == nil then return {} end
+  local prev, how, origin, order = spread(m, sources)
+  -- Each area's rooms, nearest to a place first.
+  local by_area = {}
+  for _, id in ipairs(order) do
     local r = m.get_room(id)
-    if r and r.area then has_place[r.area] = true end
+    if r and r.area then
+      local list = by_area[r.area] or {}
+      by_area[r.area] = list
+      if #list < BACK_TRIES then list[#list + 1] = id end
+    end
   end
   local out = {}
   for _, area in ipairs(m.areas and m.areas() or {}) do
-    local hub = hub_of(m, area)
-    local hub_room = hub and pinned[hub]
     local name = place_name(area)
-    if hub_room and not has_place[area] and name ~= "" and not pinned[name] then
-      -- The nearest room of the area with a way back to the hub: one a
+    if listed(m, area) and not has_place[area] and name ~= "" and not taken[name] then
+      -- The nearest room of the area with a way back to some place: one a
       -- way in leads to may have none (a portal's far side), so a few
       -- more are tried.
-      local tried = {}
-      for _ = 1, BACK_TRIES do
-        local room, steps = walk_to(m, hub_room, function(r)
-          return r.area == area and not tried[r.id]
-        end)
-        if not room then break end
-        tried[room] = true
-        local _, back = walk_to(m, room, function(r) return r.id == hub_room end)
-        if back then
-          out[#out + 1] = { hub = hub, area = area, name = name, room = room,
-            path = M.path_string(steps), back = M.path_string(back) }
+      for _, room in ipairs(by_area[area] or {}) do
+        local home, back = walk_to(m, room, function(r) return sources[r.id] ~= nil end)
+        if home and prev[room] ~= nil and origin[room] ~= nil then
+          out[#out + 1] = { hub = origin[room], back_to = sources[home], area = area,
+            name = name, room = room, path = M.path_string(steps_to(prev, how, room)),
+            back = M.path_string(back) }
           break
         end
       end
     end
   end
   return out
+end
+
+-- Register one route: both ways at once when the way back ends at the
+-- place it started from, else a one-way walk each way.
+local function register(sw, p)
+  if not p.back_to or p.back_to == p.hub or not sw.register_oneway then
+    return sw.register(p.hub, p.name, p.path, p.back)
+  end
+  local ok = sw.register_oneway(p.hub, p.name, p.path)
+  if ok and p.back and p.back ~= "" then sw.register_oneway(p.name, p.back_to, p.back) end
+  return ok
 end
 
 -- Register `plans` as speedwalk places (hub -> place and back), pinned to
@@ -163,13 +248,14 @@ function M.make(plans)
   if not sw then return 0 end
   local n = 0
   for _, p in ipairs(plans) do
-    if sw.register(p.hub, p.name, p.path, p.back) then
+    if register(sw, p) then
       if sw.pin_place then sw.pin_place(p.name, p.room) end
       -- Added to the kept routes (one of the same name is replaced).
       for i = #saved, 1, -1 do
         if saved[i].name == p.name then table.remove(saved, i) end
       end
-      saved[#saved + 1] = { hub = p.hub, name = p.name, room = p.room, path = p.path, back = p.back }
+      saved[#saved + 1] = { hub = p.hub, back_to = p.back_to, name = p.name, room = p.room,
+        path = p.path, back = p.back }
       n = n + 1
     end
   end
@@ -191,7 +277,7 @@ function M.restore(list)
   for _, p in ipairs(type(list) == "table" and list or {}) do
     if type(p) == "table" and p.hub and p.name and p.path then
       saved[#saved + 1] = p
-      if sw.register(p.hub, p.name, p.path, p.back) and sw.pin_place and p.room then
+      if register(sw, p) and sw.pin_place and p.room then
         sw.pin_place(p.name, p.room)
       end
     end

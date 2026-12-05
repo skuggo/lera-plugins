@@ -165,5 +165,50 @@ do
   fake_mapper.areas = real_areas
 end
 
+-- The closest place, not the realm hub: a far hub (10) and a place (12)
+-- next to the Marsh (13); the Marsh's way back runs one way to a third
+-- place (14) nearer from it.
+do
+  local real_areas = fake_mapper.areas
+  rooms[10] = { id = 10, name = "Far Hub", area = "Hubtown", connections = { e = 11 } }
+  rooms[11] = { id = 11, name = "Road", area = "Road", connections = { e = 12, w = 10 } }
+  rooms[12] = { id = 12, name = "Inn", area = "Inn", connections = { e = 13, w = 11 } }
+  rooms[13] = { id = 13, name = "Marsh", area = "Marsh", connections = { s = 14, w = 12 } }
+  rooms[14] = { id = 14, name = "Ferry", area = "Ferry", connections = { n = 13 } }
+  realm["Marsh"], realm["Inn"], realm["Road"], realm["Ferry"] = "Fantasy", "Fantasy", "Fantasy", "Fantasy"
+  fake_mapper.areas = function() return { "Marsh" } end
+  pinned = { far = 10, inn = 12, ferry = 14 }
+  -- The Inn and the Ferry are both one step from the Marsh: in from the
+  -- Inn (the search meets lower room ids first), back south to the Ferry
+  -- (moves are tried in command order).
+  local p = auto.plan()[1]
+  check("the_route_starts_at_the_closest_place", p and p.hub == "inn" and p.path == "e",
+    p and (p.hub .. " " .. p.path))
+  check("the_way_back_ends_at_the_nearest_place", p and p.back_to == "ferry" and p.back == "s",
+    p and (tostring(p.back_to) .. " " .. p.back))
+  -- A way back to another place than the way in: two one-way walks.
+  local oneways = {}
+  fake_sw.register_oneway = function(a, b, path) oneways[#oneways + 1] = a .. ">" .. b .. ":" .. path; return true end
+  registered = {}
+  auto.make({ { hub = "inn", back_to = "ferry", name = "marsh", room = 13, path = "e", back = "s" } })
+  check("a_way_back_to_another_place_is_two_one_way_walks", #oneways == 2 and #registered == 0
+    and oneways[1] == "inn>marsh:e" and oneways[2] == "marsh>ferry:s", table.concat(oneways, " "))
+  -- Made before (pinned as 'marsh' now): planned again, not taken as a place.
+  pinned.marsh = 13
+  local again = auto.plan()[1]
+  check("a_route_made_before_is_planned_again", again and again.name == "marsh", again and again.name)
+  -- A place speedwalk cannot get to from home is no start: with routes
+  -- home -> far only, the Marsh is reached from the far hub.
+  fake_sw.routes = function() return { { from = "home", to = "far" } } end
+  pinned = { far = 10, inn = 12, ferry = 14 }
+  local cut = auto.plan()[1]
+  check("only_places_reached_from_home_are_starts", cut and cut.hub == "far" and cut.path == "3e",
+    cut and (cut.hub .. " " .. cut.path))
+  fake_sw.routes = nil
+  fake_sw.register_oneway = nil
+  fake_mapper.areas = real_areas
+  for i = 10, 14 do rooms[i] = nil end
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
