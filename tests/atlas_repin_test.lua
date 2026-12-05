@@ -99,6 +99,18 @@ routes[#routes + 1] = { from = "home", to = "gatehouse", path_str = "gate" }
 repin.run(m, sw, flatten)
 check("a_gated_drop_is_not_taken", pins.gatehouse == 50, pins.gatehouse)
 
+-- A shaft whose climb exit loops back until a handler lets you out: a run
+-- of climbs stays put and the last one goes out; one climb too few stays.
+rooms[60] = { id = 60, connections = { climb = 60 } }
+rooms[61] = { id = 61, connections = {} }
+links[60] = { { to = 61, command = "climb", kind = "action" } }
+rooms[1].connections.shaft = 60
+routes[#routes + 1] = { from = "home", to = "top", path_str = "shaft climb climb climb" }
+repin.run(m, sw, flatten)
+check("a_run_of_climbs_goes_out_on_the_last", pins.top == 61, pins.top)
+check("one_climb_in_a_loop_is_the_way_out", repin.replay(m, 60, { "climb" }) == 61)
+check("a_climb_then_a_step_leaves_first", repin.replay(m, 60, { "climb", "climb", "x" }) == nil)
+
 pins.home = nil
 check("without_home_it_waits", repin.run(m, sw, flatten) == nil)
 
