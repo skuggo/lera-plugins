@@ -22,6 +22,7 @@ local ROWS = {
   { key = "route_preview", label = "Route preview" },
   { key = "interiors", label = "Interiors on the map" },
   { key = "legend", label = "Area letters and legend" },
+  { key = "high_mortal", label = "High mortal ways in walks" },
 }
 
 -- The panel's rows for a map showing `areas` (this area first, then its
