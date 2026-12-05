@@ -109,6 +109,7 @@ local tree_on = false
 local map_dx = 0
 local button_x = nil
 local last_fx = nil
+local last_fy = nil
 local TREE_BUTTON = "[Tree]"
 -- The standard views, as buttons beside [Tree]: label, camera yaw/pitch.
 local VIEW_BUTTONS = {
@@ -689,7 +690,7 @@ end
 function M.on_pointer(event)
   local fx = event.fx or (event.x + 0.5)
   local fy = event.fy or (event.y + 0.5)
-  last_fx = fx
+  last_fx, last_fy = fx, fy
   if event.kind == "down" then
     -- Right drag, or left drag with shift held, moves the map. In the tree
     -- column or on the top border a press is only ever a click.
@@ -754,10 +755,15 @@ local function zoom_by(lines)
   return true
 end
 
--- The wheel over the tree scrolls it; over the map it zooms.
-local function wheel(lines, fx)
+-- The wheel over the tree or the legend scrolls it; over the map it zooms.
+local function wheel(lines, fx, fy)
   if tree_on and fx and fx - 1 < map_dx then
     tree.scroll(lines)
+    redraw()
+    return true
+  end
+  if fx and fy and view.over_legend(fx - 1 - map_dx, fy - 1) then
+    view.scroll_legend(lines)
     redraw()
     return true
   end
@@ -765,11 +771,12 @@ local function wheel(lines, fx)
 end
 
 function M.on_wheel(event)
-  return wheel(event.lines, event.fx or (event.x and event.x + 0.5) or last_fx)
+  return wheel(event.lines, event.fx or (event.x and event.x + 0.5) or last_fx,
+    event.fy or (event.y and event.y + 0.5) or last_fy)
 end
 
 function M.scroll(lines)
-  return wheel(lines, last_fx)
+  return wheel(lines, last_fx, last_fy)
 end
 
 -- The tree column beside the map.

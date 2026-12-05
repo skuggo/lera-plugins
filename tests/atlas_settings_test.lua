@@ -251,6 +251,27 @@ do
   check("the_legend_names_the_letter", legend_line ~= nil and not bare)
   local hit = legend_line and view.pick(legend_line.x + 2, legend_line.y)
   check("clicking_a_legend_line_picks_its_area", type(hit) == "table" and hit.area == "Forest")
+  -- The legend sits on a solid backdrop drawn after every room box, so no
+  -- box shows through it; the wheel over it scrolls it.
+  local polys = stubs.drawn("polygon")
+  local back_at, last_box = nil, 0
+  for i, d in ipairs(polys) do
+    if d.opts and d.opts.legend then back_at = i end
+    if d.opts and d.opts.room then last_box = i end
+  end
+  check("the_legend_has_a_backdrop_over_the_boxes", back_at ~= nil and back_at > last_box,
+    tostring(back_at) .. " " .. last_box)
+  check("the_pointer_over_a_legend_line_is_over_the_legend",
+    legend_line ~= nil and view.over_legend(legend_line.x + 1, legend_line.y))
+  check("the_map_centre_is_not_the_legend", not view.over_legend(1, rect.h - 1))
+  view.scroll_legend(5)
+  draw()
+  local first
+  for _, d in ipairs(stubs.drawn("label")) do
+    if d.text:match("^%u ") and d.y == 1 then first = d.text end
+  end
+  check("the_legend_scrolls_no_further_than_its_last_line", first ~= nil, first)
+  view.scroll_legend(-5)
 end
 
 -- Routes made by '/atlas routes make' are kept in the store.

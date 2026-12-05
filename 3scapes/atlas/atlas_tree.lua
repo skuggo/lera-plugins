@@ -304,6 +304,11 @@ function M.rows()
         local opened = kids > 0 and M.place_is_open(node.name, depth == 1)
         local arrow = kids == 0 and "  " or (opened and "v " or "> ")
         local where = pinned[node.name] and m and area_of(m, pinned[node.name])
+        -- A room in no named area ("Unknown: Skuggis Pickled ..."): its name.
+        if where and (where:match("^Unknown") or where == "Ungrouped") then
+          local r = m.get_room(pinned[node.name])
+          where = r and r.name or nil
+        end
         rows[#rows + 1] = { kind = "place", speedwalk = true, depth = depth, name = node.name,
           room = pinned[node.name], children = kids, open = opened,
           color = M.place_color(node.name),
