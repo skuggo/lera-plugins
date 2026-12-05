@@ -19,10 +19,18 @@ local SHORT = {}
 for k, v in pairs(FULL) do SHORT[v] = k end
 
 -- The room one command leads to from room `id`, or nil.
-local function step(m, id, cmd)
+local function step(m, id, cmd, next_cmd)
   local room = m.get_room(id)
   local c = room and room.connections or {}
   local to = c[cmd] or c[FULL[cmd] or ""] or c[SHORT[cmd] or ""]
+  -- An exit back to the same room with a handler of that verb leading out
+  -- (a shaft that lets you out on the 31st climb): a run of the verb stays
+  -- until its last one, which goes out.
+  if to == id and next_cmd ~= cmd then
+    for _, link in ipairs(m.links and m.links(id) or {}) do
+      if link.command == cmd and link.to ~= id then return link.to end
+    end
+  end
   if to then return to end
   for _, link in ipairs(m.links and m.links(id) or {}) do
     if link.command == cmd or link.command == FULL[cmd] or link.command == SHORT[cmd] then
@@ -62,14 +70,14 @@ end
 -- to room `hall` (nil when not known).
 function M.replay(m, from, commands, hall)
   local at = from
-  for _, cmd in ipairs(commands) do
+  for k, cmd in ipairs(commands) do
     if cmd == "guild" or cmd == "nofollow guild" then
       if not hall then return nil end
       at = hall
     elseif cmd == ".pause" then
       at = ride(m, at) or at
     elseif cmd:sub(1, 1) ~= "." then
-      local to = step(m, at, cmd)
+      local to = step(m, at, cmd, commands[k + 1])
       if not to then return nil end
       at = to
     end
