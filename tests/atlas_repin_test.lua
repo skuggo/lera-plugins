@@ -55,6 +55,29 @@ rooms[1].connections.docks = 8
 routes[#routes + 1] = { from = "home", to = "isle", path_str = "docks board .pause" }
 repin.run(m, sw, flatten)
 check("a_pause_rides_to_where_the_ride_ends", pins.isle == 10, pins.isle)
+-- 'guild' from home lands in the guild's hall (the house guild portal):
+-- a place named after a guild is that guild's hall; any other walk through
+-- 'guild' is the walking character's own guild.
+rooms[20] = { id = 20, connections = { d = 21 } }
+rooms[21] = { id = 21, connections = {} }
+rooms[30] = { id = 30, connections = {} }
+local halls = { knight = 20, witch = 30, changeling = 31 }
+routes[#routes + 1] = { from = "home", to = "knights", path_str = "nofollow_guild" }
+routes[#routes + 1] = { from = "home", to = "witches", path_str = "nofollow_guild" }
+routes[#routes + 1] = { from = "knights", to = "cellar", path_str = "d" }
+routes[#routes + 1] = { from = "home", to = "aregen", path_str = "nofollow_guild d" }
+repin.run(m, sw, flatten, halls)
+check("a_guild_place_is_its_hall", pins.knights == 20 and pins.witches == 30,
+  tostring(pins.knights) .. " " .. tostring(pins.witches))
+check("places_past_a_hall_follow", pins.cellar == 21, pins.cellar)
+check("another_walk_through_guild_waits_for_the_characters_guild", pins.aregen == nil, pins.aregen)
+repin.run(m, sw, flatten, halls, "Knight")
+check("with_the_characters_guild_it_is_followed", pins.aregen == 21, pins.aregen)
+check("guild_names", repin.guild_of("morphs", halls) == "changeling"
+  and repin.guild_of("warders", halls) == nil and repin.guild_of("mages", halls) == nil
+  and repin.guild_of("knights", halls) == "knight" and repin.guild_of("witches", halls) == "witch",
+  repin.guild_of("morphs", halls))
+
 pins.home = nil
 check("without_home_it_waits", repin.run(m, sw, flatten) == nil)
 

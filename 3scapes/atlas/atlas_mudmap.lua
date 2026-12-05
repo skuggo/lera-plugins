@@ -84,6 +84,12 @@ function M.new(prefix)
              creator = type(creator) == "string" and creator or nil }
   end
 
+  -- Each guild's hall room, where 'guild' from a house lands (guild -> id).
+  function L.guild_halls()
+    local h = index and index.guild_halls
+    return type(h) == "table" and h or {}
+  end
+
   -- Every shipped area name.
   function L.area_names()
     local out = {}
