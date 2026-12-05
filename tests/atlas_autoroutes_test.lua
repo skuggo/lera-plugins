@@ -118,6 +118,19 @@ do
   for _, p in ipairs(auto.plan()) do if p.area == "Mirror Land" then hit = p end end
   check("high_mortal_mode_routes_through_a_high_mortal_way", hit ~= nil)
   auto.set_high_mortal(function() return false end)
+  -- The portal's far side has no way back; the area's other room, a walk
+  -- further, has one: the route goes there.
+  rooms[10] = { id = 10, name = "Mirror Gate", area = "Mirror Land", connections = { s = 1 } }
+  rooms[1].connections.n = 10
+  links[9] = nil
+  links[1] = { { to = 9, command = "enter portal", kind = "gated", hm = true, usable = true } }
+  auto.set_high_mortal(function() return true end)
+  hit = nil
+  for _, p in ipairs(auto.plan()) do if p.area == "Mirror Land" then hit = p end end
+  check("a_room_with_no_way_back_is_passed_over", hit ~= nil and hit.room == 10,
+    hit and hit.room)
+  auto.set_high_mortal(function() return false end)
+  rooms[1].connections.n, rooms[10] = nil, nil
   links[1], links[9] = nil, nil
   fake_mapper.areas = real_areas
 end
