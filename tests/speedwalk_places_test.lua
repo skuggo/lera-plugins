@@ -71,5 +71,20 @@ sw2.on_load()
 print = real_print
 check("pins_survive_a_reload", sw2.place_room("bank") == 103)
 
+-- Walking on yourself before the walk settles: the place stays where the
+-- walk ended (the Nexus is one step past the entrance to Fantasy).
+print = function() end
+sw2.set_current_place("home")
+sw2.walk_between("home", "bank")
+arrive(201)
+arrive(202)
+arrive(203)
+sw2.on_input("w")
+arrive(204)
+settle()
+print = real_print
+check("a_command_you_type_after_the_walk_pins_where_it_ended", sw2.place_room("bank") == 203,
+  tostring(sw2.place_room("bank")))
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
