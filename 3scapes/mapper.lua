@@ -559,6 +559,15 @@ local mismatches = {}
 
 -- The shipped map's room `id` (atlas_mudmap), once set_shipped gives one.
 local shipped_room_of = function() return nil end
+
+-- The area the shipped map files room `id` under, for a room the game calls
+-- "Unknown": nil when it has none, or only a generic one itself.
+local function shipped_area_of(id)
+  local s = shipped_room_of(tonumber(id))
+  local name = s and s.area
+  if type(name) ~= "string" or is_generic(name) then return nil end
+  return name
+end
 -- The shipped map's rooms matching a search (atlas_mudmap search), once set.
 local shipped_search = function() return {} end
 
@@ -753,9 +762,18 @@ local function process_room(rid, name, exits, destinations, area)
   -- Collapse multiple spaces into single space and trim
   name = name:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
 
-  -- A generic area name ("Unknown") becomes the room's own group.
+  -- A generic area name ("Unknown") becomes the area the shipped map gives
+  -- the room (the Pinnacle's science entrance is Foundation), else the
+  -- room's own group.
   local raw_area = is_generic(area) and area or nil
-  if raw_area then area = split_area(rid, name, raw_area, destinations) end
+  if raw_area then
+    local shipped_name = shipped_area_of(rid)
+    if shipped_name then
+      area, raw_area = shipped_name, nil
+    else
+      area = split_area(rid, name, raw_area, destinations)
+    end
+  end
 
   -- The room's area decides whether it is recorded at all. Room.Info that
   -- names no area keeps the area an earlier visit learned.
@@ -1641,9 +1659,33 @@ function M.keeps_link(from, to)
 end
 
 -- Use `layer` (atlas_mudmap.new()) for rooms not walked; nil turns it off.
+-- Rooms saved under a group split from a generic area move to the area the
+-- shipped map gives them. A group left empty goes, unless you named it or
+-- kept notes on it.
+local function regroup_by_shipped()
+  local emptied = {}
+  for id, room in pairs(map.rooms) do
+    if room.raw_area and is_generic(room.raw_area) then
+      local name = shipped_area_of(id)
+      if name then
+        emptied[room.area or UNGROUPED] = true
+        room.area, room.raw_area = name, nil
+        file_room(id, room)
+      end
+    end
+  end
+  for group in pairs(emptied) do
+    local a = map.areas[group]
+    if a and next(a.rooms) == nil and not a.notes and not a.display then
+      map.areas[group] = nil
+    end
+  end
+end
+
 function M.set_shipped(layer)
   shipped = (layer and layer.available and layer.available()) and layer or nil
   shipped_room_of = function(id) return shipped and shipped.room(id) or nil end
+  regroup_by_shipped()
   -- Links learned before into a moving way in go (see keeps_link).
   for from, list in pairs(map.links) do
     for i = #list, 1, -1 do
