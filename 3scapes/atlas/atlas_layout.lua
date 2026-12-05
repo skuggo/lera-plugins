@@ -190,6 +190,28 @@ local function submap_base(m, e)
   return "via " .. (e.command or e.dir or tostring(e.to))
 end
 
+-- Whether room `to` leads straight back to room `from` by a way that is not
+-- a way out ('page1' back from page 2, not a cellar's 'out').
+local function leads_back(m, to, from)
+  local r = m.get_room(to)
+  for dir, dest in pairs(r and r.connections or {}) do
+    if dest == from and not OUT_OF[dir] then return true end
+  end
+  for _, link in ipairs(m.links and m.links(to) or {}) do
+    if link.to == from and not OUT_OF[link.command] then return true end
+  end
+  return false
+end
+
+-- Whether room `id` has no compass or up/down exit: a page of a book.
+local function no_steps(m, id)
+  local r = m.get_room(id)
+  for dir in pairs(r and r.connections or {}) do
+    if STEP[dir] then return false end
+  end
+  return true
+end
+
 local function target_submap(l, area, m, from, e, grid)
   local hand = hand_of(area, e.to)
   if hand == false then return nil, false end
@@ -198,6 +220,14 @@ local function target_submap(l, area, m, from, e, grid)
   if grid then return here, false end
   if OUT_OF[e.dir] then return here and l.submaps[here].parent or nil, false end
   if kept_in[area.name] and kept_in[area.name][e.to] then return here, false end
+  -- Inside a submap, a named way between rooms with no compass exits that
+  -- leads straight back (a book's 'page2' and 'page1') turns a page, not
+  -- into a submap of its own. Rooms with steps (an ocean's 'dive' and
+  -- 'swim') keep their own way.
+  if here and not INTO[e.dir] and e.kind ~= "gated" and no_steps(m, from) and no_steps(m, e.to)
+      and leads_back(m, e.to, from) then
+    return here, false
+  end
   if INTO[e.dir] or e.kind == "special" or e.kind == "gated" or (not STEP[e.dir] and e.kind == "exit") then
     return fresh_name(l, submap_base(m, e)), true
   end
