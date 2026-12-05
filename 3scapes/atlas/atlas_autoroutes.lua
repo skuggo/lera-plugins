@@ -15,7 +15,7 @@ local LETTER = { n = "n", s = "s", e = "e", w = "w", u = "u", d = "d", north = "
 
 local saved = {}   -- the routes made: {hub, name, room, path, back}
 -- Rooms of an area tried, nearest first, for one with a way back.
-local BACK_TRIES = 3
+local BACK_TRIES = 6
 
 local function mapper() return plugin.get("mapper") end
 local function speedwalk() return plugin.get("speedwalk") end
@@ -46,12 +46,19 @@ local function moves(m, id)
   for dir, dest in pairs(room and room.connections or {}) do
     out[#out + 1] = { to = dest, command = dir }
   end
-  -- A transport (a train or shuttle you board and wait on) is no step a
-  -- speedwalk can take, nor a gated way only some may pass (the newbie
-  -- mirrors), unless a high mortal's in high-mortal mode.
+  -- A transport (a train or shuttle you board and wait on) is boarded and
+  -- the walk pauses until you go on ('..') when it arrives; a timed one
+  -- ('wait') is only the pause. A gated way only some may pass (the newbie
+  -- mirrors) is no step, unless a high mortal's in high-mortal mode.
   for _, link in ipairs(m.links and m.links(id) or {}) do
     local gate_ok = link.kind ~= "gated" or (link.hm == true and high_mortal() == true)
-    if link.usable ~= false and link.kind ~= "transport" and gate_ok then
+    if link.usable ~= false and link.kind == "transport" then
+      if link.command == "wait" then
+        out[#out + 1] = { to = link.to, command = ".pause" }
+      else
+        out[#out + 1] = { to = link.to, command = link.command, after = ".pause" }
+      end
+    elseif link.usable ~= false and gate_ok then
       -- A way there only sometimes: what opens it first, or a pause
       -- ('..' goes on) when the map does not know.
       local first = nil
@@ -78,6 +85,7 @@ local function walk_to(m, from, wanted)
     if id ~= from and room and wanted(room) then
       local steps = {}
       while id ~= from do
+        if how[id].after then table.insert(steps, 1, how[id].after) end
         table.insert(steps, 1, how[id].command)
         if how[id].first then table.insert(steps, 1, how[id].first) end
         id = prev[id]

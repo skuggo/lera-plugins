@@ -29,12 +29,22 @@ local function step(m, id, cmd)
   return verb and c[verb] or nil
 end
 
+-- The room a timed ride from room `id` ends in (its one 'wait' way), or nil.
+local function ride(m, id)
+  for _, link in ipairs(m.links and m.links(id) or {}) do
+    if link.command == "wait" then return link.to end
+  end
+end
+
 -- Where `commands` from room `from` end, or nil when a step cannot be
--- followed on the map.
+-- followed on the map. A pause waits out a ride (a ferry, a portal's
+-- drift): where the room has a 'wait' way, it is taken.
 function M.replay(m, from, commands)
   local at = from
   for _, cmd in ipairs(commands) do
-    if cmd:sub(1, 1) ~= "." then
+    if cmd == ".pause" then
+      at = ride(m, at) or at
+    elseif cmd:sub(1, 1) ~= "." then
       local to = step(m, at, cmd)
       if not to then return nil end
       at = to
