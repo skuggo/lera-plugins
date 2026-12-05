@@ -1,1 +1,0 @@
-return {["area"]={["mode"]="fixed",["name"]="Unknown: Unknown 8",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[53026]={["connections"]={},["exits"]={},["layer"]="default",["name"]="Unknown",["path"]="donations/daemon",["x"]=0,["y"]=0,},},["version"]=1,}

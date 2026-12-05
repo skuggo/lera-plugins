@@ -1,1 +1,0 @@
-return {["area"]={["mode"]="fixed",["name"]="Unknown: Falling!",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[50588]={["connections"]={},["desc"]="Now that you've mastered falling, you wonder how good you'll be at landing!!",["exits"]={},["layer"]="default",["name"]="Falling!",["path"]="room/air/falling_room",["x"]=0,["y"]=0,},},["version"]=1,}

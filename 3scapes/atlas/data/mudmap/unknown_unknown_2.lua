@@ -1,1 +1,0 @@
-return {["area"]={["mode"]="fixed",["name"]="Unknown: Unknown 2",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[11850]={["connections"]={},["exits"]={},["layer"]="default",["name"]="Unknown",["path"]="donations/settings",["x"]=0,["y"]=0,},},["version"]=1,}
