@@ -1,1 +1,0 @@
-return {["area"]={["mode"]="fixed",["name"]="Unknown: The Construct",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[59531]={["connections"]={},["desc"]="Nothing. Empty space. A vacuum in the fabric of reality.",["exits"]={},["layer"]="default",["name"]="The Construct",["path"]="players/rumor/construct",["x"]=0,["y"]=0,},},["version"]=1,}

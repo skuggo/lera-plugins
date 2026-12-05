@@ -1,1 +1,0 @@
-return {["area"]={["mode"]="fixed",["name"]="Unknown: A secure, sterile area",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[56399]={["connections"]={},["exits"]={},["layer"]="default",["name"]="A secure, sterile area",["path"]="players/koren/collage/terminal_room",["x"]=0,["y"]=0,},},["version"]=1,}

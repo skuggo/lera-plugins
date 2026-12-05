@@ -1,1 +1,0 @@
-return {["area"]={["mode"]="fixed",["name"]="Unknown: The restroom",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[56965]={["connections"]={},["desc"]="A restroom.",["exits"]={[1]="out",},["layer"]="default",["name"]="The restroom",["path"]="players/phoenix/restroom",["x"]=0,["y"]=0,},},["version"]=1,}
