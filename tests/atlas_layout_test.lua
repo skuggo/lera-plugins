@@ -422,5 +422,18 @@ do
   check("the_way_into_the_book_still_starts_it", b.rooms[400].submap == nil and s1 ~= nil)
 end
 
+-- An action that leaves you where you are draws no line.
+do
+  local spring = area("Spring")
+  room(spring, 90, "Fountain", { n = 91 })
+  room(spring, 91, "Lane", { s = 90 })
+  links[90] = { { to = 90, command = "drink water", kind = "stay" } }
+  local sl = layout.build("Spring")
+  local self = 0
+  for _, c in ipairs(sl.connectors) do if c.from == 90 and c.to == 90 then self = self + 1 end end
+  check("a_stay_link_draws_nothing", self == 0 and sl.rooms[90].submap == nil, self)
+  links[90] = nil
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

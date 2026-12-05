@@ -112,7 +112,8 @@ local function edges_of(m, id)
   end
   for _, link in ipairs(m.links and m.links(id) or {}) do
     -- An exit there only some of the time, already walked: the exit is the line.
-    if not (link.kind == "conditional" and taken[link.to]) then
+    -- An action that leaves you here (drink water) is no way anywhere.
+    if link.kind ~= "stay" and not (link.kind == "conditional" and taken[link.to]) then
       out[#out + 1] = { dir = link.command, to = link.to, kind = link.kind,
         command = link.command, usable = link.usable }
     end

@@ -111,6 +111,13 @@ check("a_run_of_climbs_goes_out_on_the_last", pins.top == 61, pins.top)
 check("one_climb_in_a_loop_is_the_way_out", repin.replay(m, 60, { "climb" }) == 61)
 check("a_climb_then_a_step_leaves_first", repin.replay(m, 60, { "climb", "climb", "x" }) == nil)
 
+-- An action that leaves you where you are (drink water): the walk goes on.
+rooms[70] = { id = 70, connections = { n = 71 } }
+rooms[71] = { id = 71, connections = {} }
+links[70] = { { to = 70, command = "drink water", kind = "stay" } }
+check("a_stay_action_keeps_the_walk_going",
+  repin.replay(m, 70, { "drink water", "drink water", "n" }) == 71)
+
 pins.home = nil
 check("without_home_it_waits", repin.run(m, sw, flatten) == nil)
 
