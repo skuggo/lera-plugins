@@ -118,6 +118,16 @@ links[70] = { { to = 70, command = "drink water", kind = "stay" } }
 check("a_stay_action_keeps_the_walk_going",
   repin.replay(m, 70, { "drink water", "drink water", "n" }) == 71)
 
+check("home_goes_home_from_anywhere", repin.replay(m, 71, { "home" }, nil, 1) == 1
+  and repin.replay(m, 71, { "home" }) == nil)
+
+links[71] = { { to = 71, command = "sit", kind = "stay" } }
+check("a_stay_verb_takes_any_words", repin.replay(m, 71, { "sit chair", "sit" }) == 71
+  and repin.replay(m, 71, { "jump chair" }) == nil)
+links[71] = nil
+
+check("a_blank_step_is_no_move", repin.replay(m, 70, { " ", "n" }) == 71)
+
 pins.home = nil
 check("without_home_it_waits", repin.run(m, sw, flatten) == nil)
 

@@ -39,7 +39,12 @@ local function step(m, id, cmd, next_cmd)
   end
   -- An exit taken with a word after it ('portal way'): the exit ignores it.
   local verb = cmd:match("^(%S+) ")
-  return verb and c[verb] or nil
+  if verb and c[verb] then return c[verb] end
+  -- A verb that leaves you here whatever follows it ('sit chair').
+  for _, link in ipairs(verb and m.links and m.links(id) or {}) do
+    if link.command == verb and link.kind == "stay" then return id end
+  end
+  return nil
 end
 
 -- The room a timed ride from room `id` ends in (its one 'wait' way), or
@@ -67,13 +72,19 @@ end
 -- Where `commands` from room `from` end, or nil when a step cannot be
 -- followed on the map. A pause waits out a ride (a ferry, a portal's
 -- drift): where the room has a 'wait' way, it is taken. A guild step goes
--- to room `hall` (nil when not known).
-function M.replay(m, from, commands, hall)
+-- to room `hall` (nil when not known); 'home', which works from anywhere,
+-- to room `home`.
+function M.replay(m, from, commands, hall, home)
   local at = from
   for k, cmd in ipairs(commands) do
     if cmd == "guild" or cmd == "nofollow guild" then
       if not hall then return nil end
       at = hall
+    elseif cmd == "home" then
+      if not home then return nil end
+      at = home
+    elseif not cmd:find("%S") then
+      -- A blank step ("(say land/ )" back) sends an empty line: no move.
     elseif cmd == ".pause" then
       at = ride(m, at) or at
     elseif cmd:sub(1, 1) ~= "." then
@@ -109,7 +120,7 @@ function M.run(m, sw, flatten, halls, my_guild)
         local ok, commands = pcall(flatten, r.path_str or "")
         local g = M.guild_of(r.to, halls) or M.guild_of(my_guild, halls)
         local hall = g and halls[g]
-        local at = ok and type(commands) == "table" and M.replay(m, found[place], commands, hall)
+        local at = ok and type(commands) == "table" and M.replay(m, found[place], commands, hall, pins.home)
         -- A room that moves you on by itself (a timed drop) has done so
         -- before the next walk starts; a walk ending in a pause rode already.
         if at and commands[#commands] ~= ".pause" then at = ride(m, at) or at end
