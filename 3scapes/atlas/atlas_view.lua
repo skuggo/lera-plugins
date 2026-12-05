@@ -456,21 +456,35 @@ end
 -- The legend: each neighbour's letter and name in its colour, top right of
 -- the map, as many as fit (then "+N more"). A line is clickable like a
 -- name on the map.
+-- Where the legend was last drawn (map cells) and how far it is scrolled.
+local legend_box, legend_top, legend_lines = nil, 0, 0
+-- The map behind the legend is covered with this, so no box shows through.
+local LEGEND_BG = { r = 14, g = 15, b = 18, a = 255 }
+
 local function draw_legend(rect, m, rw, rh, order, letter_of)
+  legend_box = nil
   if not order or #order == 0 then return end
-  local lines = {}
+  local all = {}
   for _, other in ipairs(order) do
-    lines[#lines + 1] = { text = letter_of[other] .. " " .. area_names.label(m, other), area = other }
+    all[#all + 1] = { text = letter_of[other] .. " " .. area_names.label(m, other), area = other }
   end
+  -- As many as fit from the scrolled-to line; the wheel scrolls the rest in.
   local room = math.max(1, rh - 3)
-  if #lines > room then
-    local more = #lines - (room - 1)
-    for i = #lines, room, -1 do lines[i] = nil end
-    lines[#lines + 1] = { text = "+" .. more .. " more" }
+  legend_lines = #all
+  legend_top = math.max(0, math.min(legend_top, #all - room))
+  local lines = {}
+  for i = legend_top + 1, math.min(#all, legend_top + room) do lines[#lines + 1] = all[i] end
+  if legend_top + room < #all then
+    lines[#lines] = { text = "+" .. (#all - legend_top - room + 1) .. " more" }
   end
   local width = 0
-  for _, ln in ipairs(lines) do width = math.max(width, #ln.text) end
+  for _, ln in ipairs(all) do width = math.max(width, #ln.text) end
   local x = math.max(1, rw - width - 2)
+  local x0, y0, x1, y1 = x - 1, 0.5, rw, #lines + 1.5
+  if ui.polygon then
+    ui.polygon(rect, { x0, y0, x1, y0, x1, y1, x0, y1 }, { color = LEGEND_BG, legend = true })
+  end
+  legend_box = { x = x0, y = y0, w = x1 - x0, h = y1 - y0 }
   for i, ln in ipairs(lines) do
     local colour = ln.area and area_colour(ln.area) or COLOR.label
     label(rect, x, i, ln.text, { color = colour })
@@ -483,6 +497,17 @@ end
 -- "waypoint home, place .bank": the waypoints of room `id` (from mapper)
 -- and the places `marks` (the panel's ".name" labels) pins to it; nil when
 -- none.
+-- Whether map cell (fx, fy) is over the legend.
+function M.over_legend(fx, fy)
+  local b = legend_box
+  return b ~= nil and fx >= b.x and fx < b.x + b.w and fy >= b.y and fy < b.y + b.h
+end
+
+-- Scroll the legend by `lines` (positive = down).
+function M.scroll_legend(lines)
+  legend_top = math.max(0, math.min(legend_top + (lines or 0), legend_lines - 1))
+end
+
 function M.room_marks(m, id, marks)
   local wps = {}
   for _, wp in ipairs(m and m.list_waypoints and m.list_waypoints() or {}) do

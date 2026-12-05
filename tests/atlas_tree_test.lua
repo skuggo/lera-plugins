@@ -479,5 +479,22 @@ do
   areas["Elf Wood"] = nil
 end
 
+-- A place pinned to a room in no named area shows the room's name, not
+-- the "Unknown: ..." group it sits in.
+do
+  area("Unknown: Herring Facility")
+  room(90, "Herring Facility", "Unknown: Herring Facility", {})
+  local was = pins.guild
+  pins.guild = 90
+  local text
+  for _, r in ipairs(tree.rows()) do
+    if r.kind == "place" and r.name == "guild" then text = r.text end
+  end
+  check("a_place_in_an_unknown_area_shows_its_room", text ~= nil
+    and text:find("Herring Facility", 1, true) ~= nil and not text:find("Unknown", 1, true),
+    text)
+  pins.guild = was
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

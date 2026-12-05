@@ -32,6 +32,7 @@ local step_index = 0        -- Current position in step_list (0 = not started)
 -- a place waits for the rooms to stop changing, then pins the place to the
 -- room you stand in, so the atlas can show it and walk there by map.
 local place_rooms = {}
+local save_state            -- defined with the public API, used on unload
 local pin_pending = nil     -- {place, room, timer} while a walk settles
 local roominfo_cb = nil
 -- How long the room must stay the same before a walk counts as ended.
@@ -670,6 +671,10 @@ local function dispatch(args)
     set_place(rest)
   elseif sub == "clear" then
     clear_walk()
+  elseif sub == "pin" then
+    M.pin_here(rest)
+  elseif sub == "unpin" then
+    M.unpin(rest)
   elseif sub == "walk" then
     if rest == "" then
       print("[speedwalk] Usage: /speedwalk walk <place|path>")
@@ -686,7 +691,7 @@ local function register_command()
   if not command then return end
   local id, err = command.register({
     name = "/speedwalk",
-    usage = "/speedwalk [set [place]|clear|walk <place|path>]",
+    usage = "/speedwalk [set [place]|clear|walk <place|path>|pin <place>|unpin <place|all>]",
     summary = "Speedwalk paths and named places",
     description = "Walks stored routes between named places. The shorthands "
       .. "are '.place' to walk to a place or run a path, '.from-to' to walk "
@@ -801,14 +806,7 @@ function M.on_unload()
   end
 
   -- Save state (routes not saved - they're defined in speedwalks.lua)
-  store.set({
-    current_place = current_place,
-    step_index = step_index,
-    walk_delay = walk_delay,
-    place_data = place_data,
-    place_rooms = place_rooms,
-  })
-  store.save()
+  save_state()
 
   print("[speedwalk] Saved and unloaded")
 end
@@ -844,6 +842,48 @@ function M.pin_place(name, room_id)
 end
 
 -- Every pinned place: name -> room id.
+-- Keep speedwalk's state in its store (routes live in speedwalks.lua).
+save_state = function()
+  if not (store and store.set) then return end
+  store.set({
+    current_place = current_place,
+    step_index = step_index,
+    walk_delay = walk_delay,
+    place_data = place_data,
+    place_rooms = place_rooms,
+  })
+  if store.save then store.save() end
+end
+
+-- /speedwalk pin <place>: pin a place to the room you stand in.
+function M.pin_here(name)
+  local roominfo = plugin.get("roominfo")
+  local rid = roominfo and roominfo.room_id and roominfo.room_id()
+  if name == "" or not rid or rid <= 0 then
+    print("[speedwalk] Usage: /speedwalk pin <place>, standing in its room")
+    return false
+  end
+  place_rooms[name] = rid
+  save_state()
+  print("[speedwalk] ." .. name .. " is pinned here")
+  return true
+end
+
+-- /speedwalk unpin <place|all>: forget a pin; the next walk there sets it.
+function M.unpin(name)
+  if name == "all" then
+    place_rooms = {}
+  elseif name ~= "" and place_rooms[name] then
+    place_rooms[name] = nil
+  else
+    print("[speedwalk] Usage: /speedwalk unpin <pinned place|all>")
+    return false
+  end
+  save_state()
+  print("[speedwalk] Unpinned " .. (name == "all" and "every place" or ("." .. name)))
+  return true
+end
+
 function M.place_rooms()
   local copy = {}
   for name, id in pairs(place_rooms) do copy[name] = id end

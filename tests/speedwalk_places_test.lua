@@ -86,5 +86,19 @@ print = real_print
 check("a_command_you_type_after_the_walk_pins_where_it_ended", sw2.place_room("bank") == 203,
   tostring(sw2.place_room("bank")))
 
+-- /speedwalk pin and unpin: set a pin by hand to where you stand, or drop it.
+print = function() end
+current_id = 300
+sw2.pin_here("magic")
+local after_pin = sw2.place_room("magic")
+sw2.unpin("magic")
+local after_unpin = sw2.place_room("magic")
+sw2.unpin("all")
+print = real_print
+check("pin_sets_the_place_to_where_you_stand", after_pin == 300, tostring(after_pin))
+check("unpin_drops_it", after_unpin == nil)
+check("unpin_all_drops_every_pin", next(sw2.place_rooms()) == nil)
+check("pins_are_saved_at_once", stored and stored.place_rooms and next(stored.place_rooms) == nil)
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
