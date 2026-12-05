@@ -25,6 +25,12 @@ local rating = require("atlas_rating")
 local autoroutes = require("atlas_autoroutes")
 local area_names = require("atlas_names")
 local repair = require("atlas_repair")
+local repin = require("atlas_repin")
+-- Lera's C speedwalk module: flatten turns a path string into commands.
+local SPEEDWALK_C = speedwalk
+local function speedwalk_flatten()
+  return type(SPEEDWALK_C) == "table" and SPEEDWALK_C.flatten or nil
+end
 local perf = require("atlas_perf")
 
 local M = {}
@@ -1495,6 +1501,7 @@ end
 local RATING_DELAY_MS = 2000
 local rating_timer = nil
 local autoroutes_restored = false
+local repinned = false
 function M.maybe_ask_rating()
   local m = mapper()
   local cur = m and m.current_room and m.current_room()
@@ -1553,6 +1560,17 @@ local function watch_rooms()
           -- Register the routes kept, once speedwalk is loaded (tried again
           -- on each room until it is).
           autoroutes_restored = autoroutes.restore(settings.autoroutes())
+        end
+        if not repinned then
+          -- Pin each speedwalk place where its walk from home really ends,
+          -- once speedwalk has its routes (tried again on each room).
+          local sw = plugin.get("speedwalk")
+          local flatten = speedwalk_flatten()
+          local n = flatten and repin.run(mapper(), sw, flatten)
+          if n then
+            repinned = true
+            if n > 0 then print("[atlas] " .. n .. " speedwalk places pinned where their walks end") end
+          end
         end
         route.on_room(rid)
         tree.on_room(rid)

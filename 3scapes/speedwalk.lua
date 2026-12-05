@@ -884,6 +884,13 @@ function M.unpin(name)
   return true
 end
 
+-- Every registered route: {from, to, path_str} (copies).
+function M.routes()
+  local out = {}
+  for _, r in ipairs(routes) do out[#out + 1] = { from = r.from, to = r.to, path_str = r.path_str } end
+  return out
+end
+
 function M.place_rooms()
   local copy = {}
   for name, id in pairs(place_rooms) do copy[name] = id end
