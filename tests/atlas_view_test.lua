@@ -457,5 +457,42 @@ do
   links[950] = nil
 end
 
+-- Shops, pubs and guild rooms: the box takes the kind's colour and its
+-- letter sits inside the box, with any stairs mark, not beside it.
+do
+  fake.shipped_kind = function(id) return ({ [1] = "guild", [2] = "shop" })[id] end
+  cam.zoom = 6
+  stubs.clear()
+  view.draw(rect, "Town", nil, cam, { current = 4, hover = 1 })
+  local lid = {}
+  for _, d in ipairs(stubs.drawn("polygon")) do
+    if d.opts.face == "top" and d.opts.room then lid[d.opts.room] = d end
+  end
+  local function inside(id, text)
+    local b = lid[id]
+    if not b then return false end
+    local lo, hi, ylo, yhi = math.huge, -math.huge, math.huge, -math.huge
+    for i = 1, #b.pts, 2 do
+      lo, hi = math.min(lo, b.pts[i]), math.max(hi, b.pts[i])
+      ylo, yhi = math.min(ylo, b.pts[i + 1]), math.max(yhi, b.pts[i + 1])
+    end
+    for _, d in ipairs(stubs.drawn("label")) do
+      if d.text == text and d.x >= lo - 0.5 and d.x + #text <= hi + 0.5
+          and d.y >= ylo - 1 and d.y <= yhi + 1 then
+        return true
+      end
+    end
+    return false
+  end
+  check("a_shop_box_is_coloured_as_a_shop", lid[2] and lid[2].opts.color.g == 160
+    and lid[2].opts.color.r == 80, lid[2] and lid[2].opts.color.r)
+  check("a_guild_box_is_coloured_as_a_guild", lid[1] and lid[1].opts.color.r == 175,
+    lid[1] and lid[1].opts.color.r)
+  check("the_shop_letter_is_inside_its_box", inside(2, "$"))
+  check("kind_and_stairs_share_the_box", inside(1, "G^"))
+  check("an_ordinary_room_keeps_its_colour", lid[3] and lid[3].opts.color.r == 96)
+  fake.shipped_kind = nil
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
