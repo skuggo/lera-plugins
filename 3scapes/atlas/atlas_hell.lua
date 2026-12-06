@@ -163,10 +163,16 @@ function M.translate(input)
   return way and words[way] or nil
 end
 
--- What to send for a map step `step` taken in the cube: the map has the
--- room files' words, which mean this week's word for the same way.
-function M.route_step(step)
-  local way = SOURCE[step]
+-- What to send for a map step `step` taken in the cube, nil when this
+-- week's word for it is not known. When the step goes from cube room
+-- `from` to its neighbour `to`, it is the week's word for that way, whatever
+-- word the map holds (the room files' for shipped rooms, an older week's
+-- for walked ones). Else a word is taken as the room files'.
+function M.route_step(step, from, to)
+  local way = from and to and way_between(from, to)
+  if way then return words[way] end
+  if to and not M.in_cube(to) then return step end
+  way = SOURCE[step]
   if not way then return step end
   return words[way]
 end

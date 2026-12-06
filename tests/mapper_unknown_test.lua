@@ -235,6 +235,24 @@ mp.save()
 mp = fresh(stored)
 check("the_move_survives_a_save", mp.get_room(50).area == "Foundation")
 
+-- Entered by a portal or a goto, the game names a room's exits but every
+-- neighbour is idle (0): a room new to the map keeps the shipped map's
+-- destinations for them, so it is not drawn linked to nothing. An exit the
+-- game no longer names is not kept.
+shipped_rooms[60] = { id = 60, name = "Mists", area = "Hell", connections = { yonder = 61, gone = 62 } }
+mp = fresh(nil)
+mp.set_shipped(layer)
+enter(60, "Mists", "Hell", { "yonder", "thisway" }, { yonder = 0, thisway = 0 })
+local mists = mp.get_room(60).connections
+check("a_new_room_keeps_the_shipped_destinations", mists.yonder == 61 and mists.gone == nil
+  and mists.thisway == nil)
+-- One saved bare before this is filled on the next visit.
+mp.get_room(60).connections = {}
+enter(60, "Mists", "Hell", { "yonder", "thisway" }, { yonder = 0, thisway = 0 })
+check("a_saved_bare_room_is_filled_on_a_visit", mp.get_room(60).connections.yonder == 61)
+enter(63, "Edge", "Hell", { "out" }, { out = 0 })
+check("a_room_the_shipped_map_lacks_starts_bare", next(mp.get_room(63).connections) == nil)
+
 if failures > 0 then
   print(failures .. " failure(s)")
   os.exit(1)
