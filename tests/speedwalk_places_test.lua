@@ -129,5 +129,21 @@ print = real_print
 check("a_pinned_room_is_the_start", sw2.get_current_place() == "bank" and sent > 0,
   sw2.get_current_place())
 
+-- Arriving in a place's room by any way (a goto, walking by hand) makes
+-- it the current place.
+print = function() end
+arrive(500)   -- the walk to .bank above ends here
+settle()
+sw2.set_current_place("home")
+arrive(777)
+arrive(500)
+print = real_print
+check("entering_a_pinned_room_sets_the_place", sw2.get_current_place() == "bank",
+  sw2.get_current_place())
+print = function() end
+arrive(777)
+print = real_print
+check("an_unpinned_room_leaves_it", sw2.get_current_place() == "bank")
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

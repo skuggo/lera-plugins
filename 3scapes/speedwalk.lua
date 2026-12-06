@@ -33,6 +33,7 @@ local step_index = 0        -- Current position in step_list (0 = not started)
 -- room you stand in, so the atlas can show it and walk there by map.
 local place_rooms = {}
 local save_state            -- defined with the public API, used on unload
+local start_place           -- the place your room is pinned to (defined below)
 local pin_pending = nil     -- {place, room, timer} while a walk settles
 local roominfo_cb = nil
 -- How long the room must stay the same before a walk counts as ended.
@@ -408,7 +409,7 @@ end
 -- else the place speedwalk last knew. False when that place is pinned to
 -- another room and none to this one: you left it some other way (a goto,
 -- a portal, a death), and a walk from it would go astray.
-local function start_place()
+start_place = function()
   local ri = plugin and plugin.get and plugin.get("roominfo")
   local rid = ri and ri.room_id and ri.room_id()
   if type(rid) ~= "number" or rid <= 0 then return current_place end
@@ -509,7 +510,21 @@ end
 
 -- A room change while a walk to a place settles: pin the place to this
 -- room once no further room follows.
+-- Standing in a place's room (however you got there) makes it the current
+-- place. Not during a walk, nor halfway through a place's steps: a step
+-- route may pass another place's room.
+local function arrive_at_place()
+  if pin_pending or #walk_queue > 0 or walk_paused then return end
+  if step_index > 0 and step_index < #step_list then return end
+  local here = start_place()
+  if here and here ~= current_place then
+    M.set_current_place(here)
+    if save_state then save_state() end
+  end
+end
+
 local function on_room_settle()
+  arrive_at_place()
   local p = pin_pending
   if not p then return end
   local roominfo = plugin.get("roominfo")
