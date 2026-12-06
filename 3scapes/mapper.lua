@@ -599,6 +599,22 @@ end
 -- only way to learn where they lead: record it, unless the game named a
 -- destination. The room reached gets the way back when it lists the
 -- opposite exit with no destination of its own.
+-- Whether room `rid`'s exits change by themselves (the shipped map says so:
+-- the Hell cubes' words are shuffled every week).
+local function changing_room(rid)
+  local s = shipped_room_of(rid)
+  return s and s.changing or false
+end
+
+-- In such a room a word seen leading to `dest` this visit replaces any
+-- other word still recorded there (an older week's, the room file's), but
+-- not one the game also named this visit.
+local function drop_twins(room, dir, dest, named)
+  for d, to in pairs(room.connections) do
+    if d ~= dir and to == dest and not (named and named[d]) then room.connections[d] = nil end
+  end
+end
+
 walked_exit = function(room, from, to, command)
   local dir = normalize_dir(command)
   if dir == "up" then dir = "u" elseif dir == "down" then dir = "d" end
@@ -606,8 +622,12 @@ walked_exit = function(room, from, to, command)
   if not named[dir] and room.connections[dir] ~= to then
     -- It led somewhere else last time: the layout has changed.
     local was = room.connections[dir]
-    if was and was > 0 then note_mismatch(from, room.area, dir .. " leads elsewhere") end
+    local shuffles = changing_room(from)
+    if was and was > 0 and not shuffles then
+      note_mismatch(from, room.area, dir .. " leads elsewhere")
+    end
     room.connections[dir] = to
+    if shuffles then drop_twins(room, dir, to, named) end
     changed()
   end
   local back = dir_reverse[dir]
@@ -840,7 +860,7 @@ local function process_room(rid, name, exits, destinations, area)
     exit_set[short] = true
     table.insert(room.exits, short)
   end
-  if before then
+  if before and not changing_room(rid) then
     local what = exits_differ(old_conn, destinations)
     if what then note_mismatch(rid, area_name, what) end
   end
@@ -861,8 +881,11 @@ local function process_room(rid, name, exits, destinations, area)
   -- An exit with no destination known yet takes the shipped map's:
   -- entered by a portal or a goto, every neighbour is idle and comes
   -- through as 0, and the room would sit on the map linked to nothing.
+  -- A room whose words shuffle takes them only while it knows none: the
+  -- room file's words would sit beside this week's as twins.
   local shipped_here = shipped_room_of(rid)
-  for dir, dest in pairs(shipped_here and shipped_here.connections or {}) do
+  local fill = shipped_here and not (shipped_here.changing and next(kept))
+  for dir, dest in pairs(fill and shipped_here.connections or {}) do
     local d = normalize_dir(dir)
     if exit_set[d] and kept[d] == nil then kept[d] = dest end
   end
@@ -880,6 +903,9 @@ local function process_room(rid, name, exits, destinations, area)
       room.connections[normalize_dir(dir)] = dest
       named[normalize_dir(dir)] = true
     end
+  end
+  if changing_room(rid) then
+    for dir in pairs(named) do drop_twins(room, dir, room.connections[dir], named) end
   end
 
   learn_from_move(map.current_room_id, rid)

@@ -128,6 +128,15 @@ hell.reset()
 hell.import(saved, NOW + WEEK)
 check("a_saved_old_week_does_not", hell.known_count() == 0)
 
+do
+  local sub, x, y, z, centre = hell.place(path_of(222))
+  local _, x2, y2, z2 = hell.place(path_of(313))
+  local sub3 = hell.place(L3 .. "111")
+  check("a_cube_room_is_placed_by_its_number", sub == "Hell cube" and x == 0 and y == 0
+    and z == 0 and centre and x2 == 1 and y2 == -1 and z2 == -1 and sub3 == "Hell cube 3",
+    tostring(sub3))
+  check("a_room_off_the_cube_has_no_place", hell.place("players/rastafan/underdark/rooms/tport") == nil)
+end
 check("hell6_is_a_place_the_map_finds",
   hell.place_path("hell6") == "players/rastafan/underdark/rooms/HELL6/hell60"
   and hell.place_path("home") == nil)

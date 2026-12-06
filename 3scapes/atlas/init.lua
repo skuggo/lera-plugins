@@ -1760,6 +1760,8 @@ function M.on_load()
   layout.set_dir_hook(function(id, dir, dest)
     return hell.map_dir(path_of(id), path_of(dest))
   end)
+  -- Each cube drawn whole from its room numbers, on a map of its own.
+  layout.set_fixed_hook(function(id) return hell.place(path_of(id)) end)
   hover.set_exit_label(function(id, dir, dest)
     local from = path_of(id)
     if not (from and hell.in_cube(from)) then return nil end
@@ -1777,6 +1779,7 @@ function M.on_unload()
   if away_set and sw and sw.set_away_handler then sw.set_away_handler(nil) end
   away_set = false
   layout.set_dir_hook(nil)
+  layout.set_fixed_hook(nil)
   hover.set_exit_label(nil)
   if hell_alias and alias and alias.remove then pcall(alias.remove, hell_alias) end
   hell_alias = nil

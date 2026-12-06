@@ -75,6 +75,17 @@ end
 
 function M.in_cube(path) return M.coords(path) ~= nil end
 
+-- Where cube room `path` is drawn: its cube's map ("Hell cube", "Hell cube
+-- 2" ...), x, y and the floor around the centre (the top floor 1, the
+-- bottom -1), and whether it is the centre (the way in). nil off a cube.
+function M.place(path)
+  local level, x, y, z = parse(path)
+  if not level then return nil end
+  local n = level:match("HELL(%d)")
+  return "Hell cube" .. (n and (" " .. n) or ""), x - 2, y - 2, 2 - z,
+    x == 2 and y == 2 and z == 2
+end
+
 function M.week_of(now) return math.floor(now / WEEK) end
 
 -- Forget the words when the week has turned (`now`: seconds since 1970,
