@@ -435,5 +435,25 @@ do
   links[90] = nil
 end
 
+-- Fixed rooms (the Hell cubes): placed where the hook says, in a map of
+-- their own, whatever their exits; the way in reaches them as they are.
+do
+  local pit = area("Pit")
+  room(pit, 300, "Gate", { enter = 301 })
+  room(pit, 301, "Mist A", { yonder = 302, out = 300 })   -- yonder really leads west
+  room(pit, 302, "Mist B", { thisway = 301 })
+  layout.set_fixed_hook(function(id)
+    if id == 301 then return "Cube", 0, 0, 0, true end
+    if id == 302 then return "Cube", -1, 0, 0, false end
+    return nil
+  end)
+  local lp = layout.build("Pit")
+  layout.set_fixed_hook(nil)
+  check("fixed_rooms_sit_where_the_hook_says", lp.rooms[301].submap == "Cube"
+    and at(lp, 301) == "0,0,0" and at(lp, 302) == "-1,0,0" and lp.submaps.Cube.entrance == 301,
+    at(lp, 302))
+  check("the_rest_is_laid_out_around_them", lp.rooms[300] and lp.rooms[300].submap == nil)
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

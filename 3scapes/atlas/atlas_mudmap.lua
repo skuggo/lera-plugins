@@ -6,6 +6,7 @@
 -- Each file is checked before use: its format and version, and its room
 -- count against the index. A file that fails is skipped, said once.
 local M = {}
+local hell = require("atlas_hell")
 
 local INDEX_FORMAT, INDEX_VERSION = "mudmap-index", 1
 
@@ -127,7 +128,8 @@ function M.new(prefix)
         -- Reached through a Chaos object that moves (mapper.keeps_link).
         moving_entry = r.moving_entry == true or nil,
         virtual = false, last_seen = 0, desc = r.desc, shipped = true,
-        changing = r.changing == true or nil,
+        -- The Hell cubes' exit words are shuffled every week.
+        changing = (r.changing == true or hell.in_cube(r.path)) or nil,
         about = type(r.about) == "string" and r.about or nil,
         kind = type(r.kind) == "string" and r.kind or nil,
         -- Its mudlib path: the Hell cube reads its place from it.

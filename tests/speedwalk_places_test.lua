@@ -145,5 +145,17 @@ arrive(777)
 print = real_print
 check("an_unpinned_room_leaves_it", sw2.get_current_place() == "bank")
 
+-- Speedwalk says you are at an unpinned place already (a walk there that
+-- never arrived): asked for it again, the atlas finds it.
+local asked2 = nil
+sw2.set_away_handler(function(dest) asked2 = dest; return true end)
+print = function() end
+sw2.set_current_place("deep")
+sw2.walk_path("deep")
+print = real_print
+sw2.set_away_handler(nil)
+check("an_unpinned_place_you_are_said_to_be_at_goes_to_the_atlas", asked2 == "deep",
+  tostring(asked2))
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

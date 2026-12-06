@@ -99,6 +99,14 @@ local incoming = {}
 local dir_hook = nil
 function M.set_dir_hook(fn) dir_hook = fn end
 
+-- Rooms whose place the atlas fixes (the Hell cubes, from their room
+-- numbers): (room) -> submap, x, y, z, is_entrance, or nil.
+local fixed_hook = nil
+function M.set_fixed_hook(fn)
+  fixed_hook = fn
+  cache, previous = {}, {}
+end
+
 local function edges_of(m, id)
   local out = {}
   local room = m.get_room(id)
@@ -609,6 +617,21 @@ compute_once = function(name, m, area, fresh)
   for sub, info in pairs(area.submaps or {}) do
     if info.hand then new_submap(l, area, sub, nil, nil) end
   end
+  -- Fixed rooms first, each set in its map of its own; nothing floods
+  -- from them, the ways in reach them as they are.
+  if fixed_hook then
+    local all = {}
+    for id in pairs(area.rooms) do all[#all + 1] = id end
+    table.sort(all)
+    for _, id in ipairs(all) do
+      local sub, x, y, z, entrance = fixed_hook(id)
+      if sub and hand_of(area, id) == nil and not occ[key(sub, x, y, z)] then
+        if not l.submaps[sub] then new_submap(l, area, sub, id, nil) end
+        place(l, occ, id, sub, x, y, z)
+        if entrance then l.submaps[sub].entrance = id end
+      end
+    end
+  end
   -- Rooms already drawn keep their place: start from the last layout (unless
   -- a hand edit or a new mode asks for a fresh one) and add only new rooms
   -- around them, so walking into a new room never shuffles the map.
@@ -619,7 +642,7 @@ compute_once = function(name, m, area, fresh)
     end
     local seeds = {}
     for id, r in pairs(prev.layout.rooms) do
-      if area.rooms[id] and (r.submap == nil or l.submaps[r.submap])
+      if area.rooms[id] and not l.rooms[id] and (r.submap == nil or l.submaps[r.submap])
           and not occ[key(r.submap, r.x, r.y, r.z)] then
         place(l, occ, id, r.submap, r.x, r.y, r.z)
         seeds[#seeds + 1] = id

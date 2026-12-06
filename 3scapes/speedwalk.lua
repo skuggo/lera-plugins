@@ -447,6 +447,11 @@ function M.walk_to(dest)
     return false, true
   end
   if from ~= current_place then current_place = from end
+  -- Speedwalk believes you are there already, but no room ties the place
+  -- down (a walk there that never arrived set it): the atlas finds it.
+  if from == dest and away_handler and not place_rooms[dest] then
+    return away_handler(dest), true
+  end
   return M.walk_between(from, dest)
 end
 
