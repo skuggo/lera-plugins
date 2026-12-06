@@ -129,7 +129,9 @@ function M.new(prefix)
         virtual = false, last_seen = 0, desc = r.desc, shipped = true,
         changing = r.changing == true or nil,
         about = type(r.about) == "string" and r.about or nil,
-        kind = type(r.kind) == "string" and r.kind or nil }
+        kind = type(r.kind) == "string" and r.kind or nil,
+        -- Its mudlib path: the Hell cube reads its place from it.
+        path = type(r.path) == "string" and r.path or nil }
     end
     local links = {}
     for id, list in pairs(data.links or {}) do links[tonumber(id)] = list end

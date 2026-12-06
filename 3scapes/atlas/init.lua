@@ -1731,9 +1731,7 @@ function M.on_load()
   hell_alias_add()
   -- The cube placed by where its exits go, and named by this week's words.
   layout.set_dir_hook(function(id, dir, dest)
-    local from = path_of(id)
-    if not (from and hell.in_cube(from)) then return nil end
-    return hell.map_dir(from, path_of(dest))
+    return hell.map_dir(path_of(id), path_of(dest))
   end)
   hover.set_exit_label(function(id, dir, dest)
     local from = path_of(id)
