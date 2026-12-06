@@ -1,0 +1,106 @@
+-- atlas_hell: learning the Hell cube's weekly words and walking to learn them.
+package.path = "3scapes/atlas/?.lua;3scapes/?.lua;" .. package.path
+local failures = 0
+local function check(name, ok, detail)
+  print("CASE " .. name .. ": " .. (ok and "PASS" or ("FAIL" .. (detail and (" - " .. tostring(detail)) or ""))))
+  if not ok then failures = failures + 1 end
+end
+
+local hell = require("atlas_hell")
+local CUBE = "players/rastafan/underdark/rooms/hell"
+local WEEK = 7 * 24 * 60 * 60
+local NOW = 2970 * WEEK + 100
+
+-- A fake cube: room number = the three digits (hell213 is 213). This
+-- week's shuffle: north=yonder, south=thisway, east=overhere,
+-- west=anotherway, up=overthere, down=thatway.
+local SHUFFLE = { north = "yonder", south = "thisway", east = "overhere",
+  west = "anotherway", up = "overthere", down = "thatway" }
+local STEP = { east = { 1, 0, 0 }, west = { -1, 0, 0 }, south = { 0, 1, 0 },
+  north = { 0, -1, 0 }, down = { 0, 0, 1 }, up = { 0, 0, -1 } }
+local function path_of(n) return CUBE .. tostring(n) end
+local function num(x, y, z) return x * 100 + y * 10 + z end
+-- The exits of cube room `n`: word -> number, or 0 for rooms in `unloaded`.
+local function exits(n, unloaded)
+  local x, y, z = math.floor(n / 100), math.floor(n / 10) % 10, n % 10
+  local out = {}
+  for way, d in pairs(STEP) do
+    local a, b, c = x + d[1], y + d[2], z + d[3]
+    if a >= 1 and a <= 3 and b >= 1 and b <= 3 and c >= 1 and c <= 3 then
+      local to = num(a, b, c)
+      out[SHUFFLE[way]] = (unloaded and unloaded[to]) and 0 or to
+    end
+  end
+  return out
+end
+local function goes(n, word)
+  for w, to in pairs(exits(n)) do if w == word then return to end end
+end
+
+hell.reset()
+hell.tick(NOW)
+check("coords_read_the_digits", select(3, hell.coords("/" .. CUBE .. "213")) == 3)
+check("a_room_outside_the_cube_has_none", hell.coords("players/rastafan/underdark/rooms/tport") == nil)
+
+-- From the centre, with every neighbour loaded, all six are read at once.
+check("the_centre_teaches_all_six", hell.learn_room(path_of(222), exits(222), path_of) == 6)
+check("typed_north_sends_the_weeks_word", hell.translate("n") == "yonder" and hell.translate("down") == "thatway")
+check("a_map_step_becomes_the_weeks_word", hell.route_step("anotherway") == "yonder"
+  and hell.route_step("portal") == "portal")
+check("other_input_is_left_alone", hell.translate("look") == nil)
+
+-- A new week forgets them.
+hell.tick(NOW + WEEK)
+check("a_new_week_forgets", hell.known_count() == 0 and hell.translate("n") == nil)
+
+-- Nothing loaded: the walk finds them, then comes back to where it began.
+hell.reset()
+hell.tick(NOW)
+local unloaded = {}
+for x = 1, 3 do for y = 1, 3 do for z = 1, 3 do unloaded[num(x, y, z)] = true end end end
+local at = 111
+local word = hell.start_probe(path_of(at), exits(at, unloaded))
+local steps, why = 0, nil
+while word and steps < 40 do
+  local to = goes(at, word)
+  if not to then why = "bad word " .. word; break end
+  steps = steps + 1
+  local from = at
+  at = to
+  -- Arriving: the room just left is loaded, so its number comes through.
+  local loaded = {}
+  for k in pairs(unloaded) do loaded[k] = true end
+  loaded[from] = nil
+  word, why = hell.probe_step(path_of(at), exits(at, loaded), path_of)
+end
+check("the_walk_learns_all_six", hell.known_count() == 6, hell.describe())
+check("the_walk_ends_where_it_began", at == 111 and why == "back", tostring(at) .. " " .. tostring(why))
+check("the_walk_is_short", steps <= 12, steps)
+check("what_it_learned_is_right", hell.word("east") == "overhere" and hell.word("up") == "overthere",
+  hell.describe())
+
+-- A walk is refused outside the cube and when all is known.
+check("no_walk_when_all_known", hell.start_probe(path_of(111), exits(111)) == nil)
+hell.reset()
+hell.tick(NOW)
+check("no_walk_outside_the_cube", hell.start_probe("players/rastafan/underdark/rooms/tport", {}) == nil)
+
+-- Leaving the cube mid-walk stops it.
+hell.start_probe(path_of(222), exits(222, unloaded))
+local w2, why2 = hell.probe_step("players/rastafan/underdark/rooms/tport", {}, path_of)
+check("leaving_the_cube_stops_the_walk", w2 == nil and why2 == "left the cube" and not hell.probing())
+
+-- Kept between sessions for the same week only.
+hell.reset()
+hell.tick(NOW)
+hell.learn_room(path_of(222), exits(222), path_of)
+local saved = hell.export()
+hell.reset()
+hell.import(saved, NOW)
+check("a_saved_week_comes_back", hell.known_count() == 6)
+hell.reset()
+hell.import(saved, NOW + WEEK)
+check("a_saved_old_week_does_not", hell.known_count() == 0)
+
+if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
+print("ALL PASS")

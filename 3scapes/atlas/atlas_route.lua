@@ -168,6 +168,11 @@ end
 -- Walking ------------------------------------------------------------------
 
 local walk = nil   -- {route, index, from, timer}
+-- What a step becomes where you stand (the Hell cube's weekly words), or
+-- nil and why it cannot be taken: set by the atlas.
+local step_filter = nil
+
+function M.set_step_filter(fn) step_filter = fn end
 local fighting = nil   -- who you fight (Char.Combat), nil when nobody
 
 local function stop(message)
@@ -190,6 +195,14 @@ local function send_next()
     print("[atlas] walk paused before '" .. step .. "': that way is only there sometimes. "
       .. "Open it, then walk to the same room again.")
     return
+  end
+  if step_filter then
+    local real, why = step_filter(step)
+    if not real then
+      stop("walk stopped before '" .. step .. "': " .. tostring(why))
+      return
+    end
+    step = real
   end
   mud.send(step)
   -- What opens a way leaves you where you are: go on after a moment.
