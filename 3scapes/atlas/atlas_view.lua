@@ -400,7 +400,10 @@ local function draw_borders(rect, cam, l, m, area, submap, hover)
       for _, to in pairs(room and room.connections or {}) do
         local dest = m.get_room(to)
         local other = dest and dest.area
-        if other and other ~= area and not seen[other] then
+        -- A room laid out on this map is this area's, whatever it is filed
+        -- under: the game's name for an area (The Drow Kingdom...) and
+        -- the shipped map's (Underdark) can differ.
+        if other and other ~= area and not l.rooms[to] and not seen[other] then
           seen[other] = true
           order[#order + 1] = other
         end
@@ -422,7 +425,7 @@ local function draw_borders(rect, cam, l, m, area, submap, hover)
     for _, dir in ipairs(dirs) do
       local dest = m.get_room(room.connections[dir])
       local other = dest and dest.area
-      if other and other ~= area then
+      if other and other ~= area and not l.rooms[room.connections[dir]] then
         border[id] = true
         local colour = area_colour(other)
         -- A compass exit points its way; any other leads up and right.
@@ -798,7 +801,11 @@ function M.draw(rect, area, submap, cam, opts)
         mark = mark .. stairs[o.id]
       end
       if mark ~= "" then
-        label(rect, cx - #mark / 2, cy, mark, { color = mark_colour(fill) })
+        -- On the lid's middle (tilted, the lid sits above the room's
+        -- centre); ui.label puts the text's top-left at (x, y), so half a
+        -- row up and half the text left.
+        local lx, ly = M.project(cam, o.r.x, o.r.y, o.r.z + BOX_H)
+        label(rect, lx - #mark / 2, ly - 0.5, mark, { color = mark_colour(fill) })
       end
       -- Names: "hover" where you stand and point; "all" every room once
       -- zoomed in (the pointer's only, zoomed out); "off" none.

@@ -476,9 +476,12 @@ do
       lo, hi = math.min(lo, b.pts[i]), math.max(hi, b.pts[i])
       ylo, yhi = math.min(ylo, b.pts[i + 1]), math.max(yhi, b.pts[i + 1])
     end
+    -- Centred on the box: the text's middle (its top-left plus half its
+    -- size) within a quarter cell of the box's middle.
+    local mx, my = (lo + hi) / 2, (ylo + yhi) / 2
     for _, d in ipairs(stubs.drawn("label")) do
-      if d.text == text and d.x >= lo - 0.5 and d.x + #text <= hi + 0.5
-          and d.y >= ylo - 1 and d.y <= yhi + 1 then
+      if d.text == text and math.abs(d.x + #text / 2 - mx) <= 0.25
+          and math.abs(d.y + 0.5 - my) <= 0.25 then
         return true
       end
     end
@@ -492,6 +495,38 @@ do
   check("kind_and_stairs_share_the_box", inside(1, "G^"))
   check("an_ordinary_room_keeps_its_colour", lid[3] and lid[3].opts.color.r == 96)
   fake.shipped_kind = nil
+end
+
+-- A room on this map filed under another name (the game calls the area
+-- one thing, the shipped map another) is no border; a room of another
+-- area off this map is.
+do
+  -- An exit into another area names it (in the legend, "A Old Town").
+  local function named()
+    local n = 0
+    for _, d in ipairs(stubs.drawn("label")) do
+      if tostring(d.text):find("Old Town", 1, true) then n = n + 1 end
+    end
+    return n
+  end
+  cam.zoom = 2
+  stubs.clear()
+  view.draw(rect, "Town", nil, cam, { current = 1 })
+  local before = named()
+  rooms[6] = { id = 6, name = "Annex", area = "Old Town", connections = { n = 2 }, exits = {} }
+  town.rooms[6] = true
+  rooms[2].connections.s = 6
+  cam.zoom = 2
+  stubs.clear()
+  view.draw(rect, "Town", nil, cam, { current = 1 })
+  check("a_room_on_this_map_under_another_name_is_no_border", named() == before,
+    named() .. " vs " .. before)
+  town.rooms[6] = nil
+  stubs.clear()
+  view.draw(rect, "Town", nil, cam, { current = 1 })
+  check("a_room_of_another_area_still_is", named() > before, named() .. " vs " .. before)
+  rooms[2].connections.s = nil
+  rooms[6] = nil
 end
 
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
