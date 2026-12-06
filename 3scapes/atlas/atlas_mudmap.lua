@@ -17,6 +17,11 @@ function M.new(prefix)
   local index = nil
   local areas = {}      -- area name -> {rooms = {id -> room}, links = {id -> list}, mode}
   local bad = {}        -- area name -> true once it failed
+  -- Rooms nobody had entered when the data was built have a stand-in id
+  -- (r.standin); once the game sends a room's real number, bind() swaps
+  -- it in: stand-in id -> real number.
+  local remap = {}
+  local apply_remap
   local ok, idx = pcall(require, prefix .. "index")
   if ok and type(idx) == "table" and idx.format == INDEX_FORMAT
       and idx.version == INDEX_VERSION and type(idx.areas) == "table"
@@ -56,7 +61,8 @@ function M.new(prefix)
     local out = {}
     for id, name in pairs(search.names) do
       if name:lower():find(q, 1, true) or kinds[id] == q then
-        out[#out + 1] = { id = id, name = name, area = L.area_of_room(id), kind = kinds[id] }
+        out[#out + 1] = { id = remap[id] or id, name = name, area = L.area_of_room(remap[id] or id),
+          kind = kinds[id] }
       end
     end
     return out
@@ -99,6 +105,51 @@ function M.new(prefix)
     return out
   end
 
+  -- Every stand-in id in loaded area `a` becomes its real number: the
+  -- room, the ways that lead to it and the links out of it.
+  apply_remap = function(a)
+    if next(remap) == nil then return end
+    for sid, real in pairs(remap) do
+      local r = a.rooms[sid]
+      if r then
+        a.rooms[sid], a.rooms[real] = nil, r
+        r.id, r.standin = real, nil
+      end
+      if a.links[sid] then a.links[sid], a.links[real] = nil, a.links[sid] end
+    end
+    for _, r in pairs(a.rooms) do
+      for dir, to in pairs(r.connections) do
+        local real = remap[tonumber(to)]
+        if real then r.connections[dir] = real end
+      end
+    end
+    for _, list in pairs(a.links) do
+      for _, l in ipairs(list) do
+        local real = remap[tonumber(l.to)]
+        if real then l.to = real end
+      end
+    end
+  end
+
+  -- Whether `id` is a stand-in: a room the game has not numbered yet.
+  function L.is_standin(id)
+    local r = L.room(id)
+    return r ~= nil and r.standin == true
+  end
+
+  -- Stand-in `sid` is the room the game numbers `real`. False when either
+  -- is not as it should be (no such stand-in, `real` already shipped).
+  function L.bind(real, sid)
+    real, sid = tonumber(real), tonumber(sid)
+    if not index or not real or not sid or index.rooms[real] or not L.is_standin(sid) then
+      return false
+    end
+    remap[sid] = real
+    index.rooms[real], index.rooms[sid] = index.rooms[sid], nil
+    for _, a in pairs(areas) do apply_remap(a) end
+    return true
+  end
+
   -- Area `name`'s rooms and links, loading its file the first time; nil
   -- when there is no such area or its file is damaged.
   function L.area(name)
@@ -133,7 +184,8 @@ function M.new(prefix)
         about = type(r.about) == "string" and r.about or nil,
         kind = type(r.kind) == "string" and r.kind or nil,
         -- Its mudlib path: the Hell cube reads its place from it.
-        path = type(r.path) == "string" and r.path or nil }
+        path = type(r.path) == "string" and r.path or nil,
+        standin = r.standin == true or nil }
     end
     -- A Hell cube room's exits by the way they go ("n", "d" ...), not by
     -- the room file's words, which mean another way every week.
@@ -154,6 +206,7 @@ function M.new(prefix)
     local info = type(data.area) == "table" and data.area or {}
     areas[name] = { rooms = rooms, links = links,
       mode = (info.mode == "grid") and "grid" or "fixed", changing = info.changing == true }
+    apply_remap(areas[name])
     return areas[name]
   end
 
