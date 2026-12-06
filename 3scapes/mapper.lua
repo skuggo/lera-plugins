@@ -23,11 +23,16 @@ local map = {
   links = {},
   boot = 1,             -- boot counter, see current_boot
   boot_end = nil,       -- predicted reboot moment of the current boot
+  -- Shipped stand-ins learned: real number -> {id = stand-in id, path}
+  -- (see bind_standin).
+  bound = {},
 }
 
 -- A command followed within this many seconds by a room change, with no
 -- other command between, teaches a link.
 local LEARN_WINDOW = 2
+-- Ids from here up are the shipped data's stand-ins (mudmap STANDIN_BASE).
+local STANDIN_BASE = 1000000000
 -- Two failed walks take a link out of use until it is walked again.
 local MAX_FAILS = 2
 -- A predicted reboot this much later than the last one is a new boot: a
@@ -220,6 +225,7 @@ local function build_save_data()
     links = saved_links,
     boot = map.boot,
     boot_end = map.boot_end,
+    bound = map.bound,
   }
   -- Area membership is not saved: it is rebuilt from each room's area.
   for name, a in pairs(map.areas) do
@@ -389,6 +395,9 @@ local function split_chained_generic()
 end
 
 local load_from
+-- The shipped map layer (atlas_mudmap), once set_shipped gives one.
+local shipped = nil
+local apply_bindings
 local function load_map()
   if not has_store then return end
   store.load()
@@ -430,6 +439,12 @@ load_from = function(data)
   map.current_layer = data.current_layer or "default"
   map.waypoints = data.waypoints or {}
   map.boot, map.boot_end = data.boot or 1, data.boot_end
+  map.bound = {}
+  for real, b in pairs(type(data.bound) == "table" and data.bound or {}) do
+    if tonumber(real) and type(b) == "table" and tonumber(b.id) then
+      map.bound[tonumber(real)] = { id = tonumber(b.id), path = b.path }
+    end
+  end
   map.links = {}
   for from, list in pairs(type(data.links) == "table" and data.links or {}) do
     local id = tonumber(from)
@@ -501,6 +516,7 @@ load_from = function(data)
       a.last_seen = math.max(a.last_seen, room.last_seen)
     end
   end
+  if shipped and shipped.bind then apply_bindings() end
 end
 
 --------------------------------------------------------------------------------
@@ -512,6 +528,7 @@ end
 --------------------------------------------------------------------------------
 
 local learn_from_move
+local bind_standin
 local walked_exit
 local text_on_room
 
@@ -803,6 +820,8 @@ local function process_room(rid, name, exits, destinations, area)
       area = split_area(rid, name, raw_area, destinations)
     end
   end
+
+  bind_standin(rid, name)
 
   -- The room's area decides whether it is recorded at all. Room.Info that
   -- names no area keeps the area an earlier visit learned.
@@ -1669,7 +1688,6 @@ end
 
 -- The shipped map (atlas_mudmap): rooms built from the mudlib, answering
 -- for rooms you have not walked. Never saved; your walked map wins.
-local shipped = nil
 local shipped_loaded = {}   -- area name -> true once its data has loaded
 local shipped_views = {}    -- area name -> {gen, view}
 local alias_cache = {}      -- area name -> {gen, alias} (shipped_alias)
@@ -1723,9 +1741,102 @@ local function regroup_by_shipped()
   end
 end
 
+-- Every way in your map to stand-in `sid` leads to `real` instead.
+local function renumber_walked(sid, real)
+  for _, room in pairs(map.rooms) do
+    for dir, to in pairs(room.connections or {}) do
+      if to == sid then room.connections[dir] = real end
+    end
+  end
+  for _, list in pairs(map.links) do
+    for _, l in ipairs(list) do
+      if l.to == sid then l.to = real end
+    end
+  end
+  for name, id in pairs(map.waypoints) do
+    if id == sid then map.waypoints[name] = real end
+  end
+end
+
+-- The shipped stand-ins learned before (map.bound), swapped in again;
+-- ways in your map to a stand-in the data no longer has (the game has
+-- numbered it since, and the data says so) are dropped, to be filled
+-- from the shipped room again.
+apply_bindings = function()
+  for real, b in pairs(map.bound) do
+    local s = shipped.room(b.id)
+    if shipped.room(real) and not (s and s.standin) then
+      map.bound[real] = nil
+    elseif s and s.standin and (not b.path or s.path == b.path) then
+      shipped.bind(real, b.id)
+      renumber_walked(b.id, real)
+    end
+  end
+  for _, room in pairs(map.rooms) do
+    for dir, to in pairs(room.connections or {}) do
+      if type(to) == "number" and to >= STANDIN_BASE and not shipped.room(to) then
+        room.connections[dir] = nil
+      end
+    end
+  end
+end
+
+-- A room nobody had entered when the map data was built has a stand-in id
+-- there: the game gives a room its number the first time someone walks
+-- in. When the game sends a number the map has never had, and the way
+-- just taken (the command sent, else the room's name) leads from the last
+-- room to a stand-in, that stand-in is this room: the shipped data and
+-- your map use the number from now on, and it is kept in the save.
+bind_standin = function(rid, name)
+  if not shipped or not shipped.bind or map.rooms[rid] or shipped_room_of(rid) then return end
+  local from = map.current_room_id
+  if not from or from == rid then return end
+  local ways = {}
+  local function consider(command, to)
+    to = tonumber(to)
+    if to and to >= STANDIN_BASE and shipped.is_standin(to) then
+      ways[#ways + 1] = { command = command, to = to }
+    end
+  end
+  local here = map.rooms[from]
+  for dir, to in pairs(here and here.connections or {}) do consider(dir, to) end
+  local s = shipped_room_of(from)
+  for dir, to in pairs(s and s.connections or {}) do consider(dir, to) end
+  for _, l in ipairs(M.links(from)) do consider(l.command, l.to) end
+  local function only(test)
+    local pick = nil
+    for _, w in ipairs(ways) do
+      if test(w) then
+        if pick and pick ~= w.to then return nil end
+        pick = w.to
+      end
+    end
+    return pick
+  end
+  local sent = pending and pending.from == from and pending.command or nil
+  local pick = sent and only(function(w)
+    return w.command == sent or normalize_dir(w.command) == normalize_dir(sent)
+  end)
+  if not pick then
+    local want = (name or ""):lower()
+    pick = only(function(w)
+      local r = shipped.room(w.to)
+      return r and (r.name or ""):lower() == want
+    end)
+  end
+  if not pick then return end
+  local path = shipped.room(pick).path
+  if not shipped.bind(rid, pick) then return end
+  map.bound[rid] = { id = pick, path = path }
+  renumber_walked(pick, rid)
+  shipped_loaded, shipped_views, alias_cache = {}, {}, {}
+  changed(shipped_area_of(rid) or UNGROUPED)
+end
+
 function M.set_shipped(layer)
   shipped = (layer and layer.available and layer.available()) and layer or nil
   shipped_room_of = function(id) return shipped and shipped.room(id) or nil end
+  if shipped and shipped.bind then apply_bindings() end
   regroup_by_shipped()
   -- Links learned before into a moving way in go (see keeps_link).
   for from, list in pairs(map.links) do
@@ -1880,6 +1991,7 @@ function M.clear()
   map.current_room_id = nil
   map.current_layer = "default"
   map.waypoints = {}
+  map.bound = {}
   save_map()
   print("[mapper] Map cleared")
 end
