@@ -172,6 +172,8 @@ local walk = nil   -- {route, index, from, timer}
 -- nil and why it cannot be taken: set by the atlas.
 local step_filter = nil
 
+-- `fn(step, to)`: what to send for map step `step`, which should reach
+-- room `to`; nil and why to stop the walk.
 function M.set_step_filter(fn) step_filter = fn end
 local fighting = nil   -- who you fight (Char.Combat), nil when nobody
 
@@ -197,7 +199,7 @@ local function send_next()
     return
   end
   if step_filter then
-    local real, why = step_filter(step)
+    local real, why = step_filter(step, walk.route.rooms[i])
     if not real then
       stop("walk stopped before '" .. step .. "': " .. tostring(why))
       return

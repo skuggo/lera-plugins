@@ -1720,11 +1720,13 @@ function M.on_load()
   watch_combat()
   hell.import(settings.hell(), os.time())
   hell.on_change(function() settings.set_hell(hell.export()) end)
-  route.set_step_filter(function(step)
+  route.set_step_filter(function(step, to)
     local path = current_path()
     if not (path and hell.in_cube(path)) then return step end
     hell.tick(os.time())
-    local real = hell.route_step(step)
+    -- By where the step goes: the map holds the room files' words for the
+    -- shipped rooms and the week's words for rooms you walked.
+    local real = hell.route_step(step, path, to and path_of(to))
     if real then return real end
     return nil, "this week's Hell word is not known yet; press [Hell] on the map"
   end)

@@ -858,6 +858,14 @@ local function process_room(rid, name, exits, destinations, area)
   for dir, dest in pairs(room.connections) do
     if exit_set[dir] then kept[dir] = dest end
   end
+  -- An exit with no destination known yet takes the shipped map's:
+  -- entered by a portal or a goto, every neighbour is idle and comes
+  -- through as 0, and the room would sit on the map linked to nothing.
+  local shipped_here = shipped_room_of(rid)
+  for dir, dest in pairs(shipped_here and shipped_here.connections or {}) do
+    local d = normalize_dir(dir)
+    if exit_set[d] and kept[d] == nil then kept[d] = dest end
+  end
   room.connections = kept
 
   local named = {}

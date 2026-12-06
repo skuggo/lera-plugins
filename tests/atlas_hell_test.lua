@@ -48,6 +48,13 @@ check("typed_north_sends_the_weeks_word", hell.translate("n") == "yonder" and he
 check("a_map_step_becomes_the_weeks_word", hell.route_step("anotherway") == "yonder"
   and hell.route_step("portal") == "portal")
 check("other_input_is_left_alone", hell.translate("look") == nil)
+-- A step whose target is known goes by where it leads, whatever word the
+-- map holds: a walked room keeps an older week's words.
+check("a_step_to_a_known_room_uses_the_way_there",
+  hell.route_step("thisway", path_of(222), path_of(322)) == "overhere"
+  and hell.route_step("whatever", path_of(222), path_of(221)) == "overthere")
+check("a_step_out_of_the_cube_is_sent_as_it_is",
+  hell.route_step("portal", path_of(222), "players/rastafan/underdark/rooms/tport") == "portal")
 
 -- Placing and naming: by where an exit goes, whatever its word.
 check("a_step_east_is_placed_east", hell.map_dir(path_of(111), path_of(211)) == "e")
