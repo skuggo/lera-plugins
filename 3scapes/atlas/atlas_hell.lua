@@ -288,6 +288,11 @@ end
 
 function M.stop_probe() probe = nil end
 
+-- Speedwalk places no walk can pin: their way in crosses the cubes, so
+-- their walk is empty and the map walks you there. Place -> room path.
+local PLACES = { hell6 = ROOMS .. "HELL6/hell60" }
+function M.place_path(name) return PLACES[name] end
+
 -- For tests: forget everything.
 function M.reset()
   words, ways, week, probe = {}, {}, nil, nil
