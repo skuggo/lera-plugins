@@ -93,12 +93,19 @@ local incoming = {}
 
 -- Every way out of room `id`: listed exits, the way back along compass links
 -- recorded only on the other room, then learned links.
+-- What an exit's direction really is, for placing (the Hell cube's words
+-- go a fixed compass way whatever they are called this week): set by the
+-- atlas, (room, dir, dest) -> dir.
+local dir_hook = nil
+function M.set_dir_hook(fn) dir_hook = fn end
+
 local function edges_of(m, id)
   local out = {}
   local room = m.get_room(id)
   local conn = room and room.connections or {}
   local taken = {}
-  for dir, dest in pairs(conn) do
+  for word, dest in pairs(conn) do
+    local dir = dir_hook and dir_hook(id, word, dest) or word
     out[#out + 1] = { dir = dir, to = dest, kind = "exit" }
     -- BACK twice turns "north" into "n", the form the way back uses.
     taken[BACK[dir] and BACK[BACK[dir]] or dir] = true

@@ -1729,12 +1729,26 @@ function M.on_load()
     return nil, "this week's Hell word is not known yet; press [Hell] on the map"
   end)
   hell_alias_add()
+  -- The cube placed by where its exits go, and named by this week's words.
+  layout.set_dir_hook(function(id, dir, dest)
+    local from = path_of(id)
+    if not (from and hell.in_cube(from)) then return nil end
+    return hell.map_dir(from, path_of(dest))
+  end)
+  hover.set_exit_label(function(id, dir, dest)
+    local from = path_of(id)
+    if not (from and hell.in_cube(from)) then return nil end
+    hell.tick(os.time())
+    return hell.exit_label(from, path_of(dest))
+  end)
 end
 
 function M.on_unload()
   route.stop()
   hell.stop_probe()
   route.set_step_filter(nil)
+  layout.set_dir_hook(nil)
+  hover.set_exit_label(nil)
   if hell_alias and alias and alias.remove then pcall(alias.remove, hell_alias) end
   hell_alias = nil
   if combat_handler and gmcp and gmcp.remove then gmcp.remove(combat_handler) end

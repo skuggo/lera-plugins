@@ -63,6 +63,11 @@ end
 
 -- The exits line: each exit, those never walked (their room unknown)
 -- marked with "?".
+-- How an exit is named, (room id, dir, dest) -> text or nil: the Hell
+-- cube's "north (yonder)". Set by the atlas.
+local label_hook = nil
+function M.set_exit_label(fn) label_hook = fn end
+
 local function exits_text(m, room)
   local dirs = {}
   for _, dir in ipairs(room.exits or {}) do dirs[#dirs + 1] = dir end
@@ -74,10 +79,11 @@ local function exits_text(m, room)
   local parts, left = {}, 0
   for _, dir in ipairs(dirs) do
     local dest = room.connections and room.connections[dir]
+    local name = label_hook and dest and label_hook(room.id, dir, dest) or dir
     if dest and m.get_room(dest) then
-      parts[#parts + 1] = dir
+      parts[#parts + 1] = name
     else
-      parts[#parts + 1] = dir .. "?"
+      parts[#parts + 1] = name .. "?"
       left = left + 1
     end
   end
