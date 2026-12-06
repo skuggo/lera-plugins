@@ -79,6 +79,27 @@ local function way_between(from, to)
   return nil
 end
 
+-- The compass way from cube room `from` to its neighbour `to` ("north",
+-- ...), or nil: the same every week, whatever the words.
+function M.way_to(from, to) return way_between(from, to) end
+
+local SHORT = { north = "n", south = "s", east = "e", west = "w", up = "u", down = "d" }
+
+-- The map direction ("n", "u", ...) of an exit from cube room `from` to
+-- `to`, for placing the cube, or nil.
+function M.map_dir(from, to)
+  local way = way_between(from, to)
+  return way and SHORT[way] or nil
+end
+
+-- How to name an exit from cube room `from` to `to`: "north (yonder)",
+-- "north (?)" while the week's word is not known, or nil off the cube.
+function M.exit_label(from, to)
+  local way = way_between(from, to)
+  if not way then return nil end
+  return way .. " (" .. (words[way] or "?") .. ")"
+end
+
 -- Learn that `word` leads from cube room `from` to `to`. True when it was new.
 function M.learn_move(from, to, word)
   if not (word and SOURCE[word]) then return false end

@@ -49,9 +49,19 @@ check("a_map_step_becomes_the_weeks_word", hell.route_step("anotherway") == "yon
   and hell.route_step("portal") == "portal")
 check("other_input_is_left_alone", hell.translate("look") == nil)
 
+-- Placing and naming: by where an exit goes, whatever its word.
+check("a_step_east_is_placed_east", hell.map_dir(path_of(111), path_of(211)) == "e")
+check("a_step_down_the_cube_is_placed_down", hell.map_dir(path_of(111), path_of(112)) == "d")
+check("a_step_out_of_the_cube_is_not_placed", hell.map_dir(path_of(222),
+  "players/rastafan/underdark/rooms/tport") == nil)
+check("a_known_exit_is_named_with_its_word", hell.exit_label(path_of(222), path_of(212)) == "north (yonder)",
+  hell.exit_label(path_of(222), path_of(212)))
+
 -- A new week forgets them.
 hell.tick(NOW + WEEK)
 check("a_new_week_forgets", hell.known_count() == 0 and hell.translate("n") == nil)
+check("an_unknown_exit_is_named_with_a_question_mark",
+  hell.exit_label(path_of(222), path_of(212)) == "north (?)")
 
 -- Nothing loaded: the walk finds them, then comes back to where it began.
 hell.reset()
