@@ -11,6 +11,9 @@ local M = {}
 
 -- How long a step may take before the walk gives up on it.
 local STEP_TIMEOUT_MS = 4000
+-- A step refused at random is sent again this soon, at most MAX_TRIES times.
+local RETRY_WAIT_MS = 1500
+local MAX_TRIES = 20
 -- How long a walk waits in place after sending what opens a way.
 local OPEN_WAIT_MS = 1000
 
@@ -44,7 +47,7 @@ local function moves(m, id, include_unusable)
         and (link.usable ~= false or include_unusable) then
       local sometimes = link.kind == "conditional" or nil
       out[#out + 1] = { to = link.to, command = link.command, learned = true,
-        open = sometimes and link.open or nil, sometimes = sometimes }
+        open = sometimes and link.open or nil, sometimes = sometimes, retry = link.retry }
     end
   end
   -- A fixed order keeps the same route from one search to the next.
@@ -133,16 +136,16 @@ function M.find(from, to)
   while id ~= from do
     local mv = how[id]
     table.insert(list, 1, { step = mv.command, room = id, learned = mv.learned,
-      pause = mv.sometimes and not mv.open or nil })
+      pause = mv.sometimes and not mv.open or nil, retry = mv.retry })
     if mv.open then
       table.insert(list, 1, { step = mv.open, room = prev[id], learned = false, stay = true })
     end
     id = prev[id]
   end
-  local r = { steps = {}, rooms = {}, learned = {}, stay = {}, pause = {} }
+  local r = { steps = {}, rooms = {}, learned = {}, stay = {}, pause = {}, retry = {} }
   for i, e in ipairs(list) do
     r.steps[i], r.rooms[i], r.learned[i] = e.step, e.room, e.learned
-    r.stay[i], r.pause[i] = e.stay, e.pause
+    r.stay[i], r.pause[i], r.retry[i] = e.stay, e.pause, e.retry
   end
   return r
 end
@@ -213,6 +216,7 @@ local function send_next()
     local function go_on()
       if walk ~= this or walk.index ~= i then return end
       walk.index = i + 1
+      walk.tries = nil
       send_next()
     end
     if timer and timer.after then walk.timer = timer.after(OPEN_WAIT_MS, go_on) else go_on() end
@@ -220,8 +224,16 @@ local function send_next()
   end
   if timer and timer.after then
     local this = walk
-    walk.timer = timer.after(STEP_TIMEOUT_MS, function()
+    local retry = walk.route.retry and walk.route.retry[i]
+    walk.timer = timer.after(retry and RETRY_WAIT_MS or STEP_TIMEOUT_MS, function()
       if walk ~= this or walk.index ~= i then return end
+      -- Refused at random ('disbelieve' works one time in five): again.
+      if retry and (walk.tries or 0) < MAX_TRIES then
+        walk.tries = (walk.tries or 0) + 1
+        print("[atlas] '" .. step .. "' did not work; again (" .. walk.tries .. ")")
+        send_next()
+        return
+      end
       local m = mapper()
       local from = i == 1 and walk.from or walk.route.rooms[i - 1]
       if walk.route.learned[i] and m and m.link_failed then
@@ -267,6 +279,7 @@ function M.on_room(rid)
   if rid == expected then
     if walk.timer and timer and timer.cancel then timer.cancel(walk.timer) end
     walk.index = walk.index + 1
+    walk.tries = nil
     send_next()
     return
   end

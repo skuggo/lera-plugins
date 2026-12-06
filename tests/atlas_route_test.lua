@@ -174,5 +174,23 @@ do
   links[5] = saved
 end
 
+-- A way refused at random (Hell's 'disbelieve') is sent again until it
+-- works, not given up on after one try.
+do
+  rooms[80] = { id = 80, connections = {} }
+  rooms[81] = { id = 81, connections = {} }
+  links[80] = { { to = 81, command = "disbelieve", kind = "hidden", usable = true, retry = true } }
+  sent, timers, failed = {}, {}, {}
+  quiet(function() route.walk(80, 81) end)
+  quiet(fire_timers)
+  quiet(fire_timers)
+  local tries = #sent
+  quiet(function() route.on_room(81) end)
+  check("a_random_way_is_sent_again", tries == 3 and sent[3] == "disbelieve" and #failed == 0,
+    tries)
+  check("it_arrives_after_all", not route.is_walking())
+  links[80] = nil
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

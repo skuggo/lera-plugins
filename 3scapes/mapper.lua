@@ -2084,20 +2084,28 @@ function M.links(room_id)
   local area = room and map.areas[room.area or UNGROUPED]
   local boot = current_boot()
   local have = {}
+  local shipped_list = shipped and shipped.links(room_id) or {}
+  -- What the shipped map knows of a way stays with your copy of it: a
+  -- command refused at random is sent again (retry).
+  local retry = {}
+  for _, link in ipairs(shipped_list) do
+    if link.retry then retry[tostring(link.to) .. "|" .. tostring(link.command)] = true end
+  end
   for _, link in ipairs(map.links[room_id] or {}) do
     local copy = {}
     for k, v in pairs(link) do copy[k] = v end
+    copy.retry = copy.retry or retry[tostring(link.to) .. "|" .. tostring(link.command)]
     copy.usable = link.fails < MAX_FAILS
       and not (area and area.mode == "per_boot" and link.boot ~= boot)
     out[#out + 1] = copy
     have[tostring(link.to) .. "|" .. tostring(link.command)] = true
   end
   -- Shipped links you have not learned yourself join them.
-  for _, link in ipairs(shipped and shipped.links(room_id) or {}) do
+  for _, link in ipairs(shipped_list) do
     if not have[tostring(link.to) .. "|" .. tostring(link.command)] then
       out[#out + 1] = { to = link.to, command = link.command, kind = link.kind or "special",
         open = link.open, hm = link.hm, boot = 0, learned_at = 0, fails = 0, usable = true,
-        shipped = true }
+        shipped = true, retry = link.retry }
     end
   end
   return out
