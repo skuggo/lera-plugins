@@ -219,17 +219,15 @@ end
 -- walk on a step.
 local HELL_STEP_WAIT = 10   -- seconds a walk step may take before the walk gives up
 local hell_sent_at = nil
--- A ".place" typed away from the place speedwalk last knew (after a goto,
--- a portal, a death) comes here: the map knows where you are, so it goes
--- there as a click on the place in the tree would. Set again on room
--- changes, as speedwalk may load after the atlas.
+-- A ".place" typed where speedwalk cannot confirm you stand (after a goto,
+-- a portal, a walk a monster cut short) comes here: the map knows where
+-- you are and walks there from your room. Set again on room changes, as
+-- speedwalk may load after the atlas.
 local away_set = false
 local function set_away()
   local sw = plugin.get("speedwalk")
   if away_set or not (sw and sw.set_away_handler) then return end
-  sw.set_away_handler(function(dest)
-    return tree.go({ kind = "place", name = dest }) ~= nil
-  end)
+  sw.set_away_handler(function(dest) return tree.go_typed(dest) end)
   away_set = true
 end
 

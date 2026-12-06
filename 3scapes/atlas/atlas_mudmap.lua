@@ -135,6 +135,19 @@ function M.new(prefix)
         -- Its mudlib path: the Hell cube reads its place from it.
         path = type(r.path) == "string" and r.path or nil }
     end
+    -- A Hell cube room's exits by the way they go ("n", "d" ...), not by
+    -- the room file's words, which mean another way every week.
+    for _, room in pairs(rooms) do
+      if room.changing and hell.in_cube(room.path) then
+        local conn = {}
+        for word, dest in pairs(room.connections) do
+          local to = rooms[tonumber(dest)]
+          local way = to and hell.way_to(room.path, to.path)
+          conn[way and way:sub(1, 1) or word] = dest
+        end
+        room.connections = conn
+      end
+    end
     local links = {}
     for id, list in pairs(data.links or {}) do links[tonumber(id)] = list end
     -- Only modes the mapper knows; whether the layout changes is its own flag.

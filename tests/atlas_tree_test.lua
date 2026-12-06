@@ -229,6 +229,15 @@ how = quiet(function() return tree.go({ kind = "place", name = "deep" }) end)
 tree.set_place_room_hook(nil)
 check("a_place_no_walk_pins_is_walked_by_the_map", how == "map" and sent[1] == "e", how)
 require("atlas_route").stop()
+-- Typed .place where speedwalk cannot confirm you: the map walks from
+-- your room to the place's room; a place with no room is left to speedwalk.
+current, current_place, sent = 1, "guild", {}
+local went = quiet(function() return tree.go_typed("bank") end)
+check("a_typed_place_is_walked_by_the_map_from_your_room", went == true and sent[1] == "e",
+  tostring(went))
+require("atlas_route").stop()
+check("a_typed_place_with_no_room_is_left_to_speedwalk", tree.go_typed("nowhere") == nil)
+current_place = nil
 -- A waypoint always walks by the map.
 sent = {}
 how = quiet(function() return tree.go({ kind = "waypoint", name = "square", room = 1 }) end)

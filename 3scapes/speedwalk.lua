@@ -427,31 +427,47 @@ end
 
 -- Called with the place asked for when you are not where speedwalk last
 -- was (the atlas walks the map there instead); nil prints why not.
+-- Asked first for a place when the room you stand in is not tied to the
+-- place speedwalk last knew (the atlas walks there from the room you are
+-- in). (place) -> true going, false refused (it said why), nil when it
+-- cannot help (no room known for the place).
 local away_handler = nil
 function M.set_away_handler(fn) away_handler = fn end
+
+-- The room you stand in, when the game said.
+local function room_here()
+  local ri = plugin and plugin.get and plugin.get("roominfo")
+  local rid = ri and ri.room_id and ri.room_id()
+  return type(rid) == "number" and rid > 0 and rid or nil
+end
 
 -- Walk from current place to destination. A second result true: the
 -- request was answered (refused), not to be tried as a path.
 function M.walk_to(dest)
+  local from = nil
+  if current_place then from = start_place() end
+  -- Not confirmed where you stand (a walk cut short by a monster, a goto,
+  -- a death): the atlas goes from the room you are in, when it can.
+  local rid = room_here()
+  local confirmed = from and rid and place_rooms[from] == rid
+  -- A place with no pin is asked about too: the atlas may know its room
+  -- when no walk can pin it (.hell6), and goes the rest by the map.
+  if (not confirmed or not place_rooms[dest]) and rid and away_handler then
+    local went = away_handler(dest)
+    if went ~= nil then return went, true end
+  end
   if not current_place then
     print("[speedwalk] Current place not set. Use '/speedwalk set <place>' to set it.")
     return false
   end
-  local from = start_place()
   if from == false then
     -- Only a known place is refused: "3e" and the like are paths.
     if not (graph and graph:find_path(current_place, dest)) then return false end
-    if away_handler then return away_handler(dest), true end
     print("[speedwalk] You are not at ." .. current_place .. " any more, and this room is "
       .. "no place. Walk to one, '/speedwalk set <place>', or '/speedwalk pin <place>' here.")
     return false, true
   end
   if from ~= current_place then current_place = from end
-  -- Speedwalk believes you are there already, but no room ties the place
-  -- down (a walk there that never arrived set it): the atlas finds it.
-  if from == dest and away_handler and not place_rooms[dest] then
-    return away_handler(dest), true
-  end
   return M.walk_between(from, dest)
 end
 
@@ -471,6 +487,9 @@ function M.walk_between(from, to)
 
   -- Collect all commands for the path
   local all_commands = {}
+  -- A last leg with no commands (.hell to .hell6: the Hell cubes cannot
+  -- be speedwalked) does not reach its place: the walk ends a place short.
+  local last_empty = false
 
   for i = 1, #path_ids - 1 do
     local edge = graph:get_edge(path_ids[i], path_ids[i + 1])
@@ -485,6 +504,13 @@ function M.walk_between(from, to)
         table.insert(all_commands, cmd)
       end
     end
+    last_empty = not (commands and #commands > 0)
+  end
+  if last_empty and #path_ids > 2 then
+    -- End at the place before it, and pin nothing to the one not reached.
+    table.remove(path_ids)
+    to = graph:get_place_by_id(path_ids[#path_ids]).name
+    print("[speedwalk] The last step has no walk; stopping at ." .. to)
   end
 
   if #all_commands == 0 then

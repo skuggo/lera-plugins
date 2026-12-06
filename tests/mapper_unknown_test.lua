@@ -253,21 +253,27 @@ check("a_saved_bare_room_is_filled_on_a_visit", mp.get_room(60).connections.yond
 enter(63, "Edge", "Hell", { "out" }, { out = 0 })
 check("a_room_the_shipped_map_lacks_starts_bare", next(mp.get_room(63).connections) == nil)
 
--- A room whose words shuffle (the Hell cube): filled while bare; a word
--- seen leading somewhere drops the other word still recorded there, and
--- no changed layout is noted.
+-- A room whose words shuffle (the Hell cube) keeps the shipped ways: a
+-- visit that learns only some exits leaves no dead end, an older week's
+-- word is dropped, and a shuffle is no changed layout.
 shipped_rooms[70] = { id = 70, name = "Cube", area = "Hell", changing = true,
-  connections = { thisway = 71, yonder = 72 } }
+  connections = { s = 71, e = 72 } }
 mp = fresh(nil)
 mp.set_shipped(layer)
 enter(70, "Cube", "Hell", { "thisway", "yonder" }, { thisway = 0, yonder = 0 })
 local cube = mp.get_room(70).connections
-check("a_bare_shuffling_room_is_filled", cube.thisway == 71 and cube.yonder == 72)
+check("a_shuffling_room_has_the_shipped_ways", cube.s == 71 and cube.e == 72)
 enter(70, "Cube", "Hell", { "thisway", "yonder" }, { thisway = 0, yonder = 71 })
 cube = mp.get_room(70).connections
-check("this_weeks_word_drops_its_twin", cube.yonder == 71 and cube.thisway == nil,
-  tostring(cube.thisway))
+check("a_seen_word_does_not_sit_beside_them", cube.yonder == nil and cube.s == 71 and cube.e == 72)
 check("a_shuffle_is_no_changed_layout", (mp.mismatches() or {})[70] == nil)
+-- Saved before this as a dead end: set right when read.
+local saved_cube = { version = 2, areas = { Hell = { name = "Hell", mode = "fixed" } },
+  rooms = { ["70"] = { id = 70, name = "Cube", area = "Hell", connections = { overthere = 71 } } } }
+mp = fresh(saved_cube)
+mp.set_shipped(layer)
+cube = mp.get_room(70).connections
+check("a_saved_dead_end_gets_its_ways", cube.s == 71 and cube.e == 72 and cube.overthere == nil)
 
 if failures > 0 then
   print(failures .. " failure(s)")

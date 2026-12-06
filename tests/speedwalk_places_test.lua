@@ -157,5 +157,42 @@ sw2.set_away_handler(nil)
 check("an_unpinned_place_you_are_said_to_be_at_goes_to_the_atlas", asked2 == "deep",
   tostring(asked2))
 
+-- Stood in a place's own room, speedwalk walks; elsewhere the atlas is
+-- asked first, and when it knows no room for the place speedwalk walks
+-- from the place it last knew.
+local asked3 = 0
+sw2.set_away_handler(function() asked3 = asked3 + 1; return nil end)
+sent = 0
+print = function() end
+arrive(500)
+sw2.set_current_place("bank")
+sw2.walk_path("home")
+local at_place = asked3
+arrive(888)
+sw2.set_current_place("deep")
+sent = 0
+sw2.walk_path("bank")
+print = real_print
+sw2.set_away_handler(nil)
+check("at_a_confirmed_place_the_atlas_is_not_asked", at_place == 0)
+check("the_atlas_not_knowing_lets_speedwalk_walk", asked3 == 1 and sent > 0, asked3 .. " " .. sent)
+
+-- A route whose last leg has no walk (.hell to .hell6) stops a place
+-- short, so the place not reached is not pinned where the walk ends.
+do
+  local fp, ge, fl = fake_graph.find_path, fake_graph.get_edge, speedwalk.flatten
+  places[3] = { id = 3, name = "deep2" }
+  fake_graph.find_path = function() return { 1, 2, 3 } end
+  fake_graph.get_edge = function(_, a, b) return { path = b == 3 and "" or "3e" } end
+  speedwalk.flatten = function(p) if p == "" then return {} end return { "e", "e", "e" } end
+  print = function() end
+  sw2.walk_between("home", "deep2")
+  print = real_print
+  check("an_empty_last_leg_stops_a_place_short", sw2.get_current_place() == "bank",
+    sw2.get_current_place())
+  fake_graph.find_path, fake_graph.get_edge, speedwalk.flatten = fp, ge, fl
+  places[3] = nil
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
