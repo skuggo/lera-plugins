@@ -99,9 +99,21 @@ check("loads without touching mip", load_ok, load_err)
 -- Kills: keeping the movement-tracking hooks. Their only purpose was to
 -- correlate a typed direction with the next room report, which destinations
 -- make unnecessary.
-check("no on_input hook", mp.on_input == nil)
-check("no on_send hook", mp.on_send == nil)
-check("no on_line hook", mp.on_line == nil)
+-- on_input and on_send are back for one job only: learning hidden and special
+-- links (tests/mapper_links_test.lua). They must not move or position rooms,
+-- and on_send must never change or block what goes out.
+check("on_input only learns links", type(mp.on_input) == "function")
+-- Lera drops a command whose on_input returns nil: every command must
+-- come back unchanged, or nothing typed ever reaches the MUD.
+check("on_input passes every command through", mp.on_input("north") == "north"
+  and mp.on_input(".bank") == ".bank" and mp.on_input("say hi; north") == "say hi; north"
+  and mp.on_input("   ") == "   ")
+check("on_send passes every send through", mp.on_send("north") == "north")
+-- on_line is back for one job only: reading room descriptions
+-- (tests/mapper_text_test.lua). It must hand every line back unchanged.
+check("on_line passes every line through", mp.on_line("A wolf.") == "A wolf."
+  and mp.on_line("    There is one obvious exit: north") == "    There is one obvious exit: north"
+  and mp.on_line("") == "")
 
 -- ---- mapping mode retired ---------------------------------------------------
 -- Kills: removing the functions outright. /map start and any profile calling

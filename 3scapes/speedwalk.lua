@@ -28,6 +28,16 @@ local step_list = {}        -- List of commands for current autostep
 local step_targets = ""     -- Targets for current autostep
 local step_index = 0        -- Current position in step_list (0 = not started)
 
+-- Places pinned to the room their walk ends in: name -> room id. A walk to
+-- a place waits for the rooms to stop changing, then pins the place to the
+-- room you stand in, so the atlas can show it and walk there by map.
+local place_rooms = {}
+local save_state            -- defined with the public API, used on unload
+local pin_pending = nil     -- {place, room, timer} while a walk settles
+local roominfo_cb = nil
+-- How long the room must stay the same before a walk counts as ended.
+local PIN_SETTLE_MS = 2000
+
 --------------------------------------------------------------------------------
 -- Configuration
 --------------------------------------------------------------------------------
@@ -132,6 +142,8 @@ end
 
 -- Clear the walk queue
 local function clear_walk()
+  -- A walk stopped part way did not reach its place: do not pin it here.
+  pin_pending = nil
   walk_queue = {}
   walk_paused = false
   if walk_timer then
@@ -395,7 +407,7 @@ end
 -- Walk from current place to destination
 function M.walk_to(dest)
   if not current_place then
-    print("[speedwalk] Current place not set. Use '.sw here <place>' to set it.")
+    print("[speedwalk] Current place not set. Use '/speedwalk set <place>' to set it.")
     return false
   end
 
@@ -456,7 +468,26 @@ function M.walk_between(from, to)
   -- Start the walk
   print("[speedwalk] Walking: " .. from .. " -> " .. to .. " (" .. #all_commands .. " commands)")
   start_walk(all_commands)
+  if dest_place then pin_pending = { place = dest_place.name } end
   return true
+end
+
+-- A room change while a walk to a place settles: pin the place to this
+-- room once no further room follows.
+local function on_room_settle()
+  local p = pin_pending
+  if not p then return end
+  local roominfo = plugin.get("roominfo")
+  local rid = roominfo and roominfo.room_id and roominfo.room_id()
+  if not rid or rid <= 0 then return end
+  p.room = rid
+  if p.timer and timer and timer.cancel then timer.cancel(p.timer) end
+  if not (timer and timer.after) then return end
+  p.timer = timer.after(PIN_SETTLE_MS, function()
+    if pin_pending ~= p or #walk_queue > 0 then return end
+    place_rooms[p.place] = p.room
+    pin_pending = nil
+  end)
 end
 
 -- Walk to a named place, falling back to interpreting the argument as a
@@ -491,7 +522,7 @@ function M.show_path(from, to)
     to = from
     from = current_place
     if not from then
-      print("[speedwalk] Current place not set")
+      print("[speedwalk] Current place not set. Use '/speedwalk set <place>' to set it.")
       return
     end
   end
@@ -611,7 +642,7 @@ local function set_place(place)
     if current_place then
       print("[speedwalk] Current place: " .. current_place)
     else
-      print("[speedwalk] Current place not set")
+      print("[speedwalk] Current place not set. Use '/speedwalk set <place>' to set it.")
     end
     return
   end
@@ -640,6 +671,10 @@ local function dispatch(args)
     set_place(rest)
   elseif sub == "clear" then
     clear_walk()
+  elseif sub == "pin" then
+    M.pin_here(rest)
+  elseif sub == "unpin" then
+    M.unpin(rest)
   elseif sub == "walk" then
     if rest == "" then
       print("[speedwalk] Usage: /speedwalk walk <place|path>")
@@ -656,7 +691,7 @@ local function register_command()
   if not command then return end
   local id, err = command.register({
     name = "/speedwalk",
-    usage = "/speedwalk [set [place]|clear|walk <place|path>]",
+    usage = "/speedwalk [set [place]|clear|walk <place|path>|pin <place>|unpin <place|all>]",
     summary = "Speedwalk paths and named places",
     description = "Walks stored routes between named places. The shorthands "
       .. "are '.place' to walk to a place or run a path, '.from-to' to walk "
@@ -681,6 +716,20 @@ local function unregister_command()
   end
 end
 
+-- Follow room changes so a walk to a place can pin it. roominfo may load
+-- after speedwalk; on_setup tries again once every plugin is in.
+local function watch_rooms()
+  if roominfo_cb then return end
+  local roominfo = plugin and plugin.get and plugin.get("roominfo")
+  if roominfo and roominfo.on_room_change then
+    roominfo_cb = roominfo.on_room_change(on_room_settle)
+  end
+end
+
+function M.on_setup()
+  watch_rooms()
+end
+
 function M.on_load()
   -- Create the graph
   graph = speedwalk.graph_create(256, 512)
@@ -688,6 +737,7 @@ function M.on_load()
     print("[speedwalk] Failed to create graph")
     return
   end
+  watch_rooms()
 
   -- Register the "." shorthands and the /speedwalk command
   register_aliases()
@@ -707,6 +757,8 @@ function M.on_load()
     if data.walk_delay then
       walk_delay = data.walk_delay
     end
+
+    if type(data.place_rooms) == "table" then place_rooms = data.place_rooms end
 
     -- Note: routes are not restored from storage - they're defined in speedwalks.lua
     -- and registered when that file is loaded
@@ -741,6 +793,11 @@ end
 function M.on_unload()
   unregister_aliases()
   unregister_command()
+  local roominfo = plugin.get("roominfo")
+  if roominfo_cb and roominfo and roominfo.off_room_change then
+    roominfo.off_room_change(roominfo_cb)
+  end
+  roominfo_cb = nil
 
   -- Cancel any pending walk timer
   if walk_timer then
@@ -749,13 +806,7 @@ function M.on_unload()
   end
 
   -- Save state (routes not saved - they're defined in speedwalks.lua)
-  store.set({
-    current_place = current_place,
-    step_index = step_index,
-    walk_delay = walk_delay,
-    place_data = place_data,
-  })
-  store.save()
+  save_state()
 
   print("[speedwalk] Saved and unloaded")
 end
@@ -763,6 +814,88 @@ end
 --------------------------------------------------------------------------------
 -- Public API
 --------------------------------------------------------------------------------
+
+-- The room place `name` was pinned to, or nil.
+-- A command you type: once a walk to a place has sent its last step, the
+-- place is pinned where you stand now, before your command moves you on
+-- (the Nexus is one step past the entrance to Fantasy).
+function M.on_input(text)
+  local p = pin_pending
+  if p and p.room and #walk_queue == 0 and not walk_paused then
+    if p.timer and timer and timer.cancel then timer.cancel(p.timer) end
+    place_rooms[p.place] = p.room
+    pin_pending = nil
+  end
+  return text
+end
+
+function M.place_room(name)
+  return place_rooms[name]
+end
+
+-- Pin place `name` to room `room_id` by hand (a waypoint made a place).
+function M.pin_place(name, room_id)
+  if type(name) ~= "string" or name == "" or type(room_id) ~= "number" then return false end
+  place_rooms[name] = room_id
+  if graph then graph:add_place(name) end
+  return true
+end
+
+-- Every pinned place: name -> room id.
+-- Keep speedwalk's state in its store (routes live in speedwalks.lua).
+save_state = function()
+  if not (store and store.set) then return end
+  store.set({
+    current_place = current_place,
+    step_index = step_index,
+    walk_delay = walk_delay,
+    place_data = place_data,
+    place_rooms = place_rooms,
+  })
+  if store.save then store.save() end
+end
+
+-- /speedwalk pin <place>: pin a place to the room you stand in.
+function M.pin_here(name)
+  local roominfo = plugin.get("roominfo")
+  local rid = roominfo and roominfo.room_id and roominfo.room_id()
+  if name == "" or not rid or rid <= 0 then
+    print("[speedwalk] Usage: /speedwalk pin <place>, standing in its room")
+    return false
+  end
+  place_rooms[name] = rid
+  save_state()
+  print("[speedwalk] ." .. name .. " is pinned here")
+  return true
+end
+
+-- /speedwalk unpin <place|all>: forget a pin; the next walk there sets it.
+function M.unpin(name)
+  if name == "all" then
+    place_rooms = {}
+  elseif name ~= "" and place_rooms[name] then
+    place_rooms[name] = nil
+  else
+    print("[speedwalk] Usage: /speedwalk unpin <pinned place|all>")
+    return false
+  end
+  save_state()
+  print("[speedwalk] Unpinned " .. (name == "all" and "every place" or ("." .. name)))
+  return true
+end
+
+-- Every registered route: {from, to, path_str} (copies).
+function M.routes()
+  local out = {}
+  for _, r in ipairs(routes) do out[#out + 1] = { from = r.from, to = r.to, path_str = r.path_str } end
+  return out
+end
+
+function M.place_rooms()
+  local copy = {}
+  for name, id in pairs(place_rooms) do copy[name] = id end
+  return copy
+end
 
 -- Get current place
 function M.get_current_place()
@@ -942,6 +1075,20 @@ function M.peek_step()
     return nil
   end
   return step_list[next_idx]
+end
+
+-- Snapshot upcoming parsed commands without advancing or wrapping the route.
+-- A step-list entry can contain several commands (e.g. 2n or (enter portal)).
+function M.upcoming_steps(limit)
+  limit = math.max(0, math.floor(tonumber(limit) or 5))
+  local result = {}
+  for i = step_index + 1, #step_list do
+    for _, cmd in ipairs(step_list[i].commands) do
+      if #result >= limit then return result end
+      result[#result + 1] = cmd
+    end
+  end
+  return result
 end
 
 -- Advance to next step and return it

@@ -23,6 +23,12 @@ M.dive_dirs = { "d" }
 M.defer_dirs = { "u" }
 M.default_policy = "clear"
 
+-- The Sea of Chaos inverts the ordinary lattice convention: its level-exit pair
+-- makes "down" the level-UP direction, so d increases the layer number and the
+-- z coordinate with it. Declared here rather than assumed in map.lua, which has
+-- no way to know and got it wrong in both directions before.
+M.vertical = { d = 1, u = -1 }
+
 -- The target vocabulary for the run. An explore run has no speedwalk place to
 -- carry one, and without it every attack falls back to guessing a keyword out
 -- of the monster's short -- which is how a maze mob came to be attacked as
@@ -40,8 +46,9 @@ M.default_policy = "clear"
 M.targets = { "mutant" }
 
 function M.in_area(room_name)
-  if type(room_name) ~= "string" then return false end
-  return room_name:lower():find("sea of chaos", 1, true) ~= nil
+  -- The portal lobby, "A swirling Sea of Chaos", is outside the maze. During
+  -- farm setup its entry arrives before the new instance's layer-one entry.
+  return M.layer_of(room_name) ~= nil
 end
 
 -- The mudlib renders the layer as number_switch(query_z() + 1), so "one" is
@@ -58,28 +65,36 @@ function M.layer_of(room_name)
   return LAYER_WORDS[word]
 end
 
--- The portal object's short is set in example/objs/portal.c, so it reaches the
--- client as a Room.Contents item.
---
--- This is inferred from mudlib source rather than observed: the capture this
--- was designed against contains no portal room. Legacy's line triggers for the
--- same two objects are deliberately not ported -- the design keeps no text
--- dependency -- so if the portal does not surface as an item, the farm loop
--- never fires. That is the first thing to check on a live run.
+-- Both items were observed in Room.Contents in snoppelisnopptest.txt, including
+-- the post-combat refresh after the boss died. The stepper checks completion
+-- after clearing the room and before selecting another exit.
 local COMPLETION_ITEMS = {
   "glowing portal",
   "cask of chaotic energy",
 }
 
-function M.complete(ctx)
+local function has_item(ctx, needles)
   for _, item in ipairs((ctx and ctx.items) or {}) do
-    local low = tostring(item):lower()
-    for _, needle in ipairs(COMPLETION_ITEMS) do
+    local item_name = type(item) == "table" and item.name or item
+    local low = tostring(item_name or ""):lower()
+    for _, needle in ipairs(needles) do
       if low:find(needle, 1, true) then return true end
     end
   end
   return false
 end
+
+function M.complete(ctx)
+  return has_item(ctx, COMPLETION_ITEMS)
+end
+
+function M.cask_found(ctx)
+  return has_item(ctx, { "cask of chaotic energy" })
+end
+
+-- What a cleared completion room sends to leave the finished sea: claim the
+-- cask, then step through the portal it guards.
+M.finish = { "open cask", "enter portal" }
 
 local DIFFICULTIES = { risky = true, alarming = true, deadly = true }
 
@@ -92,13 +107,32 @@ function M.restart(opts)
   local level = tonumber(opts.level) or 0
   local difficulty = opts.difficulty
   if not (difficulty and DIFFICULTIES[difficulty]) then difficulty = "risky" end
-  return {
-    "open cask",
-    "enter portal",
-    "unsetsea",
-    "setsea " .. math.floor(level) .. " " .. difficulty,
-    "enter sea",
-  }
+  local commands = {}
+  for _, cmd in ipairs(M.finish) do commands[#commands + 1] = cmd end
+  commands[#commands + 1] = "unsetsea"
+  commands[#commands + 1] = "setsea " .. math.floor(level) .. " " .. difficulty
+  commands[#commands + 1] = "enter sea"
+  return commands
 end
+
+-- Commands that end this instance and start a different one. Watched for on
+-- their way out, because the sea's rooms are virtual: a fresh sea reuses every
+-- room name, so nothing in a room frame distinguishes instances and a retained
+-- map would be reckoned against the wrong maze.
+--
+-- Deliberately NOT derived from M.restart above, even though it names the
+-- same three commands: restart is the sequence to PERFORM, and it also
+-- contains "open cask" and "enter portal", which must not invalidate
+-- anything -- entering the portal leaves the area, which the in_area discard
+-- in explore/mode.lua already handles by room name.
+--
+-- The frontier's class is written %z, not a literal \0: this LuaJIT build's
+-- pattern engine rejects an embedded NUL byte inside a [...] class outright
+-- ("malformed pattern (missing ']')", reproduced with
+-- string.find("a b", "%f[%s\0]")) even though \0 is a normal Lua string
+-- escape and PUC Lua's pattern library is documented as binary-safe. %z --
+-- Lua 5.1's own pattern class for "the character with representation 0" --
+-- is the working equivalent and is what LuaJIT actually accepts.
+M.instance_reset = { "^unsetsea", "^setsea%f[%s%z]", "^enter%s+sea$" }
 
 return M

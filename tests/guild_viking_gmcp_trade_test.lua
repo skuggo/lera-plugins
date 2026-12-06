@@ -32,20 +32,8 @@ for _, name in ipairs({ "handlers.trade", "handlers.kingdom", "handlers.voyage",
                         "handlers.city" }) do
   local mod = require(name)
   if name == "handlers.trade" then trade_mod = mod end
-  for key, fn in pairs(mod) do
-    if not RESERVED[key] then protocol.handler(key, fn) end
-  end
-  for _, pat in ipairs(mod._patterns or {}) do
-    protocol.pattern_handler(pat.pattern, pat.fn)
-  end
   for key, fn in pairs(mod._gmcp or {}) do
     protocol.gmcp_handler(key, fn)
-  end
-  for _, k in ipairs(mod._retired_keys or {}) do
-    protocol.retired_key(k)
-  end
-  for _, pat in ipairs(mod._retired_patterns or {}) do
-    protocol.retired_pattern(pat)
   end
 end
 
@@ -68,9 +56,14 @@ trade({
     { mode = "buy", good = "iron", village = "Birka", cart_id = 9 },
   },
   cart_legs = {
-    { cart = 9, seq = 1, mode = "buy", good = "iron", amount = 10, village = "Birka" },
-    { cart = 4, seq = 2, mode = "sell", good = "mead", amount = 5, village = "Jorvik" },
-    { cart = 4, seq = 1, mode = "sell", good = "timber", amount = 30, village = "Havn" },
+    { cart = 9, seq = 1, mode = "buy", good = "iron", amount = 10, village = "Birka", value = 500 },
+    { cart = 4, seq = 2, mode = "sell", good = "mead", amount = 5, village = "Jorvik", value = 900 },
+    { cart = 4, seq = 1, mode = "sell", good = "timber", amount = 30, village = "Havn", value = 1500 },
+  },
+  -- Split from `carts` itself (see write_carts's comment): a 17-field cart
+  -- record would exceed the protocol's 16-field-per-record cap.
+  cart_extra = {
+    { cart = 4, grade = "well-aged", value = 4200, cur_leg = -1 },
   },
 })
 check("carts count", #S.carts == 2, #S.carts)
@@ -81,14 +74,42 @@ check("carts scalar fields", c.mode == "sell" and c.good == "timber"
       and c.village == "Havn" and c.amount == 30 and c.quality_pct == 85
       and c.cart_id == 4 and c.tier == 2 and c.durability == 70 and c.cap == 50
       and c.escort == 2 and c.refit == "reinforced")
+check("carts horses/grade/value/cur_leg", c.horses == 3 and c.grade == "well-aged"
+      and c.value == 4200 and c.cur_leg == -1)
 check("cart legs group on their own cart, ordered by seq",
       #c.legs == 2 and c.legs[1].good == "timber" and c.legs[1].amount == 30
       and c.legs[2].good == "mead" and c.legs[2].village == "Jorvik"
       and #S.carts[2].legs == 1 and S.carts[2].legs[1].good == "iron",
       #c.legs .. "/" .. tostring((c.legs[1] or {}).good))
+check("cart leg value", c.legs[1].value == 1500 and c.legs[2].value == 900
+      and S.carts[2].legs[1].value == 500)
 check("carts defaults", S.carts[2].tier == 1 and S.carts[2].durability == 100
       and S.carts[2].quality_pct == 100 and S.carts[2].refit == "standard"
-      and S.carts[2].return_in == 0)
+      and S.carts[2].return_in == 0 and S.carts[2].horses == 0
+      and S.carts[2].grade == "" and S.carts[2].value == 0 and S.carts[2].cur_leg == -1)
+
+-- A delta push resending only `carts` (secs ticked down) with cart_legs/
+-- cart_extra OMITTED (protocol.lua: absence on a delta means unchanged, not
+-- gone) must NOT wipe the route/grade/value data that arrived in the
+-- previous full push -- this is exactly the bug that made a route cart's
+-- stops and a sell cart's grade/value vanish moments after first appearing.
+trade({
+  carts = {
+    { mode = "sell", good = "timber", village = "Havn", secs = 239, amount = 30,
+      half_in = 119, quality_pct = 85, cart_id = 4, tier = 2, durability = 70,
+      cap = 50, escort = 2, refit = "reinforced", horses = 3 },
+    { mode = "buy", good = "iron", village = "Birka", cart_id = 9 },
+  },
+})
+check("a carts-only delta preserves the cart's own new fields",
+      S.carts[1].return_in == 239 and S.carts[1].halfway_in == 119)
+check("a carts-only delta preserves previously-known legs (not wiped)",
+      #S.carts[1].legs == 2 and S.carts[1].legs[1].good == "timber"
+      and #S.carts[2].legs == 1 and S.carts[2].legs[1].good == "iron")
+check("a carts-only delta preserves previously-known grade/value/cur_leg",
+      S.carts[1].grade == "well-aged" and S.carts[1].value == 4200
+      and S.carts[1].cur_leg == -1)
+
 local many = {}
 for i = 1, 40 do many[i] = { mode = "sell", cart_id = i } end
 trade({ carts = many })
@@ -114,9 +135,10 @@ check("a job displays its first leg by seq, not by arrival",
 check("job escort", S.trade_queue[1].escort == 3 and S.trade_queue[2].escort == 0)
 check("job legs kept in seq order", #S.trade_queue[1].legs == 2
       and S.trade_queue[1].legs[2].good == "fur")
--- A job with no legs has nothing to display, exactly as over MIP.
+-- Missing details invalidate freshness and retain the last complete routes.
 trade({ queue = { { job = 7, escort = 1 } }, queue_legs = {} })
-check("a job with no legs is skipped", #S.trade_queue == 0, #S.trade_queue)
+check("missing legs retain the last complete queue", #S.trade_queue == 2
+      and not S.trade_queue_complete and S.trade_queue_count == 1)
 
 -- ---- cidle -----------------------------------------------------------------
 -- The idle-cart record calls the cart id `slot`.
@@ -180,7 +202,8 @@ check("blocks become a good -> amount lookup",
 -- ---- refinery + refinery_grades --------------------------------------------
 -- Foreign-keyed by `bldg`, and the building id is `id` in state.
 trade({
-  refinery = { { bldg = "smelter", tier = 2, stock = 60, cap = 100 },
+  refinery = { { bldg = "smelter", tier = 2, stock = 60, cap = 100,
+                 ["in"] = "ore", out = "iron", wstock = 0 },
                { bldg = "bakehouse", tier = 1, stock = 10, cap = 40 } },
   refinery_grades = {
     { bldg = "bakehouse", grade = "coarse", qty = 4, pct = 60 },
@@ -199,6 +222,43 @@ check("grades group on their own building",
       and #S.refineries[2].grades == 1
       and S.refineries[2].grades[1].name == "coarse",
       #S.refineries[1].grades .. "/" .. #S.refineries[2].grades)
+
+-- in/out/wstock: the chain a refinery runs and the warehouse units of its
+-- INPUT good. The server carried these once, dropped them for Guild.Trade's
+-- page budget, and restored them when refinery moved to Guild.Refinery -- so
+-- a client must read them when present AND stay correct when they are not.
+check("refinery carries the chain it runs",
+      S.refineries[1].input == "ore" and S.refineries[1].output == "iron",
+      tostring(S.refineries[1].input) .. "->" .. tostring(S.refineries[1].output))
+check("refinery carries the input good's warehouse stock",
+      S.refineries[1].wstock == 0, tostring(S.refineries[1].wstock))
+check("a record without the chain fields degrades to empty, not nil",
+      S.refineries[2].input == "" and S.refineries[2].output == ""
+      and S.refineries[2].wstock == 0,
+      tostring(S.refineries[2].input) .. "/" .. tostring(S.refineries[2].wstock))
+
+-- The delta that broke this in the field: refinery stock ticks constantly
+-- while the grade rows rarely change, so the protocol layer re-sends
+-- `refinery` ALONE. Rebuilding from a nil `refinery_grades` wiped every grade
+-- row, and the Refineries section collapsed to bare "name [stock / cap]"
+-- lines within a tick of the last full push. MIP hid this by re-sending the
+-- whole key every time; the bug only surfaced once MIP stopped covering it.
+trade({ refinery = { { bldg = "smelter", tier = 2, stock = 75, cap = 100 },
+                     { bldg = "bakehouse", tier = 1, stock = 12, cap = 40 } } })
+check("a refinery-only delta updates the stock",
+      S.refineries[1].stock == 75 and S.refineries[2].stock == 12,
+      S.refineries[1].stock .. "/" .. S.refineries[2].stock)
+check("a refinery-only delta KEEPS the grades it did not carry",
+      #S.refineries[1].grades == 2 and S.refineries[1].grades[1].name == "fine"
+      and #S.refineries[2].grades == 1,
+      #S.refineries[1].grades .. "/" .. #S.refineries[2].grades)
+
+-- An explicitly empty grade list still means "no grades now", not "unchanged".
+trade({ refinery = { { bldg = "smelter", tier = 2, stock = 75, cap = 100 } },
+        refinery_grades = {} })
+check("an empty refinery_grades clears them",
+      #S.refineries == 1 and #S.refineries[1].grades == 0,
+      #S.refineries[1].grades)
 
 -- ---- market ----------------------------------------------------------------
 -- The seam is what market.lua hangs its price recording off, so it has to fire
@@ -234,6 +294,7 @@ check("wstock pct lands on freshness_pct",
       and S.wstock[1].amount == 120)
 check("wstock is also indexed by good",
       S.wstock_by_good.mead == S.wstock[2] and S.wstock_by_good.timber.amount == 120)
+check("wstock_cap lands on S.wh_cap", S.wh_cap == 500, S.wh_cap)
 -- The pages test the grade for presence, so an absent or empty label must be
 -- nil rather than the empty string.
 check("an absent or empty grade stays nil",
@@ -278,8 +339,10 @@ tradegoods({ lin = 0, goods = { { good = "t", score = -1, sup = 100,
                                   dem = 0, buy = 10, sell = 0 } } })
 check("a stream without an established lineage count leaves the grid committed",
       S.trade_goods == sentinel)
-check("a stream without an established lineage count records TGOODS once",
-      tgoods_errors() == before_errors + 1, tgoods_errors())
+-- Without a count the slice is skipped (and a full resend asked for), not
+-- recorded as a writer error: see tests/guild_viking_tgoods_reload_test.lua.
+check("a stream without an established lineage count is skipped, not an error",
+      tgoods_errors() == before_errors, tgoods_errors())
 
 local before_unknown = protocol.gmcp_stats().unknown
 local unknown_lin = before_unknown.lin or 0
@@ -429,6 +492,7 @@ check("tgoods scalar fields", S.trade_goods[2].ore.score == 1
       and S.trade_goods[2].timber.buy == 12)
 check("a lineage key becomes its own numeric index",
       S.trade_goods[5] ~= nil and S.trade_goods[5].zz ~= nil)
+
 -- An abbreviation with no entry in the table stays as itself rather than
 -- becoming nil and dropping the good.
 check("an unknown abbreviation is kept verbatim",
@@ -451,8 +515,71 @@ check("a lineage the frame did not carry is left standing",
       S.trade_goods[5] ~= nil and S.trade_goods[5].zz.sell == 4)
 trade_mod._market_seam.on_tgoods = nil
 
+-- ---- abbreviation mapping -------------------------------------------------
+-- Its own section, and last: it resets S.trade_goods, so run inside the
+-- per-lineage block above it wiped the lineages those cases still assert on
+-- and added its twelve goods to seam_goods's expected three.
+-- Regression: GOOD_SHORT was missing the 11 husbandry/refined-husbandry
+-- abbreviations entirely (a bare letter decoded to itself, matching no good
+-- id best_sell_of()/the stock-sell scanner could ever look up), and `a` was
+-- mapped to the good's pre-rename id "amber" instead of "sunstone" (which is
+-- what market.lua's own GOODS_ALL, and the warehouse, actually key on).
+-- Both silently made the affected goods unsellable via auto-trade
+-- regardless of stock or demand -- see client.h's _v_tgoods() _abbrevs
+-- array for the server's authoritative letter-to-good mapping.
+S.trade_goods = {}
+tradegoods({
+  tgoods_3 = {
+    { lin = 3, good = "a", score = 0, sup = 10, dem = 0, buy = 5, sell = 0 },
+    { lin = 3, good = "c", score = 0, sup = 0, dem = 20, buy = 0, sell = 8 },
+    { lin = 3, good = "d", score = 0, sup = 0, dem = 5, buy = 0, sell = 3 },
+    { lin = 3, good = "p", score = 0, sup = 0, dem = 5, buy = 0, sell = 3 },
+    { lin = 3, good = "q", score = 0, sup = 0, dem = 5, buy = 0, sell = 3 },
+    { lin = 3, good = "v", score = 0, sup = 0, dem = 5, buy = 0, sell = 3 },
+    { lin = 3, good = "x", score = 0, sup = 0, dem = 5, buy = 0, sell = 3 },
+    { lin = 3, good = "mi", score = 0, sup = 0, dem = 5, buy = 0, sell = 3 },
+    { lin = 3, good = "hm", score = 0, sup = 0, dem = 5, buy = 0, sell = 3 },
+    { lin = 3, good = "z", score = 0, sup = 0, dem = 40, buy = 0, sell = 12 },
+    { lin = 3, good = "sm", score = 0, sup = 0, dem = 15, buy = 0, sell = 20 },
+    { lin = 3, good = "cs", score = 0, sup = 0, dem = 25, buy = 0, sell = 30 },
+  },
+})
+check("`a` resolves to sunstone, not the pre-rename `amber`",
+      S.trade_goods[3].sunstone ~= nil and S.trade_goods[3].amber == nil)
+check("husbandry abbreviations resolve to their good names",
+      S.trade_goods[3].wool ~= nil and S.trade_goods[3].eggs ~= nil
+      and S.trade_goods[3].pork ~= nil and S.trade_goods[3].mutton ~= nil
+      and S.trade_goods[3].poultry ~= nil and S.trade_goods[3].beef ~= nil
+      and S.trade_goods[3].milk ~= nil and S.trade_goods[3].horsemeat ~= nil)
+check("refined-husbandry abbreviations (the reported goods) resolve correctly",
+      S.trade_goods[3].cloth ~= nil and S.trade_goods[3].cloth.demand == 40
+      and S.trade_goods[3].smoked_meat ~= nil and S.trade_goods[3].smoked_meat.sell == 20
+      and S.trade_goods[3].cheese ~= nil and S.trade_goods[3].cheese.sell == 30)
+
 
 -- ---- unmapped and foreign --------------------------------------------------
+-- ---- larder + larder_stock (the Matbur) -------------------------------------
+-- A flat header plus rows in the wstock shape, split by the server because a
+-- record may not nest a list; one writer joins them.
+trade({
+  larder = { tier = 2, cap = 500, used = 340, overflow = 1, food = 410, hours = 156 },
+  larder_stock = { { good = "grain", amount = 310, pct = 92, grade = "fresh" },
+                   { good = "bread", amount = 30, pct = 100, grade = "" } },
+})
+check("larder header fields", S.larder.tier == 2 and S.larder.cap == 500
+      and S.larder.used == 340 and S.larder.food == 410 and S.larder.hours == 156)
+check("larder overflow is a boolean", S.larder.overflow == true)
+check("larder_stock pct lands on freshness_pct",
+      S.larder_stock[1].freshness_pct == 92 and S.larder_stock[1].good == "grain"
+      and S.larder_stock[1].amount == 310)
+check("an empty larder grade stays nil",
+      S.larder_stock[1].grade == "fresh" and S.larder_stock[2].grade == nil)
+trade({ larder = { tier = 2, cap = 500, used = 0, overflow = 0, food = 0, hours = -1 } })
+check("a header-only larder delta leaves the rows standing and reads overflow off",
+      #S.larder_stock == 2 and S.larder.overflow == false and S.larder.hours == -1)
+trade({ larder_stock = {} })
+check("an empty larder_stock clears the rows", #S.larder_stock == 0)
+
 -- crpr (cart repairs) has no MIP key and no consumer, so it stays counted.
 local before = protocol.gmcp_stats().unknown["crpr"] or 0
 trade({ crpr = { { cart = 1, durability = 50, secs = 10 } } })
@@ -462,6 +589,164 @@ check("crpr is counted, not applied",
 protocol.on_gmcp("Guild.Trade", { guild = "berserker",
                                   blocks = { { good = "foreign", amount = 1 } } })
 check("a foreign guild's frame is dropped", S.blocks.foreign == nil)
+
+-- ---- receipt time is not publication time ----------------------------------
+do
+  local real_time, now = os.time, 20000
+  os.time = function() return now end
+  require("state").reset_connection()
+  local function evidence(key, at, seq)
+    local e = (S.herd_observed or {})[key]
+    return e and e.at == at and e.seq == seq
+  end
+  protocol.on_gmcp("Guild.State", { guild = "viking", daler = 500 })
+  check("daler write records receipt", S.daler == 500 and evidence("daler", 20000, 1))
+  now = 20010
+  trade({ blocks = {} })
+  protocol.on_gmcp("Guild.State", { guild = "viking" })
+  protocol.on_gmcp("Guild.State", { guild = "berserker", daler = 900 })
+  check("absent or foreign daler cannot advance confirmation",
+    S.daler == 500 and evidence("daler", 20000, 1))
+  protocol.on_gmcp("Guild.State", { guild = "viking", daler = 500 })
+  check("identical daler receipt still advances revision", evidence("daler", 20010, 2))
+  protocol.on_gmcp("Guild.State", { guild = "viking", daler = 0 })
+  check("zero daler and same-second writes are confirmed",
+    S.daler == 0 and evidence("daler", 20010, 3))
+
+  tradegoods({ tgoods_1 = { { good = "p", sell = 7 } } })
+  check("legacy price write records row and evidence times",
+    S.trade_goods[1].pork._received_at == 20010 and evidence("prices", 20010, 1))
+  now = 20020
+  tradegoods({ tgoods_5 = { { good = "p", sell = 9 } } })
+  check("legacy price delta preserves untouched lineage receipt",
+    S.trade_goods[1].pork._received_at == 20010
+    and S.trade_goods[5].pork._received_at == 20020 and evidence("prices", 20020, 2))
+  local published = S.trade_goods
+  now = 20030
+  tradegoods({ full = 1, lin = 1, lin_count = 2,
+    goods = { { good = "p", sell = 11 }, { good = "mi", sell = 12 } } })
+  check("incomplete stream cannot refresh published price confirmation",
+    S.trade_goods == published and evidence("prices", 20020, 2))
+  now = 20050
+  tradegoods({ lin = 5, goods = { { good = "p", sell = 13 } } })
+  check("completed stream advances confirmation exactly once", evidence("prices", 20050, 3))
+  check("published prices preserve each frame's original receipt time",
+    S.trade_goods[1].pork.sell == 11 and S.trade_goods[1].pork._received_at == 20030
+    and S.trade_goods[1].milk._received_at == 20030
+    and S.trade_goods[5].pork.sell == 13 and S.trade_goods[5].pork._received_at == 20050)
+  now = 20070
+  tradegoods({ full = 1, lin = 1, lin_count = 2, goods = { { good = "p", sell = 11 } } })
+  check("next incomplete cycle leaves previous row receipts standing",
+    S.trade_goods[1].pork._received_at == 20030
+    and S.trade_goods[5].pork._received_at == 20050 and evidence("prices", 20050, 3))
+  tradegoods({ lin = 5, goods = {} })
+  check("completed cycle timestamps resent rows and clears empty lineage",
+    S.trade_goods[1].pork._received_at == 20070 and next(S.trade_goods[5]) == nil
+    and evidence("prices", 20070, 4))
+  check("price frames cannot refresh daler evidence", evidence("daler", 20010, 3))
+  os.time = real_time
+end
+
+-- ---- read-only, connection-local streamed price progress -------------------
+do
+  local real_time, now, clock_reads = os.time, 30000, 0
+  os.time = function() clock_reads = clock_reads + 1; return now end
+  local state = require("state")
+  state.reset_connection()
+  protocol.reset_connection()
+  local status = trade_mod._tgoods_status
+  local registered = false
+  for key in pairs(trade_mod) do
+    if key == "_tgoods_status" then registered = true end
+  end
+  check("status lookup is callable but invisible to handler registration",
+    type(status) == "function" and not registered
+    and trade_mod._gmcp._tgoods_status == nil)
+
+  local initial = status()
+  check("reconnect status forgets old completed counts and timestamps",
+    initial.received == 0 and initial.expected == nil and not initial.complete
+    and not initial.ever_complete and initial.last_complete_at == nil
+    and initial.last_lin == nil)
+  local published = S.trade_goods
+  local errors = tgoods_errors()
+  tradegoods({ lin = 0, goods = {} })
+  check("reconnect cannot reuse the previous connection lineage count",
+    tgoods_errors() == errors and status().received == 0
+    and S.trade_goods == published)
+
+  -- Match server paging: goods slices precede the lineage envelope, and full
+  -- repeats on every page of the first lineage, not every lineage of a cycle.
+  for lin = 0, 13 do
+    now = 30000 + lin
+    local full = lin == 0 and 1 or nil
+    tradegoods({ page = 1, pages = 2, full = full,
+      goods = { { good = "p", sell = lin + 1 } } })
+    local fragment = status()
+    check("paged fragment cannot advance lineage progress " .. lin,
+      fragment.received == lin and not fragment.complete
+      and not fragment.ever_complete and fragment.last_complete_at == nil
+      and S.trade_goods == published and S.herd_observed.prices == nil)
+    tradegoods({ page = 2, pages = 2, full = full, lin = lin,
+      lin_count = lin == 0 and 14 or nil,
+      goods = { { good = "mi", sell = lin + 2 } } })
+    local progress = status()
+    check("stream reports received and expected lineages " .. lin,
+      progress.received == lin + 1 and progress.expected == 14
+      and progress.last_lin == lin and progress.complete == (lin == 13))
+    if lin < 13 then
+      check("unfinished cycle never publishes or fabricates completion " .. lin,
+        S.trade_goods == published and S.herd_observed.prices == nil
+        and progress.last_complete_at == nil and not progress.ever_complete)
+    end
+  end
+  local complete = status()
+  check("all fourteen lineages publish once with actual completion time",
+    S.trade_goods ~= published and complete.last_complete_at == 30013
+    and complete.ever_complete and complete.complete and complete.received == 14
+    and S.herd_observed.prices.at == 30013 and S.herd_observed.prices.seq == 1
+    and S.trade_goods[0].pork._received_at == 30000
+    and S.trade_goods[13].milk._received_at == 30013)
+
+  now = 40000
+  local reads = clock_reads
+  complete.received, complete.expected, complete.last_complete_at = 99, 99, now
+  local aged = status()
+  check("status returns detached scalars without sampling time or refreshing evidence",
+    clock_reads == reads and aged.received == 14 and aged.expected == 14
+    and aged.last_complete_at == 30013 and S.herd_observed.prices.at == 30013
+    and aged.pending == nil and aged.seen == nil)
+  published = S.trade_goods
+  tradegoods({ lin = 0, goods = { { good = "p", sell = 20 } } })
+  local pending = status()
+  check("new incomplete cycle preserves evidence of an older complete cycle",
+    pending.received == 1 and pending.expected == 14 and not pending.complete
+    and pending.ever_complete and pending.last_complete_at == 30013
+    and S.trade_goods == published and S.herd_observed.prices.at == 30013)
+
+  state.reset_connection()
+  protocol.reset_connection()
+  local reset = status()
+  check("reconnect during a pending cycle exposes no previous progress",
+    reset.received == 0 and reset.expected == nil and not reset.complete
+    and not reset.ever_complete and reset.last_complete_at == nil
+    and reset.last_lin == nil and reset.connection_epoch ~= pending.connection_epoch)
+  reads = clock_reads
+  status()
+  status()
+  check("reconnect queries do not create timestamps or observations",
+    clock_reads == reads and S.herd_observed.prices == nil)
+  tradegoods({ lin = 1, lin_count = 2, goods = {} })
+  check("new connection starts with only its own first lineage",
+    status().received == 1 and status().expected == 2
+    and status().last_complete_at == nil and S.trade_goods == published)
+  tradegoods({ lin = 2, goods = {} })
+  check("old pending lineages cannot leak into a reconnect commit",
+    status().complete and status().received == 2
+    and S.trade_goods[0] == nil and S.trade_goods[1] ~= nil
+    and S.trade_goods[2] ~= nil and S.herd_observed.prices.seq == 1)
+  os.time = real_time
+end
 
 if failures > 0 then
   print("FAILURES: " .. failures)

@@ -30,10 +30,17 @@
 -- (page_opts' auto_herd = false) and its own first line re-checks that gate,
 -- so adding this call sends nothing until a user opts in.
 local S = require("state").S
-local autotrade_tick = require("autotrader.tick")
-local autoraid = require("autoraid")
-local autovoyage = require("autovoyage")
-local autoherd = require("autoherd")
+-- The five automation modules ship only in the private plugin repo; see
+-- util.optional_require. Each is nil in the public base, and every call site
+-- below branches on that.
+local optional_require = require("util").optional_require
+local autotrade_tick = optional_require("autotrader.tick")
+local autoraid = optional_require("autoraid")
+local autovoyage = optional_require("autovoyage")
+local autoherd = optional_require("autoherd")
+local autowar = optional_require("autowar")
+local autoroster = optional_require("autoroster")
+local autocourt = optional_require("autocourt")
 
 local M = {}
 
@@ -115,14 +122,29 @@ local function push_recruit_found(line)
   notify("Kaupstefna: a specialist wanderer is available to hire (vfind).")
 end
 
+-- A master specialist at court (server set.h tick_specialist_offer()): the
+-- offer waits about five days, so say so now rather than let it scroll by.
+local function push_court_specialist(line)
+  notify("Court: a master specialist offers to star a building (vbuild specialist).")
+end
+
+-- One day before a standing offer leaves (handlers/city.lua write_court()).
+function M.court_reminder(o)
+  local label = tostring(o.bldg or "a building"):gsub("_", " ")
+  notify(string.format("Court: %s leaves within a day; the %d-star %s offer ends "
+    .. "(vbuild specialist).", tostring(o.name or "the specialist"), o.to or 1, label))
+end
+
 local function push_relic_found(line)
   notify("Voyage: a rare relic was recovered!")
 end
 
 M.triggers = {
+  { name = "push_court_specialist", pattern = "to hear their price",
+    fn = push_court_specialist },
   { name = "push_cart_return",      pattern = "Cart returned from",
     fn = push_cart_return },
-  { name = "push_longship_return",  pattern = "The longship returned from the island",
+  { name = "push_longship_return",  pattern = "(?:The longship returned from the island|The longship docks safely and the secured voyage spoils are brought home)",
     fn = push_longship_return },
   { name = "push_longship_saved",   pattern = "was saved from the deep by the Iron Hull perk",
     fn = push_longship_saved },
@@ -131,7 +153,7 @@ M.triggers = {
   { name = "push_longship_thralls", pattern = "returned.*thrall",
     fn = push_longship_thralls },
   { name = "push_voyage_node",
-    pattern = "A (hidden harbor|island|wreck|great discovery|unknown site) rises off",
+    pattern = "(?:A|An) ((?:harbor|hidden harbor|island|wreck|great discovery|unknown site)) rises off",
     fn = push_voyage_node },
   { name = "push_voyage_pause",     pattern = "^\\[Viking-Voyage\\] (.*)$",
     fn = push_voyage_pause },
@@ -143,7 +165,7 @@ M.triggers = {
     fn = push_war_declared },
   { name = "push_realm_sacked",     pattern = "sacks your holdings",
     fn = push_realm_sacked },
-  { name = "push_battle_lost",      pattern = "\\] Defeat\\. Your",
+  { name = "push_battle_lost",      pattern = "(?:\\] )?Defeat\\. Your",
     fn = push_battle_lost },
   { name = "push_recruit_found",    pattern = "is looking for a hall to serve",
     fn = push_recruit_found },
@@ -369,10 +391,13 @@ function M.countdown_tick()
   -- LEGACY guild_viking.lua:3232-3240 (trade, raid, voyage, vfind, herd
   -- order; the older "2885-2890" citation is corrected in this function's
   -- header). No auto-vfind in this plugin, so herd follows voyage.
-  autotrade_tick.tick()
-  autoraid.tick()
-  autovoyage.tick()
-  autoherd.tick()
+  if autotrade_tick then autotrade_tick.tick() end
+  if autoraid then autoraid.tick() end
+  if autovoyage then autovoyage.tick() end
+  if autoherd then autoherd.tick() end
+  if autowar then autowar.tick() end
+  if autoroster then autoroster.tick() end
+  if autocourt then autocourt.tick() end
 end
 
 return M

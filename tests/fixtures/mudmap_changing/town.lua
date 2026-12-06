@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="Town",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[501]={["connections"]={["n"]=502,},["exits"]={[1]="n",},["layer"]="default",["name"]="Well",["path"]="players/t/well",["x"]=0,["y"]=0,},},["version"]=1,}

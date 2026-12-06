@@ -16,12 +16,15 @@
 --     holding); per-tile upkeep; spoils-if-you-win.
 --   War Captives (UNGATED -- data-gated on state.prison/state.siege having
 --     anything to show, 14020-14058) -- held/cap header, a pending-judgement
---     line, the captive roster, kin held by the foe, and siege-engine count.
+--     line, the captive roster, and kin held by the foe. The siege park is
+--     the Army page's, not this one's.
 --     Persists even with no active campaign (LEGACY's own comment).
 --   Battle (show_war_battle, 14084-14603) -- deploy/turn header; the tactical
 --     grid (dropped); command budget + Fraegd (war points); either the
 --     deploy-phase reserve/deployed rosters or the turn-phase your-host/enemy
---     rosters; "No battle underway" when state.battle is nil.
+--     rosters; "No battle underway" when state.battle is nil. The running
+--     Fraegd total is NOT here: it is the page's first line (below), since
+--     it outlives any one battle.
 --   War Council (show_war_council, 14606-14624) -- an incoming-threat line
 --     or "no power marches," then the held-claims list or "no claims held."
 --   Campaigns (show_war_campaigns AND state.war.campaigns non-empty,
@@ -117,8 +120,6 @@ local C = pagelib.C
 
 local M = {}
 
-local GRID_PLACEHOLDER = "Battle map: /vik war"
-
 -- ---------------------------------------------------------------------------
 -- Campaign Map (guild_viking.lua:13620-14016, UNGATED -- war_map.active)
 -- ---------------------------------------------------------------------------
@@ -136,6 +137,17 @@ local function march_eta_text(secs)
   return string.format("%ds", secs)
 end
 
+-- The MUD's own foe-glyph rule (campaign.h:1673): ids 1-9 render as digits,
+-- 10 and up as a, b, c... A numeric id past 9 is two characters wide and
+-- would be truncated to its first digit in a one-char map cell, colliding
+-- with the foe of that digit.
+local function foe_glyph(id)
+  local n = tonumber(id)
+  if not n then return tostring(id) end
+  if n <= 9 then return tostring(n) end
+  return string.char(87 + n)
+end
+
 local function campaign_map_lines(add, width, wm)
   local hdr = string.format("War Campaign: %s  --  turn %d", wm.town or "?", wm.turn or 0)
   if wm.mode == "defense" and (wm.works_budget or 0) > 0 then
@@ -145,11 +157,104 @@ local function campaign_map_lines(add, width, wm)
 
   local dim = wm.dim or #(wm.rows or {})
   if dim < 1 or #(wm.rows or {}) < 1 then
-    add(pagelib.trunc(C.dim .. "(waiting for map data...)" .. pagelib.RESET, width))
+    -- Say WHICH half is missing. "waiting for map data" was the same line for
+    -- a campaign that had only just opened and for one whose terrain never
+    -- arrived, and the two want different reactions from the reader.
+    if #(wm.rows or {}) < 1 then
+      add(pagelib.trunc(C.dim .. "(no terrain yet -- the map has not been drawn)"
+          .. pagelib.RESET, width))
+    else
+      add(pagelib.trunc(C.dim .. "(waiting for map data...)" .. pagelib.RESET, width))
+    end
     return
   end
 
-  add(pagelib.trunc(GRID_PLACEHOLDER, width))
+  add(nil, "popups.war_campaign")
+
+  -- The legend the text board prints under the map. Without it the pane showed
+  -- a grid of glyphs and nothing that said what any of them were, what the war
+  -- was for, or how it was going.
+  do
+    local foes, detach = {}, {}
+    local host, ally, objective
+    for _, u in ipairs(wm.units or {}) do
+      if u.id == "A" then host = u
+      elseif u.id == "*" then objective = u
+      elseif u.kind == "ally" then ally = u
+      elseif u.kind == "detach" then detach[#detach + 1] = u
+      elseif u.kind == "foe" or (u.id and u.id ~= "" and u.id:sub(1, 1) ~= "P") then
+        foes[#foes + 1] = u
+      end
+    end
+    -- Numeric order, not string order: sorting the ids as text put 10 and 13
+    -- between 1 and 2. The glyph follows the MUD's own rule (campaign.h:1673)
+    -- -- 1-9 stay digits, 10+ become a, b, c... -- so the legend and the map
+    -- agree, and a two-digit id can never be squeezed into a one-char cell.
+    table.sort(foes, function(a, b)
+      return (tonumber(a.id) or 0) < (tonumber(b.id) or 0)
+    end)
+
+    local goal
+    if wm.mode == "offense" then
+      goal = "storm " .. (wm.town or "?") .. " to take it"
+    else
+      goal = "throw the invader back from " .. (wm.town or "?")
+    end
+    add(pagelib.trunc(string.format(
+      "%sObjective:%s break all %s%d%s enemy %s, then %s.",
+      C.bright_cyan, pagelib.RESET, C.yellow, #foes, pagelib.RESET,
+      (#foes == 1) and "army" or "armies", goal), width))
+    add(pagelib.trunc(string.format("%sBattles won this campaign:%s %s%d%s",
+      C.dim, pagelib.RESET, C.bright_green, wm.battles_won or 0, pagelib.RESET), width))
+
+    if host then
+      local objtxt = objective and ("   " .. C.yellow .. "*" .. pagelib.RESET
+        .. C.dim .. " objective" .. pagelib.RESET) or ""
+      add(pagelib.trunc(string.format("%sA%s %sYour host%s %s(%d)%s%s",
+        C.bright_green, pagelib.RESET, C.bright_green, pagelib.RESET,
+        C.yellow, host.size or 0, pagelib.RESET, objtxt), width))
+    end
+    for _, d in ipairs(detach) do
+      add(pagelib.trunc(string.format("%s%s%s %sYour detachment%s %s(%d)%s",
+        C.green, tostring(d.id), pagelib.RESET, C.green, pagelib.RESET,
+        C.yellow, d.size or 0, pagelib.RESET), width))
+    end
+    if ally then
+      add(pagelib.trunc(string.format("%s%s%s %sAlly%s %s(%d)%s",
+        C.bright_cyan, tostring(ally.id), pagelib.RESET,
+        C.bright_cyan, pagelib.RESET,
+        C.yellow, ally.size or 0, pagelib.RESET), width))
+    end
+    -- Sizes line up in their own column so the roster can be read down rather
+    -- than picked out of each sentence; the widest name sets the gutter.
+    local name_w = 0
+    for _, f in ipairs(foes) do
+      local n = #cc.pcase((f.name and f.name ~= "") and f.name or "enemy army")
+      if n > name_w then name_w = n end
+    end
+    if name_w > width - 14 then name_w = width - 14 end
+    if name_w < 1 then name_w = 1 end
+
+    for _, f in ipairs(foes) do
+      local extra = ""
+      if (f.shaken or 0) > 0 then
+        extra = extra .. string.format(" %s[shaken x%d]%s", C.yellow, f.shaken, pagelib.RESET)
+      end
+      if objective and f.c == objective.c and f.r == objective.r then
+        extra = extra .. string.format(" %s[objective]%s", C.bright_cyan, pagelib.RESET)
+      end
+      local nm = cc.pcase((f.name and f.name ~= "") and f.name or "enemy army")
+      -- A holding ("the old fort at...", "the village of...") is a different
+      -- kind of problem from a field army -- it sits still and has to be
+      -- stormed -- so it reads in a different colour.
+      local is_place = nm:sub(1, 4) == "the "
+      add(pagelib.trunc(string.format("%s%s%s %s%s%s %s(%d)%s%s",
+        C.bright_red, foe_glyph(f.id), pagelib.RESET,
+        is_place and C.dim or C.white,
+        nm .. string.rep(" ", math.max(0, name_w - #nm)), pagelib.RESET,
+        C.yellow, f.size or 0, pagelib.RESET, extra), width))
+    end
+  end
 
   local hint
   if wm.pending and wm.pending ~= 0 then
@@ -163,15 +268,27 @@ local function campaign_map_lines(add, width, wm)
 
   local up = wm.upkeep
   if up and (up.food or 0) > 0 then
-    add(pagelib.trunc(string.format("%sUpkeep/tile: %d food  %d mead  %d tools  %d iron  %dd%s",
-      C.red, up.food, up.mead or 0, up.tools or 0, up.iron or 0, up.daler or 0, pagelib.RESET), width))
+    -- Each good in its own colour, the same cc.good_color() the goods and
+    -- city pages use, so a commodity reads the same everywhere in the plugin.
+    -- Daler is yellow, as it is on every other page.
+    local function _good(n, g)
+      return string.format("%s%d %s%s", cc.good_color(g), n or 0, g, pagelib.RESET)
+    end
+    add(pagelib.trunc(string.format("%sUpkeep/tile:%s %s  %s  %s  %s  %s%dd%s",
+      C.dim, pagelib.RESET,
+      _good(up.food, "food"), _good(up.mead, "mead"),
+      _good(up.tools, "tools"), _good(up.iron, "iron"),
+      C.yellow, up.daler or 0, pagelib.RESET), width))
   end
 
   local sp = wm.spoils
   if sp and ((sp.daler or 0) > 0 or (sp.deeds or 0) > 0) then
-    add(pagelib.trunc(string.format("%sSpoils if you win: %d daler, %d renown  (%d deed%s)%s",
-      C.green, sp.daler or 0, sp.renown or 0, sp.deeds or 0, (sp.deeds == 1) and "" or "s",
-      pagelib.RESET), width))
+    add(pagelib.trunc(string.format(
+      "%sSpoils if you win:%s %s%d daler%s, %s%d renown%s  %s(%d deed%s)%s",
+      C.dim, pagelib.RESET,
+      C.yellow, sp.daler or 0, pagelib.RESET,
+      C.bright_cyan, sp.renown or 0, pagelib.RESET,
+      C.green, sp.deeds or 0, (sp.deeds == 1) and "" or "s", pagelib.RESET), width))
   end
 end
 
@@ -179,13 +296,22 @@ end
 -- War Captives (guild_viking.lua:14020-14058, UNGATED -- data-gated)
 -- ---------------------------------------------------------------------------
 
+-- Captive roster column widths. The name column is the only one that can
+-- overflow, so its text is cut one short (ROSTER_NAME_W - 1) and a literal
+-- space appended -- see the comment in the loop.
+local ROSTER_ID_W, ROSTER_NAME_W = 5, 30
+local ROSTER_SIZE_W, ROSTER_RANK_W, ROSTER_RANSOM_W = 6, 6, 9
+
 local function prison_lines(add, width)
   local pr = S.prison
-  local sg = S.siege
+  -- Captives only. The siege park used to render here as well as on the Army
+  -- page, which draws it in full (engines held, the forge queue with per-engine
+  -- clocks, and the materials bill) -- the same three things this section was
+  -- repeating. Gating on the park too meant a player with engines but no
+  -- captives got an empty "War Captives  (0/0 held)" header, so that goes with
+  -- it.
   local have_prison = pr and ((pr.held or 0) > 0 or (pr.kin or 0) > 0 or pr.pending or (pr.cap or 0) > 0)
-  local have_siege = sg and (sg.cap or 0) > 0
-  if not have_prison and not have_siege then return end
-  if not pr then pr = { held = 0, cap = 0, kin = 0 } end
+  if not have_prison then return end
 
   add(pagelib.header(width, string.format("War Captives  (%d/%d held)", pr.held or 0, pr.cap or 0)))
 
@@ -196,10 +322,33 @@ local function prison_lines(add, width)
       pr.pend_cmd and ", commander" or "", pagelib.RESET), width))
   end
 
+  -- Captive roster as fixed columns with a header. trunc() pads to EXACTLY
+  -- the width it is given, so a name that fills its column leaves no gap and
+  -- the size field abuts it ("the village of Haugnesx6" -- that name is
+  -- exactly 22 cells). Every text cell is therefore truncated one short and
+  -- given an explicit separator space. Names are title-cased, the rank reads
+  -- "Cmdr" in its own column rather than as a trailing ", cmdr" that pushed
+  -- the ransom around, and the ransom is right-aligned and comma-grouped so
+  -- the figures stack.
+  if #(pr.roster or {}) > 0 then
+    add(pagelib.trunc("  " .. C.dim
+      .. pagelib.trunc("#", ROSTER_ID_W)
+      .. pagelib.trunc("Captive", ROSTER_NAME_W)
+      .. pagelib.trunc("Size", ROSTER_SIZE_W)
+      .. pagelib.trunc("Rank", ROSTER_RANK_W)
+      .. "Ransom" .. pagelib.RESET, width))
+  end
   for _, p in ipairs(pr.roster or {}) do
-    add(pagelib.trunc(string.format("  %s%d) %s (%d%s)  ransom %dd%s",
-      C.white, p.id or 0, p.name or "?", p.size or 0, p.cmd and ", cmdr" or "", p.val or 0,
-      pagelib.RESET), width))
+    local ransom = pagelib.fmt_num(p.val or 0) .. "d"
+    add(pagelib.trunc(
+      "  "
+      .. C.dim .. pagelib.trunc(tostring(p.id or 0) .. ")", ROSTER_ID_W) .. pagelib.RESET
+      .. (p.cmd and C.yellow or C.white)
+      .. pagelib.trunc(cc.tcase(p.name or "?"), ROSTER_NAME_W - 1) .. pagelib.RESET .. " "
+      .. C.dim .. pagelib.trunc("x" .. tostring(p.size or 0), ROSTER_SIZE_W) .. pagelib.RESET
+      .. (p.cmd and (C.yellow .. pagelib.trunc("Cmdr", ROSTER_RANK_W) .. pagelib.RESET)
+                 or string.rep(" ", ROSTER_RANK_W))
+      .. C.bright_green .. pagelib.rjust(ransom, ROSTER_RANSOM_W) .. pagelib.RESET, width))
   end
 
   if (pr.kin or 0) > 0 then
@@ -208,11 +357,6 @@ local function prison_lines(add, width)
       C.red, pr.kin, pagelib.RESET), width))
   end
 
-  if have_siege then
-    add(pagelib.trunc(string.format(
-      "%sSiege engines: %d/%d  -- 'vsiege build', deploy in an assault to breach walls%s",
-      C.yellow, sg.engines or 0, sg.cap or 0, pagelib.RESET), width))
-  end
 end
 
 -- ---------------------------------------------------------------------------
@@ -299,11 +443,10 @@ local function battle_lines(add, width)
     add(pagelib.header(width, string.format("Battle vs %s  --  turn %d", b.target or "?", b.turn or 0)))
   end
 
-  add(pagelib.trunc(GRID_PLACEHOLDER, width))
+  add(nil, "popups.war_battle")
 
-  add(pagelib.trunc(string.format("%sCommand %d/%d%s   %sFraegd %d%s",
-    C.yellow, b.spent or 0, b.budget or 0, pagelib.RESET,
-    C.bright_cyan, b.war_points or S.war_points or 0, pagelib.RESET), width))
+  add(pagelib.trunc(string.format("%sCommand %d/%d%s",
+    C.yellow, b.spent or 0, b.budget or 0, pagelib.RESET), width))
 
   if deploying then
     deploy_lines(add, width, b)
@@ -396,7 +539,28 @@ end
 function M.lines(width)
   width = width or 80
   local lines = {}
-  local function add(s) lines[#lines + 1] = s end
+  local boards = {}
+  local function add(s, board_name)
+    if board_name then
+      local mod = require(board_name)
+      local rows, geom = mod.tile_grid(width)
+      if geom and geom.width <= width then
+        boards[#boards + 1] = { geometry=geom, offset=#lines, mod=mod }
+        for _, row in ipairs(rows) do lines[#lines + 1] = row end
+      else
+        lines[#lines + 1] = pagelib.trunc("Map too wide -- /vik war", width)
+      end
+    else
+      lines[#lines + 1] = s
+    end
+  end
+
+  -- Fraegd first, before any section: it is a running total that
+  -- handlers/kingdom.lua writes from every Guild.War frame, active or not,
+  -- so it belongs in one fixed place rather than buried in whichever
+  -- section happens to be showing.
+  add(pagelib.trunc(string.format("%sFraegd: %d%s",
+    C.bright_cyan, S.war_points or 0, pagelib.RESET), width))
 
   local wm = S.war_map
   if wm and wm.active then
@@ -422,7 +586,7 @@ function M.lines(width)
     houses_lines(add, width)
   end
 
-  return lines
+  return lines, nil, boards
 end
 
 return M
