@@ -128,5 +128,9 @@ hell.reset()
 hell.import(saved, NOW + WEEK)
 check("a_saved_old_week_does_not", hell.known_count() == 0)
 
+check("hell6_is_a_place_the_map_finds",
+  hell.place_path("hell6") == "players/rastafan/underdark/rooms/HELL6/hell60"
+  and hell.place_path("home") == nil)
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

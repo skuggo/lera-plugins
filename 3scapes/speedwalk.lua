@@ -404,14 +404,49 @@ function M.get_place_config(name)
   return place_data[name]
 end
 
--- Walk from current place to destination
+-- Where a walk starts, by the room you stand in: the place pinned to it,
+-- else the place speedwalk last knew. False when that place is pinned to
+-- another room and none to this one: you left it some other way (a goto,
+-- a portal, a death), and a walk from it would go astray.
+local function start_place()
+  local ri = plugin and plugin.get and plugin.get("roominfo")
+  local rid = ri and ri.room_id and ri.room_id()
+  if type(rid) ~= "number" or rid <= 0 then return current_place end
+  local pinned = current_place and place_rooms[current_place]
+  if pinned == rid then return current_place end
+  local names = {}
+  for name, id in pairs(place_rooms) do
+    if id == rid then names[#names + 1] = name end
+  end
+  table.sort(names)
+  if names[1] then return names[1] end
+  if pinned then return false end
+  return current_place
+end
+
+-- Called with the place asked for when you are not where speedwalk last
+-- was (the atlas walks the map there instead); nil prints why not.
+local away_handler = nil
+function M.set_away_handler(fn) away_handler = fn end
+
+-- Walk from current place to destination. A second result true: the
+-- request was answered (refused), not to be tried as a path.
 function M.walk_to(dest)
   if not current_place then
     print("[speedwalk] Current place not set. Use '/speedwalk set <place>' to set it.")
     return false
   end
-
-  return M.walk_between(current_place, dest)
+  local from = start_place()
+  if from == false then
+    -- Only a known place is refused: "3e" and the like are paths.
+    if not (graph and graph:find_path(current_place, dest)) then return false end
+    if away_handler then return away_handler(dest), true end
+    print("[speedwalk] You are not at ." .. current_place .. " any more, and this room is "
+      .. "no place. Walk to one, '/speedwalk set <place>', or '/speedwalk pin <place>' here.")
+    return false, true
+  end
+  if from ~= current_place then current_place = from end
+  return M.walk_between(from, dest)
 end
 
 -- Walk between two explicit places
@@ -493,9 +528,9 @@ end
 -- Walk to a named place, falling back to interpreting the argument as a
 -- speedwalk path. Shared by the "." shorthand and "/speedwalk walk".
 function M.walk_path(input)
-  if M.walk_to(input) then
-    return true
-  end
+  local ok, answered = M.walk_to(input)
+  if ok then return true end
+  if answered then return false end
 
   local path = speedwalk.parse(input)
   if path and #path > 0 then

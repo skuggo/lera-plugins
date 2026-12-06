@@ -387,6 +387,10 @@ local function place_guess(sw)
   return nil
 end
 
+-- The room of a speedwalk place no walk can pin (fn(name) -> id or nil).
+local place_room_hook = nil
+function M.set_place_room_hook(fn) place_room_hook = fn end
+
 -- How long a "click again to confirm" stays armed, seconds.
 local CONFIRM_SECONDS = 10
 local armed = nil   -- {name, from, at}
@@ -399,6 +403,7 @@ function M.go(entry)
   local sw = speedwalk()
   if entry.kind == "place" and sw then
     entry.room = entry.room or (sw.place_rooms and sw.place_rooms()[entry.name])
+      or (place_room_hook and place_room_hook(entry.name))
     local here = place_here(sw, cur)
     if here == entry.name then
       print("[atlas] you are at ." .. entry.name)

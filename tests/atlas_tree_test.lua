@@ -221,6 +221,14 @@ sent = {}
 how = quiet(function() return tree.go({ kind = "place", name = "bank", room = 2 }) end)
 check("elsewhere_the_map_walks", how == "map" and sent[1] == "e", how)
 require("atlas_route").stop()
+-- A place no walk pins (.hell6: its walk crosses the Hell cubes) takes
+-- its room from the hook, and the map walks there.
+sent = {}
+tree.set_place_room_hook(function(name) return name == "deep" and 2 or nil end)
+how = quiet(function() return tree.go({ kind = "place", name = "deep" }) end)
+tree.set_place_room_hook(nil)
+check("a_place_no_walk_pins_is_walked_by_the_map", how == "map" and sent[1] == "e", how)
+require("atlas_route").stop()
 -- A waypoint always walks by the map.
 sent = {}
 how = quiet(function() return tree.go({ kind = "waypoint", name = "square", room = 1 }) end)

@@ -219,6 +219,20 @@ end
 -- walk on a step.
 local HELL_STEP_WAIT = 10   -- seconds a walk step may take before the walk gives up
 local hell_sent_at = nil
+-- A ".place" typed away from the place speedwalk last knew (after a goto,
+-- a portal, a death) comes here: the map knows where you are, so it goes
+-- there as a click on the place in the tree would. Set again on room
+-- changes, as speedwalk may load after the atlas.
+local away_set = false
+local function set_away()
+  local sw = plugin.get("speedwalk")
+  if away_set or not (sw and sw.set_away_handler) then return end
+  sw.set_away_handler(function(dest)
+    return tree.go({ kind = "place", name = dest }) ~= nil
+  end)
+  away_set = true
+end
+
 local function hell_on_room(rid)
   hell.tick(os.time())
   local path = path_of(rid)
@@ -1690,6 +1704,7 @@ local function watch_rooms()
             if n > 0 then print("[atlas] " .. n .. " speedwalk places pinned where their walks end") end
           end
         end
+        set_away()
         hell_on_room(rid)
         route.on_room(rid)
         tree.on_room(rid)
@@ -1731,6 +1746,16 @@ function M.on_load()
     return nil, "this week's Hell word is not known yet; press [Hell] on the map"
   end)
   hell_alias_add()
+  -- .hell6 has no pin (its walk from .hell is empty): the map finds it.
+  tree.set_place_room_hook(function(name)
+    local want = hell.place_path(name)
+    local m = mapper()
+    local area = want and m and m.get_area and m.get_area("Hell")
+    for id in pairs(area and area.rooms or {}) do
+      if path_of(id) == want then return id end
+    end
+    return nil
+  end)
   -- The cube placed by where its exits go, and named by this week's words.
   layout.set_dir_hook(function(id, dir, dest)
     return hell.map_dir(path_of(id), path_of(dest))
@@ -1747,6 +1772,10 @@ function M.on_unload()
   route.stop()
   hell.stop_probe()
   route.set_step_filter(nil)
+  tree.set_place_room_hook(nil)
+  local sw = plugin.get("speedwalk")
+  if away_set and sw and sw.set_away_handler then sw.set_away_handler(nil) end
+  away_set = false
   layout.set_dir_hook(nil)
   hover.set_exit_label(nil)
   if hell_alias and alias and alias.remove then pcall(alias.remove, hell_alias) end

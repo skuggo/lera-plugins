@@ -100,5 +100,34 @@ check("unpin_drops_it", after_unpin == nil)
 check("unpin_all_drops_every_pin", next(sw2.place_rooms()) == nil)
 check("pins_are_saved_at_once", stored and stored.place_rooms and next(stored.place_rooms) == nil)
 
+-- Left a place some other way (a goto, a portal): ".bank" does not walk
+-- from it; the away handler (the atlas) gets the request, else it is
+-- refused. A room pinned to a place starts the walk from that place.
+local sent = 0
+mud.send = function() sent = sent + 1 end
+print = function() end
+current_id = 400
+sw2.pin_here("home")
+sw2.set_current_place("home")
+current_id = 999
+local walked = sw2.walk_path("bank")
+print = real_print
+check("a_walk_from_a_place_you_left_is_refused", walked == false and sent == 0, sent)
+local asked = nil
+sw2.set_away_handler(function(dest) asked = dest; return true end)
+print = function() end
+sw2.walk_path("bank")
+print = real_print
+check("the_away_handler_gets_it", asked == "bank" and sent == 0, tostring(asked))
+sw2.set_away_handler(nil)
+print = function() end
+current_id = 500
+sw2.pin_here("bank")
+sw2.set_current_place("home")
+sw2.walk_path("bank")
+print = real_print
+check("a_pinned_room_is_the_start", sw2.get_current_place() == "bank" and sent > 0,
+  sw2.get_current_place())
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
