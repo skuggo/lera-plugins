@@ -26,6 +26,7 @@ local autoroutes = require("atlas_autoroutes")
 local area_names = require("atlas_names")
 local repair = require("atlas_repair")
 local repin = require("atlas_repin")
+local hell = require("atlas_hell")
 -- Lera's C speedwalk module: flatten turns a path string into commands.
 local SPEEDWALK_C = speedwalk
 local function speedwalk_flatten()
@@ -133,6 +134,9 @@ local SETTINGS_BUTTON = "[Settings]"
 -- [Areas] opens the area list (the library) to show a map of somewhere else.
 local areas_x = nil
 local AREAS_BUTTON = "[Areas]"
+-- [Hell n/6] while you stand in the Hell cube: learns this week's words.
+local hell_x = nil
+local hell_text = nil
 local AREAS_MIN_WIDTH = 80
 
 -- Move `seen` a step towards `cam`; true while it is still on its way.
@@ -188,6 +192,96 @@ local function current_id()
   local m = mapper()
   local cur = m and m.current_room and m.current_room()
   return cur and cur.id or nil
+end
+
+-- The mudlib path of room number `id` (from the shipped map), or nil.
+local function path_of(id)
+  local m = mapper()
+  local r = m and m.shipped_room and m.shipped_room(id)
+  return r and r.path or nil
+end
+
+-- The path of the room you stand in, or nil.
+local function current_path()
+  local id = current_id()
+  return id and path_of(id) or nil
+end
+
+-- The exits of the room you stand in, word -> number, straight from its
+-- last Room.Info (the mapper keeps old numbers, which in the Hell cube are
+-- last week's).
+local function fresh_exits()
+  local ri = plugin.get("roominfo")
+  return ri and ri.exit_destinations and ri.exit_destinations() or {}
+end
+
+-- The Hell cube: learn from the room you came into, and take the button's
+-- walk on a step.
+local HELL_STEP_WAIT = 10   -- seconds a walk step may take before the walk gives up
+local hell_sent_at = nil
+local function hell_on_room(rid)
+  hell.tick(os.time())
+  local path = path_of(rid)
+  local dests = fresh_exits()
+  -- A step that never arrived (no such way after all): a later move is not
+  -- its answer.
+  if hell.probing() and hell_sent_at and os.time() - hell_sent_at > HELL_STEP_WAIT then
+    hell.stop_probe()
+    print("[atlas] Hell walk stopped (a step did not arrive); known: "
+      .. (hell.describe() ~= "" and hell.describe() or "nothing"))
+  end
+  if hell.probing() then
+    local word, why = hell.probe_step(path, dests, path_of)
+    if word then
+      hell_sent_at = os.time()
+      mud.send(word)
+    elseif why == "back" then
+      print("[atlas] Hell this week: " .. hell.describe())
+    else
+      print("[atlas] Hell walk stopped (" .. tostring(why) .. "); known: "
+        .. (hell.describe() ~= "" and hell.describe() or "nothing"))
+    end
+  elseif path and hell.in_cube(path) then
+    hell.learn_room(path, dests, path_of)
+  end
+end
+
+-- The [Hell] button and '/atlas hell': say what is known, or walk the
+-- words not known yet and come back.
+function M.hell_press()
+  hell.tick(os.time())
+  local path = current_path()
+  if not (path and hell.in_cube(path)) then
+    return "[atlas] stand in the Hell cube (the Swirling Mists) first"
+  end
+  local dests = fresh_exits()
+  hell.learn_room(path, dests, path_of)
+  if hell.known_count() == 6 then
+    return "[atlas] Hell this week: " .. hell.describe()
+      .. ". n/s/e/w/u/d use them while you are in the cube."
+  end
+  if route.is_walking() then return "[atlas] finish or stop the walk first" end
+  local word, why = hell.start_probe(path, dests)
+  if not word then return "[atlas] cannot learn the Hell words here (" .. tostring(why) .. ")" end
+  hell_sent_at = os.time()
+  mud.send(word)
+  return "[atlas] walking the Hell words not known yet ("
+    .. table.concat(hell.missing(), ", ") .. "), then back here"
+end
+
+-- Typed n/s/e/w/u/d (and the long forms) in the cube: this week's word.
+local hell_alias = nil
+local function hell_alias_add()
+  if hell_alias or not (alias and alias.add) then return end
+  hell_alias = alias.add("^(n|s|e|w|u|d|north|south|east|west|up|down)$", function(text)
+    local path = current_path()
+    if path and hell.in_cube(path) then
+      hell.tick(os.time())
+      local word = hell.translate(text)
+      if word then return word end
+    end
+    return text
+  end)
 end
 
 -- Show `area`/`submap` and keep it there until you move.
@@ -371,7 +465,16 @@ function M.render(rect, opts)
     areas_x = settings_x - #AREAS_BUTTON - 1
     ui.text(ui.rect(x + areas_x, y, #AREAS_BUTTON, 1), AREAS_BUTTON)
   end
-  draw_title(x, y, (areas_x or settings_x) - 3, opts)
+  -- [Hell n/6] only in the Hell cube.
+  hell_x, hell_text = nil, nil
+  local here = current_path()
+  if here and hell.in_cube(here) then
+    hell.tick(os.time())
+    hell_text = "[Hell " .. hell.known_count() .. "/6]"
+    hell_x = (areas_x or settings_x) - #hell_text - 1
+    ui.text(ui.rect(x + hell_x, y, #hell_text, 1), hell_text)
+  end
+  draw_title(x, y, (hell_x or areas_x or settings_x) - 3, opts)
   map_dx = 0
   if tree_on then
     map_dx = math.min(tree.WIDTH, math.max(0, w - 12))
@@ -605,6 +708,10 @@ local function click(fx, fy)
     end
     if areas_x and fx >= areas_x and fx < areas_x + #AREAS_BUTTON then
       M.open_library()
+      return
+    end
+    if hell_x and hell_text and fx >= hell_x and fx < hell_x + #hell_text then
+      print(M.hell_press())
       return
     end
     for _, b in ipairs(VIEW_BUTTONS) do
@@ -1279,6 +1386,8 @@ local function handle_command(args)
       said = "[atlas] timing; play a while (walk, open the map, explore), then '/atlas perf' "
         .. "again for the report"
     end
+  elseif cmd == "hell" then
+    said = M.hell_press()
   elseif cmd == "follow" or cmd == "unpin" then
     M.unpin()
   elseif cmd == "top" then
@@ -1453,7 +1562,7 @@ local function register_command()
   local id = command.register({
     name = "/atlas",
     usage = "/atlas [library [search]|go <waypoint|.place>|place <name> [waypoint]|pin <area>|"
-      .. "follow|top|perf|mudmap|reset room|area|changing|mode [mode]|note <text>|name <text>|roomnote [text]|rating|"
+      .. "follow|top|perf|mudmap|hell|reset room|area|changing|mode [mode]|note <text>|name <text>|roomnote [text]|rating|"
       .. "sort <visit|name|level>|routes [make]|room forget|room move <area> [group]|"
       .. "room exit <dir> forget|relayout [hand]|check [fix]|undo|backups|restore <day>|"
       .. "submap <name|main>|merge <a> <b>|"
@@ -1462,7 +1571,10 @@ local function register_command()
     summary = "Area maps in 3D",
     description = "Opens the area map. 'library' lists every mapped area, 'pin' keeps one "
       .. "area on show, 'follow' goes back to the area you stand in, 'top' gives the flat "
-      .. "top view. 'go' walks by map to a waypoint or place; 'place' makes the room you "
+      .. "top view. 'hell' (or the [Hell] button in the Hell cube) learns this week's "
+      .. "words for the cube's exits, walking the unknown ones and back; n/s/e/w/u/d and "
+      .. "map walks then use them in the cube. "
+      .. "'go' walks by map to a waypoint or place; 'place' makes the room you "
       .. "stand in (or a waypoint's) a speedwalk place. 'forget' drops an area's map; "
       .. "'export' and 'import' share one as a file. 'mode' shows or sets how the area you "
       .. "are in is mapped; 'note' and 'name' label it (rooms the game files under "
@@ -1578,6 +1690,7 @@ local function watch_rooms()
             if n > 0 then print("[atlas] " .. n .. " speedwalk places pinned where their walks end") end
           end
         end
+        hell_on_room(rid)
         route.on_room(rid)
         tree.on_room(rid)
         tree.maybe_tie()
@@ -1605,10 +1718,25 @@ function M.on_load()
   register_command()
   watch_rooms()
   watch_combat()
+  hell.import(settings.hell(), os.time())
+  hell.on_change(function() settings.set_hell(hell.export()) end)
+  route.set_step_filter(function(step)
+    local path = current_path()
+    if not (path and hell.in_cube(path)) then return step end
+    hell.tick(os.time())
+    local real = hell.route_step(step)
+    if real then return real end
+    return nil, "this week's Hell word is not known yet; press [Hell] on the map"
+  end)
+  hell_alias_add()
 end
 
 function M.on_unload()
   route.stop()
+  hell.stop_probe()
+  route.set_step_filter(nil)
+  if hell_alias and alias and alias.remove then pcall(alias.remove, hell_alias) end
+  hell_alias = nil
   if combat_handler and gmcp and gmcp.remove then gmcp.remove(combat_handler) end
   combat_handler = nil
   local roominfo = plugin.get("roominfo")

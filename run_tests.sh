@@ -96,6 +96,7 @@ LERA_ROOT=$lera_root "$luajit" tests/atlas_finish_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/atlas_tree_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/atlas_autoroutes_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/atlas_repin_test.lua
+LERA_ROOT=$lera_root "$luajit" tests/atlas_hell_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/atlas_tie_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/atlas_stubs_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/mapview_test.lua

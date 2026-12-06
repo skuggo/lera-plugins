@@ -47,18 +47,21 @@ M.BACKUPS_KEPT = 3
 -- Routes '/atlas routes make' made (atlas_autoroutes), registered again
 -- each session: {hub, name, room, path, back}.
 local autoroutes = {}
+-- The Hell cube's words for this week (atlas_hell export): {week, words}.
+local hell = {}
 
 local function save()
   if not (store and store.set and store.save) then return end
   local s = {}
   for k, v in pairs(values) do s[k] = v end
-  store.set({ settings = s, colours = colours, backups = backups, autoroutes = autoroutes })
+  store.set({ settings = s, colours = colours, backups = backups, autoroutes = autoroutes,
+    hell = hell })
   store.save()
 end
 
 -- Read the store; anything missing or of the wrong type takes its default.
 function M.load()
-  values, colours, backups, autoroutes = {}, {}, {}, {}
+  values, colours, backups, autoroutes, hell = {}, {}, {}, {}, {}
   local data = {}
   if store and store.load and store.get then
     store.load()
@@ -78,11 +81,20 @@ function M.load()
       autoroutes[#autoroutes + 1] = r
     end
   end
+  if type(data.hell) == "table" then hell = data.hell end
   for name, c in pairs(type(data.colours) == "table" and data.colours or {}) do
     if type(c) == "table" and tonumber(c.r) and tonumber(c.g) and tonumber(c.b) then
       colours[name] = { r = c.r, g = c.g, b = c.b }
     end
   end
+end
+
+-- The Hell cube's words kept from this week (atlas_hell export).
+function M.hell() return hell end
+
+function M.set_hell(t)
+  hell = type(t) == "table" and t or {}
+  save()
 end
 
 -- The routes made by '/atlas routes make'.
