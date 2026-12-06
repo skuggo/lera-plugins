@@ -1,11 +1,13 @@
--- atlas_hell: the weekly words of Rastafan's Hell cube.
+-- atlas_hell: the weekly words of Rastafan's Hell cubes.
 --
--- The first level of Hell (underdark/rooms/hell111 .. hell333) is a 3x3x3
--- cube whose exits are six words: yonder, thatway, thisway, anotherway,
--- overthere and overhere. hellbase.c shuffles which word means which way
--- once a week (time() / one week), so the map's words are right only in a
--- week whose shuffle happens to be the unshuffled one. In the old days you
--- dropped a coin and walked each word to see where it went.
+-- The first five levels of Hell (underdark/rooms/hell111 .. hell333, then
+-- rooms/HELL2/ .. HELL5/ the same) are each a 3x3x3 cube whose exits are
+-- six words: yonder, thatway, thisway, anotherway, overthere and overhere.
+-- hellbase.c, which every one of them inherits, shuffles which word means
+-- which way once a week (time() / one week), the same for all five, so the
+-- map's words are right only in a week whose shuffle happens to be the
+-- unshuffled one. In the old days you dropped a coin and walked each word
+-- to see where it went.
 --
 -- This learns the week's words from where they lead: room hellXYZ is at
 -- x (east), y (south), z (down), so a word that leads from one room to the
@@ -16,7 +18,7 @@
 -- the map's words on a route through it.
 local M = {}
 
-local CUBE = "players/rastafan/underdark/rooms/hell"
+local ROOMS = "players/rastafan/underdark/rooms/"
 local WEEK = 7 * 24 * 60 * 60
 local MAX_PROBE_STEPS = 24
 
@@ -45,12 +47,30 @@ local words, ways, week = {}, {}, nil
 local probe = nil
 local save_hook = nil
 
--- The cube position of room `path`, or nil when it is not a cube room.
-function M.coords(path)
+-- The level folder ("" for the first, "HELL2/" ... "HELL5/") and position
+-- of cube room `path`, or nil when it is not a cube room.
+local function parse(path)
   if type(path) ~= "string" then return nil end
-  local x, y, z = path:gsub("^/", ""):match("^" .. CUBE .. "([1-3])([1-3])([1-3])$")
+  path = path:gsub("^/", "")
+  local rest = path:sub(1, #ROOMS) == ROOMS and path:sub(#ROOMS + 1)
+  if not rest then return nil end
+  local level = rest:match("^(HELL[2-5]/)") or ""
+  local x, y, z = rest:sub(#level + 1):match("^hell([1-3])([1-3])([1-3])$")
   if not x then return nil end
-  return tonumber(x), tonumber(y), tonumber(z)
+  return level, tonumber(x), tonumber(y), tonumber(z)
+end
+
+-- The cube position of room `path` (x east, y south, z down), or nil.
+function M.coords(path)
+  local level, x, y, z = parse(path)
+  if not level then return nil end
+  return x, y, z
+end
+
+-- The path of the centre room of `path`'s cube, or nil.
+local function centre_of(path)
+  local level = parse(path)
+  return level and (ROOMS .. level .. "hell222") or nil
 end
 
 function M.in_cube(path) return M.coords(path) ~= nil end
@@ -70,9 +90,9 @@ end
 -- The way word `word` took you from `from` to `to`, when those are
 -- neighbours in the cube.
 local function way_between(from, to)
-  local x1, y1, z1 = M.coords(from)
-  local x2, y2, z2 = M.coords(to)
-  if not (x1 and x2) then return nil end
+  local l1, x1, y1, z1 = parse(from)
+  local l2, x2, y2, z2 = parse(to)
+  if not (l1 and l2) or l1 ~= l2 then return nil end
   for way, d in pairs(STEP) do
     if x2 - x1 == d[1] and y2 - y1 == d[2] and z2 - z1 == d[3] then return way end
   end
@@ -85,11 +105,20 @@ function M.way_to(from, to) return way_between(from, to) end
 
 local SHORT = { north = "n", south = "s", east = "e", west = "w", up = "u", down = "d" }
 
--- The map direction ("n", "u", ...) of an exit from cube room `from` to
--- `to`, for placing the cube, or nil.
+-- The map direction ("n", "u", ...) of an exit between rooms `from` and
+-- `to`, for placing the cubes, or nil when it is none of theirs: a step
+-- inside a cube goes its compass way; a way into a cube, out of one or
+-- from one level's cube to the next is an "enter", so each cube is drawn
+-- whole on a map of its own (the Portal of Evil's hidden 'south' would
+-- otherwise sit where the first cube's north room belongs).
 function M.map_dir(from, to)
-  local way = way_between(from, to)
-  return way and SHORT[way] or nil
+  local l1, l2 = parse(from), parse(to)
+  if not (l1 or l2) then return nil end
+  if l1 and l2 and l1 == l2 then
+    local way = way_between(from, to)
+    return way and SHORT[way] or nil
+  end
+  return "enter"
 end
 
 -- How to name an exit from cube room `from` to `to`: "north (yonder)",
@@ -180,9 +209,9 @@ function M.on_change(fn) save_hook = fn end
 -- The word that takes you one step from cube room `path` towards `goal`
 -- (a cube path), from the known words, or nil.
 local function step_towards(path, goal)
-  local x, y, z = M.coords(path)
-  local gx, gy, gz = M.coords(goal)
-  if not (x and gx) then return nil end
+  local l1, x, y, z = parse(path)
+  local l2, gx, gy, gz = parse(goal)
+  if not (l1 and l2) or l1 ~= l2 then return nil end
   local want = {
     gx > x and "east" or gx < x and "west" or nil,
     gy > y and "south" or gy < y and "north" or nil,
@@ -204,7 +233,7 @@ local function next_probe_word(path, dests)
   end
   table.sort(unknown)
   if unknown[1] then return unknown[1] end
-  return step_towards(path, CUBE .. "222")
+  return step_towards(path, centre_of(path))
 end
 
 function M.probing() return probe ~= nil end

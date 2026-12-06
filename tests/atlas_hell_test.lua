@@ -52,10 +52,19 @@ check("other_input_is_left_alone", hell.translate("look") == nil)
 -- Placing and naming: by where an exit goes, whatever its word.
 check("a_step_east_is_placed_east", hell.map_dir(path_of(111), path_of(211)) == "e")
 check("a_step_down_the_cube_is_placed_down", hell.map_dir(path_of(111), path_of(112)) == "d")
-check("a_step_out_of_the_cube_is_not_placed", hell.map_dir(path_of(222),
-  "players/rastafan/underdark/rooms/tport") == nil)
+check("a_way_out_of_the_cube_starts_a_map_of_its_own", hell.map_dir(path_of(222),
+  "players/rastafan/underdark/rooms/tport") == "enter"
+  and hell.map_dir("players/rastafan/underdark/rooms/tport", path_of(222)) == "enter")
+check("rooms_off_the_cubes_are_left_alone", hell.map_dir("a/b", "a/c") == nil)
 check("a_known_exit_is_named_with_its_word", hell.exit_label(path_of(222), path_of(212)) == "north (yonder)",
   hell.exit_label(path_of(222), path_of(212)))
+
+-- The deeper levels are cubes too, with the same words; a step never
+-- crosses from one level's cube to another's.
+local L3 = "players/rastafan/underdark/rooms/HELL3/hell"
+check("a_deeper_level_is_a_cube", hell.in_cube(L3 .. "222") and hell.map_dir(L3 .. "111", L3 .. "211") == "e")
+check("one_levels_cube_leads_into_the_next_as_a_new_map", hell.map_dir(CUBE .. "111", L3 .. "211") == "enter")
+check("level_six_is_no_cube", not hell.in_cube("players/rastafan/underdark/rooms/HELL6/hell611"))
 
 -- A new week forgets them.
 hell.tick(NOW + WEEK)
