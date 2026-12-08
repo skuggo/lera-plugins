@@ -125,6 +125,7 @@ end
 local command_id = nil
 local roominfo_callback_id = nil
 local contents_callback_id = nil
+local frame_callback_id = nil
 
 -- require("command") is optional: a profile that never required 'commands' has
 -- no registry, and the mapping itself still works.
@@ -1287,12 +1288,82 @@ local function handle_map_command(args)
   end
 end
 
+-- Shared numbers: the game reports one number for every cell of a server
+-- the explorer counts as one room (all 400 cells of the mages' astral
+-- plane are 60500). The shipped map has each cell; which one you are in
+-- follows from the commands sent, in order, since the last room.
+local shared_moves = {}
+local SHARED_QUEUE = 40
+
+-- Note command `text` (typed or sent by the client) as a possible move.
+local function note_shared_move(text)
+  for part in tostring(text or ""):gmatch("[^;]+") do
+    local c = part:gsub("^%s+", ""):gsub("%s+$", ""):lower()
+    if c ~= "" and not c:match("^[%./]") then
+      shared_moves[#shared_moves + 1] = c
+      if #shared_moves > SHARED_QUEUE then table.remove(shared_moves, 1) end
+    end
+  end
+end
+
+-- The cell of `cells` (a set) a way from room `from` named `command` leads
+-- to, or nil.
+local function shared_step(from, command, cells)
+  local want = normalize_dir(command)
+  local function hit(dir, to)
+    to = tonumber(to)
+    if to and cells[to] and (dir == command or normalize_dir(dir) == want) then return to end
+  end
+  local walked = map.rooms[from]
+  local s = shipped_room_of(from)
+  for _, conns in ipairs({ walked and walked.connections or {}, s and s.connections or {} }) do
+    for dir, to in pairs(conns) do
+      local c = hit(dir, to)
+      if c then return c end
+    end
+  end
+  for _, l in ipairs(M.links(from)) do
+    local c = hit(l.command, l.to)
+    if c then return c end
+  end
+end
+
+-- The shipped cell the game's shared number `rid` stands for now, or nil
+-- when `rid` is no shared number. The first queued command that leads from
+-- where you were to one of its cells is the move just made; commands before
+-- it moved you nowhere. With none, you are where you were (a refreshed
+-- snapshot), else the one cell with the room's name.
+local function shared_cell(rid, name)
+  local cells = shipped and shipped.cells_sharing and shipped.cells_sharing(rid)
+  if not cells then return nil end
+  local from = map.current_room_id
+  while from and #shared_moves > 0 do
+    local c = table.remove(shared_moves, 1)
+    local to = shared_step(from, c, cells)
+    if to then return to end
+  end
+  if from and cells[from] then return from end
+  local want, pick = (name or ""):lower(), nil
+  for id in pairs(cells) do
+    local r = shipped.room(id)
+    if r and (r.name or ""):lower() == want then
+      if pick then return nil end
+      pick = id
+    end
+  end
+  return pick
+end
+
 -- roominfo is the sole GMCP Room.* subscriber; mapper reads the snapshot it
 -- publishes whenever the room changes.
 local function on_roominfo_change(new_room, old_room)
   local roominfo = plugin.get("roominfo")
   if not roominfo or not roominfo.room_id then return end
   local rid = roominfo.room_id()
+  -- A shared number is placed per frame (on_shared_frame): moving between
+  -- its cells changes neither the number nor, often, the name.
+  if rid and shipped and shipped.cells_sharing and shipped.cells_sharing(rid) then return end
+  shared_moves = {}
   if not rid or rid <= 0 then
     -- An area that reports id 0 cannot be mapped room by room: remember it
     -- for the mode guess, and drop the anchor the way an ignored room does.
@@ -1304,6 +1375,26 @@ local function on_roominfo_change(new_room, old_room)
   process_room(rid, new_room,
     roominfo.exits and roominfo.exits() or {},
     roominfo.exit_destinations and roominfo.exit_destinations() or {},
+    roominfo.area and roominfo.area() or nil)
+end
+
+-- Every Room.Info frame: one with a shared number is placed on the cell
+-- the commands sent lead to, and the neighbours' shared number is dropped
+-- from its exits (it names no cell).
+local function on_shared_frame(info)
+  local roominfo = plugin.get("roominfo")
+  if not roominfo or not roominfo.room_id then return end
+  local rid = roominfo.room_id()
+  if not rid or rid <= 0 then return end
+  local name = roominfo.room and roominfo.room() or (type(info) == "table" and info.room)
+  local cell = shared_cell(rid, name)
+  if not cell then return end
+  local dests = {}
+  for dir, to in pairs(roominfo.exit_destinations and roominfo.exit_destinations() or {}) do
+    if to ~= rid then dests[dir] = to end
+  end
+  process_room(cell, name or (shipped.room(cell) or {}).name,
+    roominfo.exits and roominfo.exits() or {}, dests,
     roominfo.area and roominfo.area() or nil)
 end
 
@@ -2041,6 +2132,7 @@ end
 -- note it and let it through unchanged.
 function M.on_send(text)
   M.client_sent(text)
+  note_shared_move(text)
   return text
 end
 
@@ -2180,6 +2272,7 @@ end
 -- the command always comes back unchanged.
 function M.on_input(text)
   note_input(text)
+  note_shared_move(text)
   text_on_input(tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", ""):lower())
   return text
 end
@@ -2766,6 +2859,9 @@ function M.on_load()
   if roominfo and roominfo.on_room_contents then
     contents_callback_id = roominfo.on_room_contents(on_contents)
   end
+  if roominfo and roominfo.on_room_info then
+    frame_callback_id = roominfo.on_room_info(on_shared_frame)
+  end
 
   register_command()
 
@@ -2799,6 +2895,11 @@ function M.on_unload()
       roominfo.off_room_contents(contents_callback_id)
     end
     contents_callback_id = nil
+  end
+  if frame_callback_id then
+    local roominfo = plugin.get("roominfo")
+    if roominfo and roominfo.off_room_info then roominfo.off_room_info(frame_callback_id) end
+    frame_callback_id = nil
   end
 
   unregister_command()

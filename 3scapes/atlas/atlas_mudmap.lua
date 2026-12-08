@@ -131,6 +131,25 @@ function M.new(prefix)
     end
   end
 
+  -- The shipped rooms the game reports as number `real` (a set of ids),
+  -- or nil: the cells of a server whose rooms all share one number.
+  function L.cells_sharing(real)
+    real = tonumber(real)
+    local name = real and L.area_of_room(real)
+    local a = name and L.area(name)
+    if not a then return nil end
+    if a.sharing == nil then
+      a.sharing = {}
+      for id, r in pairs(a.rooms) do
+        if r.shares then
+          a.sharing[r.shares] = a.sharing[r.shares] or {}
+          a.sharing[r.shares][id] = true
+        end
+      end
+    end
+    return a.sharing[real]
+  end
+
   -- Whether `id` is a stand-in: a room the game has not numbered yet.
   function L.is_standin(id)
     local r = L.room(id)
@@ -185,7 +204,10 @@ function M.new(prefix)
         kind = type(r.kind) == "string" and r.kind or nil,
         -- Its mudlib path: the Hell cube reads its place from it.
         path = type(r.path) == "string" and r.path or nil,
-        standin = r.standin == true or nil }
+        standin = r.standin == true or nil,
+        -- The number the game reports for it: every cell of a server the
+        -- explorer counts as one room (the mages' astral plane) shares it.
+        shares = tonumber(r.shares) }
     end
     -- A Hell cube room's exits by the way they go ("n", "d" ...), not by
     -- the room file's words, which mean another way every week.

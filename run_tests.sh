@@ -77,6 +77,7 @@ LERA_ROOT=$lera_root "$luajit" tests/mapper_links_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/mapper_text_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/mapper_unknown_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/mapper_standin_test.lua
+LERA_ROOT=$lera_root "$luajit" tests/mapper_shared_number_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/mapper_repair_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/mapper_changing_test.lua
 LERA_ROOT=$lera_root "$luajit" tests/atlas_layout_test.lua
