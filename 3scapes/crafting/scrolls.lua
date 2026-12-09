@@ -4,7 +4,6 @@ local auto_read = false
 local scroll_notice
 
 function M.load()
-  if not store then return end
   store.load()
   local saved = store.get()
   auto_read = type(saved) == "table" and saved.auto_read == true
@@ -19,12 +18,7 @@ end
 function M.set_auto_read(enabled)
   auto_read = enabled
   M.reset()
-  -- Merged into the saved record: the storage keeper keeps its settings there
-  -- too (init.lua's keeper_save).
-  local saved = store and store.get()
-  if type(saved) ~= "table" then saved = {} end
-  saved.auto_read = enabled
-  if not (store and store.set(saved) and store.save()) then
+  if not (store.set({ auto_read = enabled }) and store.save()) then
     buffer.color_print(nil, nil, "[Crafting] Could not save the auto-read setting for next time.")
   end
 end

@@ -76,14 +76,16 @@ local function batch_menu(command, recipe, room)
   return recipe_menu(recipe, room, items)
 end
 
-function M.repeat_rule(s, building)
-  for _, rule in ipairs(s.repeat_rules) do
-    if rule.building == building then return rule end
-  end
-end
-
-local function repeat_options(items, s, recipe, building, command, rule)
+local function repeat_options(items, s, recipe, building, command)
   if not s.automation then return end
+  local rule
+  for _, candidate in ipairs(s.repeat_rules) do
+    if candidate.building == recipe.building then
+      rule = candidate
+      break
+    end
+  end
+
   local configured = rule and rule.recipe == recipe.name
   local enabled = s.automation.enabled == 1
   if configured then
@@ -114,22 +116,49 @@ function M.eligibility(recipe, tier, required, skill)
   end
 end
 
+-- What storage lacks for one craft of `inputs`, sorted: "1x Bone Lattice",
+-- and for an "A or B" input no option can cover, "2x Spirit Thread or
+-- Aether Pearl". Single-option inputs claim their stock first; each "or"
+-- input then takes the first option with enough left over.
+function M.missing_inputs(inputs, stock)
+  if recipe_inputs.has_stock(inputs, stock) then return {} end
+  local missing, needed, names = {}, {}, {}
+  for _, input in ipairs(inputs) do
+    local options = input.names or { input.name }
+    if #options == 1 then
+      local key = options[1]:lower()
+      needed[key], names[key] = (needed[key] or 0) + input.qty, options[1]
+    end
+  end
+  for key, qty in pairs(needed) do
+    local short = qty - (stock[key] or 0)
+    if short > 0 then missing[#missing + 1] = short .. "x " .. names[key] end
+  end
+  for _, input in ipairs(inputs) do
+    local options = input.names or { input.name }
+    if #options > 1 then
+      local covered = false
+      for _, name in ipairs(options) do
+        local key = name:lower()
+        if (needed[key] or 0) + input.qty <= (stock[key] or 0) then
+          needed[key], covered = (needed[key] or 0) + input.qty, true
+          break
+        end
+      end
+      if not covered then missing[#missing + 1] = input.qty .. "x " .. table.concat(options, " or ") end
+    end
+  end
+  table.sort(missing)
+  return missing
+end
+
 function M.recipe_hover(recipe, stock, blocked)
   local details = {}
   if recipe.materials and recipe.materials ~= "" then
     details[#details + 1] = "Per craft: " .. recipe.materials .. "."
     local inputs = recipe_inputs.parse(recipe.materials)
     if inputs and stock then
-      local missing, needed = {}, {}
-      for _, input in ipairs(inputs) do
-        local key = input.name:lower()
-        needed[key] = { name = input.name, qty = input.qty + (needed[key] and needed[key].qty or 0) }
-      end
-      for key, input in pairs(needed) do
-        local short = input.qty - (stock[key] or 0)
-        if short > 0 then missing[#missing + 1] = short .. "x " .. input.name end
-      end
-      table.sort(missing)
+      local missing = M.missing_inputs(inputs, stock)
       if #missing > 0 then details[#details + 1] = "Missing from storage: " .. table.concat(missing, ", ") end
     end
   end
@@ -151,7 +180,6 @@ function M.actions(s, recipe, queue, tier, required, stock)
   local room = free_slots(s, queue)
   local single = room > 0 and (command .. " 1") or nil
   local auto = "cmake auto repeat " .. args
-  local rule = M.repeat_rule(s, recipe.building)
   if room > 0 then
     buttons[#buttons + 1] = { label = "Queue 1", color = pagelib.C.bright_green,
       command = single, allow_repeat = true,
@@ -163,13 +191,11 @@ function M.actions(s, recipe, queue, tier, required, stock)
       menu = function() return batch_menu(command, recipe, room) end }
   end
   if s.automation then
-    local saved = rule and rule.recipe == recipe.name
-    buttons[#buttons + 1] = { label = saved and "Repeat set" or "Repeat",
-      color = saved and C.bright_green or C.yellow,
+    buttons[#buttons + 1] = { label = "Repeat", color = pagelib.C.yellow,
       hover = "Set this station's background recipe. Manual jobs go first and the material reserve applies.",
       menu = function()
       local items = {}
-      repeat_options(items, s, recipe, building, auto, rule)
+      repeat_options(items, s, recipe, building, auto)
       return { title = recipe.name, items = items }
     end }
   end
@@ -178,7 +204,7 @@ function M.actions(s, recipe, queue, tier, required, stock)
       key = args, command = single, allow_repeat = true,
       menu = function()
         local items = batch_items(command, recipe, 1, room)
-        repeat_options(items, s, recipe, building, auto, rule)
+        repeat_options(items, s, recipe, building, auto)
         return recipe_menu(recipe, room, items)
       end,
     }

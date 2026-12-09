@@ -36,11 +36,8 @@ end
 receive(drop .. " " .. delivered)
 assert(#sent == 0, "off by default")
 assert(printed[#printed]:find("read Ironwood Longbow scroll", 1, true))
-saved = saved or {}
-saved.keeper = { mode = "auto" }
 dispatch("autoread on")
 assert(saved.auto_read == true)
-assert(saved.keeper and saved.keeper.mode == "auto", "auto-read keeps the storage keeper's settings")
 
 receive("\27[37m" .. drop .. " " .. delivered .. "\27[0m")
 assert(#sent == 1 and sent[1] == "read Ironwood Longbow scroll")

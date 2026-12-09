@@ -9,7 +9,6 @@ local recipe_inputs = require("recipe_inputs")
 local state = require("state")
 
 local C = pagelib.C
-local RESET = pagelib.RESET
 local M = {}
 local REALMS = { "chaos", "fantasy", "science" }
 
@@ -96,20 +95,6 @@ local function draw_attention(lines, actions, width, s)
   add("")
 end
 
-local function funding_text(build)
-  local global = build.global == 1
-  local unit = global and "tokens" or (build.token or "tier") .. " tokens"
-  if type(build.shortfall) == "number" and build.shortfall >= 0 then
-    if build.shortfall == 0 then return "Funded, waiting to start" end
-    local scope = global and " across realms" or ""
-    return pagelib.fmt_num(build.shortfall) .. " " .. unit .. " left" .. scope
-  end
-  -- Older servers report the base cost without the player's balance.
-  if type(build.need) ~= "number" then return "-" end
-  return "Base cost: " .. pagelib.fmt_num(build.need) .. " " .. unit
-    .. (global and " per realm" or "")
-end
-
 -- Active seconds as "1h 30m": the Dismantler's clock only runs while the
 -- player is online, so this is not a countdown to a time of day.
 local function active_time(secs)
@@ -175,34 +160,18 @@ local function draw_dismantler(lines, actions, width, s)
   add("")
 end
 
--- Raw-material stations from Craft.Refining (kind "extractor"): what the
--- current round yields and when it is done, or why none is running.
-local function draw_raw(lines, width, s)
-  local names = {}
-  for name, row in pairs(s.refining or {}) do
-    if row.kind == "extractor" then names[#names + 1] = name end
+local function funding_text(build)
+  local global = build.global == 1
+  local unit = global and "tokens" or (build.token or "tier") .. " tokens"
+  if type(build.shortfall) == "number" and build.shortfall >= 0 then
+    if build.shortfall == 0 then return "Funded, waiting to start" end
+    local scope = global and " across realms" or ""
+    return pagelib.fmt_num(build.shortfall) .. " " .. unit .. " left" .. scope
   end
-  if #names == 0 then return end
-  table.sort(names)
-  local clock = (s.refining_clock or 0) > 0 and s.refining_clock or nil
-  local function add(text) lines[#lines + 1] = pagelib.trunc(text, width) end
-  add(pagelib.header(width, "Raw Materials"))
-  for _, name in ipairs(names) do
-    local row = s.refining[name]
-    local due, reason = tonumber(row.due) or 0, row.reason or ""
-    local when
-    if reason ~= "" then
-      when = C.yellow .. (due > 0 and "Done, " or "Idle, ") .. reason .. RESET
-    elseif due > 0 then
-      when = pagelib.job_time(due, tonumber(row.duration), clock)
-    else
-      when = C.dim .. "Idle: waiting to start" .. RESET
-    end
-    add(C.white .. pagelib.title(name) .. RESET)
-    if (row.material or "") ~= "" then add("    " .. row.material) end
-    add("    " .. when)
-  end
-  add("")
+  -- Older servers report the base cost without the player's balance.
+  if type(build.need) ~= "number" then return "-" end
+  return "Base cost: " .. pagelib.fmt_num(build.need) .. " " .. unit
+    .. (global and " per realm" or "")
 end
 
 function M.lines(width)
@@ -284,7 +253,6 @@ function M.lines(width)
   end
 
   draw_dismantler(lines, actions, width, s)
-  draw_raw(lines, width, s)
 
   add(pagelib.header(width, "Production"))
   add(pagelib.kv(width, "Total queued:", pagelib.meter(s.queue_total, s.queue_cap, 33)))
@@ -312,14 +280,6 @@ function M.lines(width)
     local q, tier = queues[name], tiers[name] or 0
     local building_arg = pagelib.command_arg(name)
     add(pagelib.header(width, name, C.bright_cyan))
-    local rule = production.repeat_rule(s, name)
-    if rule then
-      add(pagelib.trunc("  " .. C.bright_green .. "Repeat: " .. pagelib.RESET
-        .. (rule.recipe or "?"), width))
-      if rule.status and rule.status ~= "" then
-        add(pagelib.trunc("  " .. C.yellow .. rule.status .. pagelib.RESET, width))
-      end
-    end
     if q then add(pagelib.kv(width, "Queue:", pagelib.meter(q.depth, q.cap, 33))) end
     draw_queue(q)
     if q and (q.depth or 0) > 0 and building_arg then
@@ -342,7 +302,7 @@ function M.lines(width)
     if #rows > 0 then
       pagelib.add_table(lines, width, {
         { title = "Recipe", w = "*" }, { title = "Rank", w = 5 }, { title = "Base time", w = 10 },
-        { title = "Ingredients", w = 22 }, { title = "Action / Status", w = 29 },
+        { title = "Ingredients", w = 22 }, { title = "Action / Status", w = 27 },
       }, rows, actions, recipe_buttons)
     end
     add("")
@@ -363,10 +323,6 @@ function M.lines(width)
   local other = {}
   for name in pairs(queues) do
     if not shown[name] then other[#other + 1] = name end
-  end
-  for _, rule in ipairs(s.repeat_rules) do
-    local name = rule.building
-    if tiers[name] and not shown[name] and not queues[name] then other[#other + 1] = name end
   end
   table.sort(other)
   for _, name in ipairs(other) do draw_building(name, { recipes = {} }) end

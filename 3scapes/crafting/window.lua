@@ -14,7 +14,6 @@ local buildings_page = require("pages.buildings")
 local refinery_page = require("pages.refinery")
 local jobs_page = require("pages.jobs")
 local automation_page = require("pages.automation")
-local storage_page = require("pages.storage")
 local recipes_page = require("pages.recipes")
 local market_page = require("pages.market")
 local gear_pages = require("pages.gear")
@@ -27,7 +26,6 @@ window.PAGES = {
   { key = "refinery",  label = "Refinery",  mod = refinery_page },
   { key = "jobs",      label = "Production", mod = jobs_page },
   { key = "automation", label = "Automation", mod = automation_page },
-  { key = "storage",   label = "Storage",   mod = storage_page },
   { key = "recipes",   label = "Recipes",   mod = recipes_page },
   { key = "enchant",   label = "Enchanting", mod = gear_pages.enchant },
   { key = "masterwork", label = "Masterwork", mod = gear_pages.masterwork },
@@ -62,9 +60,23 @@ end
 
 function window.current_page() return current_key end
 
+-- Set by a render that drew a running countdown; consumed by countdown_tick.
+local countdown_pending = false
+
+-- Called once a second while the popup is open (init.lua): redraw only when
+-- the last render showed a running countdown. The request is consumed even
+-- if that deadline has passed, so the next render draws the final "ready" /
+-- "ended" state and only re-arms if something is still counting.
+function window.countdown_tick()
+  if not countdown_pending then return end
+  countdown_pending = false
+  ui.dirty()
+end
+
 function window.set_page(key)
   if not pages_by_key[key] then return false end
   if key ~= current_key then
+    countdown_pending = false
     local open = pages_by_key[key].mod.open
     if open then open() end
   end
@@ -204,7 +216,9 @@ function window.render(rect, opts)
   if body_h <= 0 then return end
 
   local page = pages_by_key[current_key]
+  pagelib.live_countdown = false
   local lines, actions = page.mod.lines(w)
+  if pagelib.live_countdown then countdown_pending = true end
 
   local sc = scrollers[current_key]
   if lera.render_pass() ~= "remote" then
@@ -253,10 +267,6 @@ local function open_menu(menu)
       if generation ~= action_generation then return end
       if type(selection) == "table" and selection.page then
         window.set_page(selection.page)
-      elseif type(selection) == "table" and selection.activate then
-        -- A local choice (the storage keeper's settings), not a mud command.
-        selection.activate()
-        ui.dirty()
       else
         send_command(selection)
       end

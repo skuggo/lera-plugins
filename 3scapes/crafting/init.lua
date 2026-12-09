@@ -14,13 +14,10 @@ local protocol = require("protocol")
 local state = require("state")
 local window = require("window")
 local pagelib = require("pagelib")
-local keeper = require("keeper")
-local storage_page = require("pages.storage")
 local scrolls = require("scrolls")
 
 local popup_open = false
 local timer_id = nil
-local keeper_timer = nil
 
 local function open_popup()
   -- wm.popup.open() itself displaces whatever popup (anyone's) is currently
@@ -164,8 +161,7 @@ local function show_status()
 end
 
 local CRAFT_USAGE = "/craft [overview | inventory | skills | buildings | refinery | production "
-  .. "| automation | storage [set <setting> <value>] | recipes [search] | market | status "
-  .. "| autoread [on|off]]"
+  .. "| automation | recipes [search] | market | status | autoread [on|off]]"
 
 local function set_auto_read(value)
   if value == "on" or value == "off" then
@@ -188,17 +184,6 @@ local function dispatch(args)
   end
   if word == "status" then
     show_status()
-    return
-  end
-  -- '/craft storage set <setting> <value>': a typed keeper setting.
-  local name, value = tostring(args or ""):match("^%s*storage%s+set%s+(%S+)%s*(.*)$")
-  if name then
-    local ok, msg = keeper.set_number(name, value)
-    buffer.color_print(nil, ok and "DAA520" or "FF6060", msg)
-    if ok then
-      storage_page.save()
-      if popup_open then ui.dirty() end
-    end
     return
   end
   if word == "autoread" then
@@ -232,7 +217,6 @@ local function install_command()
       .. "straight to that tab. Skills offers training, and Production shows "
       .. "buildings, queues, available recipes, and finished items. Automation "
       .. "manages repeat recipes, material reserves, and automatic collection. "
-      .. "Storage keeps room in your stockpile so buildings keep producing. "
       .. "Use /craft autoread on to learn newly dropped recipe scrolls automatically.",
     accepts_args = true,
     handler = function(args) dispatch(args) end,
@@ -253,40 +237,7 @@ end
 
 M.on_line = scrolls.on_line
 
--- The storage keeper's record lives in this plugin's store.
-local function keeper_save()
-  if not store then return end
-  local saved = store.get() or {}
-  saved.keeper = keeper.data()
-  store.set(saved)
-  store.save()
-end
-
-local function keeper_load()
-  local saved
-  if store then
-    store.load()
-    saved = store.get()
-  end
-  keeper.load(type(saved) == "table" and saved.keeper or nil)
-  storage_page.save = keeper_save
-end
-
--- Once a minute: sample the stock and, in Auto, free room. What Auto sends
--- is echoed, so it never acts unseen.
-local function keeper_tick()
-  if not state.has_data() then return end
-  local changed, sent = keeper.tick(state.get(), function(cmd) mud.send(cmd) end)
-  local log = keeper.data().log
-  for i = math.min(sent, #log), 1, -1 do
-    buffer.color_print(nil, "DAA520", "[Storage keeper] " .. log[i].text)
-  end
-  if changed then keeper_save() end
-end
-
 function M.on_load()
-  keeper_load()
-  keeper_timer = timer.every(60000, keeper_tick)
   scrolls.load()
 
   protocol.on_apply(function(sub, mirror)
@@ -296,11 +247,9 @@ function M.on_load()
   protocol.subscribe()
   install_command()
 
-  -- Craft.Jobs timers are absolute `due` epochs; redraw once a second while
-  -- the window is open so a countdown reads live between GMCP frames, same
-  -- pattern as mudstatus.lua's reboot countdown.
+  -- Refresh live countdowns between GMCP frames.
   timer_id = timer.every(1000, function()
-    if popup_open then ui.dirty() end
+    if popup_open then window.countdown_tick() end
   end)
 end
 
@@ -316,8 +265,6 @@ end
 function M.on_unload()
   scrolls.reset()
   if timer_id then timer.cancel(timer_id); timer_id = nil end
-  if keeper_timer then timer.cancel(keeper_timer); keeper_timer = nil end
-  keeper_save()
   close_popup()
   uninstall_command()
   protocol.unsubscribe()

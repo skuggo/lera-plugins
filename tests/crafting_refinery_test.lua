@@ -395,20 +395,5 @@ mm = protocol.mirror("Market")
 check("the next full push starts the mirror afresh",
       mm and mm.orders ~= nil and mm.auctions == nil)
 
--- The refine mode (Craft.Info "refine") shows above the refineries: its
--- name, what a unit takes and its chance of a better grade.
-do
-  ingest({ "Rift Foundry|1|Rift Iron|100|3|6" })
-  state.apply("Info", { refine = { mode = "fine", mult = 2, chance = 50 } })
-  local text = table.concat(refinery.lines(80), "\n"):gsub("\27%[[%d;]*m", "")
-  check("the refine mode is shown", text:find("Refine mode: fine", 1, true) ~= nil, text:sub(1, 200))
-  check("what a fine unit takes is shown", text:find("2x raws, fuel and time", 1, true) ~= nil
-    and text:find("50%", 1, true) ~= nil, text:sub(1, 300))
-  state.apply("Info", { refine = { mode = "balanced", mult = 1, chance = 0 } })
-  text = table.concat(refinery.lines(80), "\n"):gsub("\27%[[%d;]*m", "")
-  check("balanced says refining as usual", text:find("Refine mode: balanced", 1, true) ~= nil
-    and text:find("crefine mode", 1, true) ~= nil, text:sub(1, 200))
-end
-
 emit(string.format("\n%d failures (final)", failures))
 os.exit(failures == 0 and 0 or 1)

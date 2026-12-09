@@ -129,20 +129,6 @@ function M.lines(width)
     return lines
   end
 
-  -- The refine mode first: it sets what every unit below takes.
-  local rm = s.refine or { mode = "balanced", mult = 1, chance = 0 }
-  local mode_text = "Refine mode: " .. rm.mode .. " - "
-    .. ((rm.mult or 1) > 1
-      and string.format("each unit takes %dx raws, fuel and time, %d%% chance of one grade better",
-        rm.mult, rm.chance or 0)
-      or "refining as usual")
-  add(pagelib.trunc(C.bright_white .. mode_text .. pagelib.RESET, width))
-  actions[#lines] = { hover = "Change it with 'crefine mode balanced', 'fine' or 'superior'. "
-    .. "Raws, fuel and XP per hour are the same in every mode; fine and superior make "
-    .. "fewer units, each with a chance of a better grade." }
-  add(pagelib.trunc(C.dim .. "  crefine mode <balanced|fine|superior>" .. pagelib.RESET, width))
-  add("")
-
   -- Group stage rows by refinery, then order refineries by realm and name.
   local groups, order, realms = {}, {}, building_realms(s)
   for _, r in ipairs(s.refineries) do
@@ -185,10 +171,10 @@ function M.lines(width)
       local suffix = legacy and ""
         or string.format("  T%d  stages 1-%d", bldg_tier, max_tier or 0)
       add(pagelib.header(width, name .. suffix))
-      draw_activity(lines, width, s.refining and s.refining[name], s.refining_clock)
       local skill_id = s.refinery_skills[name]
       local skill = skill_id and s.skills[skill_id]
       local rank = skill and tonumber(skill.rank)
+      draw_activity(lines, width, s.refining and s.refining[name], s.refining_clock)
 
       -- Total allocated, so an under- or over-committed refinery is obvious
       -- without adding the column up by eye.

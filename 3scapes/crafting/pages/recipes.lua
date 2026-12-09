@@ -38,7 +38,7 @@ local function render_list(lines, width, records, types, actions, recipe_actions
   local spec = recipe_actions and {
     { title = "Recipe", w = "*" }, { title = "Rank", w = 5 },
     { title = "Station", w = 20 }, { title = "Base time", w = 9 },
-    { title = "Ingredients", w = 18 }, { title = "Action / Status", w = 29 },
+    { title = "Ingredients", w = 18 }, { title = "Action / Status", w = 25 },
   } or {
     { title = "Recipe", w = "*" }, { title = "Rank", w = 5 },
     { title = "Station", w = 34 }, { title = "Tier", w = 5 },

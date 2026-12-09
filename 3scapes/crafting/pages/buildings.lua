@@ -115,8 +115,7 @@ local function upgrade_action(name, building, plans, tiers)
     }
   end
   return {
-    { label = "Upgrade", menu = menu,
-      hover = "Review Tier " .. next_tier .. " and its token cost before confirming the upgrade." },
+    { label = "Upgrade", menu = menu },
     primary = { key = name, menu = menu, left_menu = true },
   }
 end
@@ -196,14 +195,13 @@ function M.lines(width)
   for _, b in ipairs(s.builds) do entry(b.building or "?").build = b end
   table.sort(names, function(a, b) return pagelib.building_type_less(s.building_types, a, b) end)
 
-  local plans, groups, last_types = {}, {}, {}
-  for _, realm in ipairs(REALMS) do groups[realm] = { rows = {}, buttons = {} } end
+  local plans, groups, buttons, last_types = {}, {}, {}, {}
+  for _, realm in ipairs(REALMS) do groups[realm], buttons[realm] = {}, {} end
   for _, plan in ipairs(s.build_plans) do plans[plan.name] = plan end
   for _, name in ipairs(names) do
     local plan = plans[name]
-    local realm = plan and groups[plan.realm] and plan.realm or "Other"
-    local group = groups[realm]
-    local rows, buttons = group.rows, group.buttons
+    local realm = (plan and groups[plan.realm]) and plan.realm or "Other"
+    local rows = groups[realm]
     local kind = s.building_types[name]
     type_heading(rows, kind, last_types[realm])
     last_types[realm] = kind
@@ -216,19 +214,20 @@ function M.lines(width)
     local button = upgrade_action(name, b, plans, s.upgrade_tiers)
     local label = button and C.bright_cyan .. name .. pagelib.RESET or name
     rows[#rows + 1] = { label, current, target and ("T" .. target) or "-", status .. pagelib.RESET, timer, "" }
-    buttons[#rows] = button or {}
-    buttons[#rows].hover = building_hover(s, name, plan, b.tier, target)
+    local cell = button or {}
+    cell.hover = building_hover(s, name, plans[name], b.tier, target)
+    buttons[realm][#rows] = cell
   end
   if #names > 0 then
     add(pagelib.header(width, "Buildings"))
     for _, realm in ipairs(REALMS) do
-      local group = groups[realm]
-      if #group.rows > 0 then
+      local rows = groups[realm]
+      if #rows > 0 then
         add(pagelib.header(width, realm, pagelib.REALM_COLOR[realm]))
         pagelib.add_table(lines, width, {
           { title = "Building", w = "*" }, { title = "Tier", w = 6 }, { title = "Target", w = 7 },
           { title = "Status", w = 20 }, { title = "Completion", w = 25 }, { title = "Action", w = 11 },
-        }, group.rows, actions, group.buttons)
+        }, rows, actions, buttons[realm])
       end
     end
   end

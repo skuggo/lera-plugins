@@ -231,8 +231,7 @@ lera.time = function() return 1030 end
 window.set_page("jobs")
 render()
 assert(button("(2m 0s)"), "paused Jobs countdown decreased")
-assert(visible("Repeat: Mana Crystal Axe"))
-assert(click(button("[Repeat set]")))
+assert(click(button("[Repeat]")))
 assert(menu.items[1].label:find("Needs 3 more Mana Crystal", 1, true))
 choose("Stop repeating this recipe")
 assert(sent[#sent] == "cmake auto clear Grand Forge")
@@ -246,7 +245,13 @@ assert(sent[#sent] == "cmake auto collect on")
 assert(click(button("[Reserve]")))
 menu.on_select(menu.items[3].value)
 assert(sent[#sent] == "cmake auto reserve 10")
-assert(click(button("[Clear]")) and sent[#sent] == "cmake auto clear Grand Forge")
+local before_clear = #sent
+assert(click(button("[Clear]")) and #sent == before_clear, "Clear asks before it clears")
+choose("Keep repeating Mana Crystal Axe")
+assert(#sent == before_clear, "keeping the rule sends nothing")
+assert(click(button("[Clear]")))
+choose("Stop repeating it")
+assert(sent[#sent] == "cmake auto clear Grand Forge")
 
 assert(protocol.on_gmcp("Craft.Jobs", { full = 1, queue_total = 1, queue_cap = 15,
   automation = { { enabled = 0, collect = 0, reserve = 0, idle = 0 } },
@@ -255,6 +260,31 @@ assert(not state.get().jobs_clock and #state.get().repeat_rules == 0)
 render()
 assert(click(button("[Start]")) and sent[#sent] == "cmake auto on")
 print("Crafting automation settings, repeat controls and paused timers: PASS")
+
+-- A closing frame with the wrong index drops the stage: the next batch applies.
+assert(protocol.on_gmcp("Craft.Jobs", { jobs_b1_1_3_a = {
+  { enabled = 1, collect = 0, reserve = 0, idle = 0 },
+} }))
+assert(protocol.on_gmcp("Craft.Jobs", { jobs_b1_2_3_l = { 0, 15 } }))
+assert(protocol.on_gmcp("Craft.Jobs", { jobs_b2_1_2_a = {
+  { enabled = 1, collect = 1, reserve = 5, idle = 0 },
+} }))
+assert(protocol.on_gmcp("Craft.Jobs", { jobs_b2_2_2_l = { 0, 15 } }))
+assert(state.get().automation.collect == 1, "a bad closing frame pinned the Jobs stage")
+print("Crafting Jobs batches recover from a bad closing frame: PASS")
+
+-- Market batches (mkt_<gen>_<i>_<n>_<code>) apply only once complete.
+assert(protocol.on_gmcp("Craft.Market", { mkt_c1_1_3_o = { { id = 1, good = "Iron" } } }))
+assert(protocol.on_gmcp("Craft.Market", { mkt_c1_2_3_c = { "Mana Crystal Axe" } }))
+local mirror = protocol.mirror and protocol.mirror("Market")
+assert(not (mirror and mirror.orders and mirror.orders[1] and mirror.orders[1].id == 1),
+  "an incomplete Market batch was applied")
+assert(protocol.on_gmcp("Craft.Market", { mkt_c1_3_3_l = {} }))
+mirror = protocol.mirror and protocol.mirror("Market")
+assert(mirror and mirror.orders[1].id == 1 and mirror.scroll_outbox[1] == "Mana Crystal Axe"
+  and #mirror.auctions == 0, "the complete Market batch is applied, unsent lists empty")
+print("Crafting Market batches: PASS")
+
 
 -- Every tab must fit both a desktop popup and a narrow pane.
 state.apply("State", {
@@ -284,7 +314,7 @@ local expected = {
   info = "120/200", inventory = "30/60", skills = "XP to next rank",
   buildings = "50%", refinery = "75%", jobs = "50%",
   automation = "Crafting Automation", recipes = "Ingredients", market = "High bid",
-  enchant = "Enchanting", masterwork = "Masterwork Queue", storage = "Storage Keeper",
+  enchant = "Enchanting", masterwork = "Masterwork Queue",
 }
 for _, page in ipairs(window.PAGES) do
   local wide = table.concat(page.mod.lines(106), "\n")
@@ -300,10 +330,7 @@ local recipes = require("pages.recipes")
 local function check_recipe_order()
   recipes.search("")
   state.apply("Buildings", { bldgs = { "Grand Forge|2" } })
-  state.apply("Jobs", { queue_cap = 5, automation = {
-    { enabled = 1 },
-    { building = "Grand Forge", recipe = "Alpha High", status = "Paused" },
-  } })
+  state.apply("Jobs", { queue_cap = 5, automation = { { enabled = 1 } } })
   state.apply("Skills", { skills_0 = { woodwork = { rank = 20, unlocked = 1 } } })
   state.apply("Recipes", {
     known_chaos = {
@@ -337,18 +364,17 @@ local function check_recipe_order()
   assert(not catalogue:find("Alpha High", high + 1, true), "learned recipe repeated in catalogue")
   assert(not catalogue:find("Zulu Low", same_name + 1, true), "station match was listed twice")
   local jobs = table.concat(require("pages.jobs").lines(106), "\n")
-  local C = pagelib.C
-  assert(jobs:find("Zulu Low", 1, true) < jobs:find(C.gray .. "Alpha High", 1, true))
+  assert(jobs:find("Zulu Low", 1, true) < jobs:find("Alpha High", 1, true))
   assert(not jobs:find("Zulu Unknown", 1, true))
+  local C = pagelib.C
   for _, page in ipairs({ catalogue, jobs }) do
     local row = assert(page:match("[^\n]*Zulu Low[^\n]*"))
     assert(row:find(C.bright_white .. "Zulu Low", 1, true), "actionable name overrides the stripe")
     assert(row:find(C.bright_green .. "[Queue 1]", 1, true))
     assert(row:find(C.bright_cyan .. "[More]", 1, true))
     assert(row:find(C.yellow .. "[Repeat]", 1, true), "controls should fit on the recipe row")
-    local saved = assert(page:match("[^\n]*Alpha High[^\n]*%[Repeat set%]"))
-    assert(saved:find(C.bright_green .. "[Repeat set]", 1, true), "saved recipe needs its own marker")
   end
+  assert(jobs:find(C.gray .. "Alpha High", 1, true))
 end
 
 window.set_page("recipes")
@@ -518,6 +544,29 @@ assert(visible("Blood Resin (R23)") and visible("800 T2 tokens in Chaos"),
   "next tier tooltip should show the newly available stage and quote")
 print("Unbuilt building catalogue and construction actions: PASS")
 
+state.reset()
+state.apply("State", { materials = {
+  { name = "Abyss Gas", realm = "Chaos", category = "Raw", qty = 3, quality = "crude, poor" },
+  { name = "Flesh Pulp", realm = "Chaos", category = "Refined", qty = 5, quality = "2 good, superior" },
+  { name = "Prime Essence", category = "Special", qty = 1, quality = "legendary" },
+} })
+local inventory = require("pages.inventory")
+local C, reset = pagelib.C, pagelib.RESET
+for _, width in ipairs({ 48, 106 }) do
+  local lines = inventory.lines(width)
+  local body = table.concat(lines, "\n")
+  assert(body:find(C.white .. "Raw" .. reset, 1, true))
+  assert(body:find(C.bright_green .. "Refined" .. reset, 1, true))
+  assert(body:find(C.magenta .. "Special" .. reset, 1, true))
+  assert(body:find(C.yellow .. "crude" .. reset .. ", " .. C.dim .. "poor" .. reset, 1, true))
+  assert(body:find("2 " .. C.bright_green .. "good" .. reset .. ", " .. C.bright_cyan .. "superior" .. reset, 1, true))
+  assert(body:find(C.magenta .. "legendary" .. reset, 1, true))
+end
+-- The quality line belongs to its material: the next material takes the
+-- other stripe colour.
+assert(table.concat(inventory.lines(106), "\n"):find(C.gray .. "Flesh Pulp", 1, true),
+  "a quality line must not use up a stripe")
+print("Inventory color codes material types and individual quality labels: PASS")
 protocol.reset_connection()
 local first = { building = "Grand Forge", name = "Star Silver Axe", production = 1 }
 local second = { building = "Grand Forge", name = "Star Silver Sword", production = 1 }
@@ -602,45 +651,6 @@ assert(drawn[global_pos]:find("Under construction", 1, true))
 assert(select(2, button("Bone Forge")) > unbuilt_pos)
 print("Built, pending, and active construction grouped by realm: PASS")
 
-protocol.reset_connection()
-assert(protocol.on_gmcp("Craft.Market", { mkt_a_1_2_m = {{ material_name = "Flesh Pulp" }} }))
-assert(not protocol.mirror("Market"), "partial market batch replaced the previous snapshot")
-assert(protocol.on_gmcp("Craft.Market", { mkt_a_2_2_l = {} }))
-assert(state.get().material_orders[1].material_name == "Flesh Pulp")
-print("Crafting Market batches: PASS")
-
-assert(protocol.on_gmcp("Craft.Recipes", { known_chaos = {{ name = "Old base" }} }))
-assert(protocol.on_gmcp("Craft.Recipes", { known_chaos_1 = {{ name = "Old tail" }} }))
-assert(protocol.on_gmcp("Craft.Recipes", { known_chaos = {{ name = "New base" }} }))
-assert(protocol.on_gmcp("Craft.Recipes", { known_fantasy = {{ name = "Fantasy recipe" }} }))
-assert(protocol.on_gmcp("Craft.Recipes", { recipe_chunk_counts = {
-  "known_chaos|1", "known_fantasy|1",
-} }))
-assert(#state.get().recipes_known.chaos == 1 and state.get().recipes_known.chaos[1].name == "New base")
-assert(protocol.on_gmcp("Craft.Recipes", { recipe_chunk_counts = { "known_chaos|0" } }))
-assert(#state.get().recipes_known.chaos == 0 and #state.get().recipes_known.fantasy == 1)
-print("Crafting recipe refresh removes old chunks: PASS")
-
-state.reset()
-state.apply("State", { materials = {
-  { name = "Abyss Gas", realm = "Chaos", category = "Raw", qty = 3, grades = "1,2,0,0,0,0" },
-  { name = "Flesh Pulp", realm = "Chaos", category = "Refined", qty = 5, grades = "0,0,0,2,3,0" },
-  { name = "Prime Essence", category = "Special", qty = 1, grades = "0,0,0,0,0,1" },
-} })
-local inventory = require("pages.inventory")
-local C, reset = pagelib.C, pagelib.RESET
-for _, width in ipairs({ 48, 106 }) do
-  local lines = inventory.lines(width)
-  local body = table.concat(lines, "\n")
-  assert(body:find(C.white .. "Raw" .. reset, 1, true))
-  assert(body:find(C.bright_green .. "Refined" .. reset, 1, true))
-  assert(body:find(C.magenta .. "Special" .. reset, 1, true))
-  assert(body:find("1x " .. C.yellow .. "crude" .. reset .. ", 2x " .. C.dim .. "poor" .. reset, 1, true))
-  assert(body:find("2x " .. C.bright_green .. "good" .. reset .. ", 3x " .. C.bright_cyan .. "superior" .. reset, 1, true))
-  assert(body:find(C.magenta .. "legendary" .. reset, 1, true))
-end
-print("Inventory color codes material types and individual quality labels: PASS")
-
 assert(protocol.on_gmcp("Craft.Structures", { buildplans = {
   "Blight Farms|Chaos|||400|cracked|3600", "Fleshworks|Chaos|||400|cracked|3600",
   "Bone Forge|Chaos|||400|cracked|3600", "Ossuary Crucible|Chaos|||400|cracked|3600",
@@ -700,6 +710,18 @@ render()
 assert(visible("Sacred Groves give ancient timber and silver sap."))
 print("Building and skill tooltips use chelp reference text: PASS")
 
+assert(protocol.on_gmcp("Craft.Recipes", { known_chaos = {{ name = "Old base" }} }))
+assert(protocol.on_gmcp("Craft.Recipes", { known_chaos_1 = {{ name = "Old tail" }} }))
+assert(protocol.on_gmcp("Craft.Recipes", { known_chaos = {{ name = "New base" }} }))
+assert(protocol.on_gmcp("Craft.Recipes", { known_fantasy = {{ name = "Fantasy recipe" }} }))
+assert(protocol.on_gmcp("Craft.Recipes", { recipe_chunk_counts = {
+  "known_chaos|1", "known_fantasy|1",
+} }))
+assert(#state.get().recipes_known.chaos == 1 and state.get().recipes_known.chaos[1].name == "New base")
+assert(protocol.on_gmcp("Craft.Recipes", { recipe_chunk_counts = { "known_chaos|0" } }))
+assert(#state.get().recipes_known.chaos == 0 and #state.get().recipes_known.fantasy == 1)
+print("Crafting recipe refresh removes old chunks: PASS")
+
 state.reset()
 state.apply("Buildings", {
   buildplans = { "Fleshworks|Chaos|||400|cracked|3600" },
@@ -750,6 +772,22 @@ window.on_pointer({ kind = "move", x = 0, y = recipe_y, inside = true })
 render(106, 40)
 assert(visible("Missing from storage: 1x Bone Lattice"), "recipe must show missing ingredients from actual stock")
 print("Crafting hotspot tooltips show control effects, blockers, and item sources: PASS")
+
+-- "A or B" inputs: any one option covers the input (#98's input.names).
+do
+  local production = require("production")
+  local recipe = { materials = "2x Spirit Thread or Aether Pearl, 1x Bone Lattice" }
+  local covered = production.recipe_hover(recipe, { ["aether pearl"] = 2, ["bone lattice"] = 1 })
+  assert(not covered:find("Missing", 1, true), "the second option in stock still counted as missing")
+  local short = production.recipe_hover(recipe, { ["aether pearl"] = 1, ["spirit thread"] = 1 })
+  assert(short:find("Missing from storage: 1x Bone Lattice, 2x Spirit Thread or Aether Pearl", 1, true),
+    "an input no option covers must name every option: " .. short)
+  -- Two inputs sharing an option: one pearl stack cannot pay both.
+  local shared = { materials = "1x Aether Pearl, 1x Spirit Thread or Aether Pearl" }
+  local both = production.recipe_hover(shared, { ["aether pearl"] = 1 })
+  assert(both:find("Missing from storage: 1x Spirit Thread or Aether Pearl", 1, true), both)
+end
+print("Recipe hover checks every option of an 'A or B' input: PASS")
 check_recipe_order()
 
 state.reset()

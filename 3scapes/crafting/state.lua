@@ -61,8 +61,8 @@ function M.reset()
     skills = {},
     skill_reference = {}, building_reference = {},
 
-    buildings = {}, refineries = {}, build_plans = {}, upgrade_tiers = {}, refinery_skills = {},
-    building_types = {}, building_help = {},
+    buildings = {}, refineries = {}, build_plans = {}, upgrade_tiers = {}, building_types = {},
+    building_help = {}, refinery_skills = {},
 
     builds = {}, pending_builds = {}, masterwork = {}, queues = {}, queue_total = 0, queue_cap = 0, ready = {},
     repeat_rules = {}, dismantler = {}, dismantler_slots = 0, dismantler_queued = 0,
@@ -108,12 +108,6 @@ local function apply_info(m)
   rec.bonus_logistics = num(b.logistics)
   rec.bonus_soul_cap = num(b.soul_cap)
   rec.bonus_soul_gain = num(b.soul_gain)
-  -- The refine mode ('crefine mode'): name, how many times a unit's raws,
-  -- fuel and time, and its chance (%) of one grade better.
-  if type(m.refine) == "table" then
-    rec.refine = { mode = tostring(m.refine.mode or "balanced"), mult = num(m.refine.mult) or 1,
-      chance = num(m.refine.chance) or 0 }
-  end
   rec.upgrade_tiers = {}
   if type(m.upgrade_tiers) ~= "table" then return end
   for _, row in ipairs(m.upgrade_tiers) do
@@ -278,11 +272,6 @@ local function parse_refinery_row(s)
 end
 
 local function apply_buildings(m)
-  rec.refinery_skills = {}
-  for _, row in ipairs(collect_rows(m, "refinery_skills")) do
-    local name, skill = tostring(row):match("^([^|]+)|([^|]*)$")
-    if name then rec.refinery_skills[name] = skill end
-  end
   rec.building_types = {}
   for _, row in ipairs(collect_rows(m, "building_types")) do
     local name, kind = tostring(row):match("^([^|]+)|(%a+)$")
@@ -292,6 +281,11 @@ local function apply_buildings(m)
   for _, row in ipairs(collect_rows(m, "building_help")) do
     local name, kind, description = tostring(row):match("^([^|]+)|([^|]*)|(.*)$")
     if name then rec.building_help[name] = { kind = kind, description = description } end
+  end
+  rec.refinery_skills = {}
+  for _, row in ipairs(collect_rows(m, "refinery_skills")) do
+    local name, skill = tostring(row):match("^([^|]+)|([^|]*)$")
+    if name then rec.refinery_skills[name] = skill end
   end
   rec.build_plans = {}
   for _, row in ipairs(collect_rows(m, "buildplans")) do

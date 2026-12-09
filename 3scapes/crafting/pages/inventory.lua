@@ -22,6 +22,11 @@ local function color_label(text, colors)
   return color and (color .. text .. pagelib.RESET) or text
 end
 
+local function quality_spread(text)
+  if not text or text == "" then return "-" end
+  return (text:gsub("%a+", function(word) return color_label(word, QUALITY_COLOR) end))
+end
+
 local function material_sources(s)
   local sources, uses = {}, {}
   for _, r in ipairs(s.refineries) do
@@ -58,16 +63,26 @@ local function material_hover(material, sources, uses)
   if #lines > 0 then return table.concat(lines, "\n") end
 end
 
-local GRADES = { "crude", "poor", "average", "good", "superior", "legendary" }
+local GRADES = {
+  { "crude", QUALITY_COLOR.crude }, { "poor", QUALITY_COLOR.poor },
+  { "average", QUALITY_COLOR.average }, { "good", QUALITY_COLOR.good },
+  { "superior", QUALITY_COLOR.superior }, { "legendary", QUALITY_COLOR.legendary },
+}
 
 local function add_grade_rows(rows, material, width)
-  if type(material.grades) ~= "string" or material.grades == "" then return end
+  if type(material.grades) ~= "string" or material.grades == "" then
+    -- Older servers send only the quality text ("2 good, superior").
+    if material.quality and material.quality ~= "" then
+      rows[#rows + 1] = { "  " .. quality_spread(material.quality), "", "", continuation = true }
+    end
+    return
+  end
   local detail, index = "", 0
   for part in material.grades:gmatch("[^,]+") do
     index = index + 1
     local count, grade = tonumber(part), GRADES[index]
     if count and count > 0 and grade then
-      local entry = pagelib.fmt_num(count) .. "x " .. color_label(grade, QUALITY_COLOR)
+      local entry = pagelib.fmt_num(count) .. "x " .. grade[2] .. grade[1] .. pagelib.RESET
       if detail ~= "" and pagelib.visible_width(detail .. ", " .. entry) > width then
         rows[#rows + 1] = { "  " .. detail, "", "", continuation = true }
         detail = ""

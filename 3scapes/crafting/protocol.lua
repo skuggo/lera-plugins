@@ -56,7 +56,8 @@ local PAGED_LISTS = { Buildings = true, Recipes = true }
 
 local mirrors, seen, counters, wire_names
 local page_runs
-local batch_stage
+-- Batched snapshots being assembled, per package (Jobs, Market).
+local batch_stage = {}
 local apply_cb, handler_id
 -- Materials staging (see handle_materials below): { gen, chunks = {[key]=rows}, expected }.
 local materials_stage
