@@ -374,10 +374,9 @@ deliver("Room.Info", { num = 0, name = "Layer one of the Sea of Chaos",
 check("on_room_info fires without an identity change", #seen_a == 2 and #seen_b == 2 and #seen_c == 2,
   tostring(#seen_a) .. "/" .. tostring(#seen_b) .. "/" .. tostring(#seen_c))
 
--- Removing the FIRST registration must not renumber the second or third. This is the
--- bug the on_room_change registry has: it allocates ids with table.insert and
--- releases them with table.remove, so every later id then points at the wrong
--- callback. The bug is only observable after a second removal.
+-- Removing the FIRST registration must not renumber the second or third: with
+-- ids from table.insert and table.remove, every later id would then point at
+-- the wrong callback. The bug is only observable after a second removal.
 check("off_room_info removes by id", ri.off_room_info(id_a) == true)
 deliver("Room.Info", { num = 0, name = "Layer one of the Sea of Chaos",
                        area = "Unknown", exits = { n = 0 } })
@@ -577,6 +576,20 @@ check("a raising handler does not stop the rest",
 ri.off_room_frame(rf_id_raise)
 ri.off_room_frame(rf_id_after)
 ri.off_room_frame(rf_id_b)
+
+-- mapper, speedwalk and atlas all watch room changes: removing one must not
+-- renumber the others (atlas unloading once took mapper's hook with it).
+local fired = {}
+local id_m = ri.on_room_change(function() fired[#fired + 1] = "m" end)
+local id_s = ri.on_room_change(function() fired[#fired + 1] = "s" end)
+local id_a2 = ri.on_room_change(function() fired[#fired + 1] = "a" end)
+check("off_room_change removes the first of three", ri.off_room_change(id_m) == true)
+check("off_room_change removes a later id after an earlier removal",
+  ri.off_room_change(id_a2) == true)
+deliver("Room.Info", { num = 4233, name = "A side street", area = "Midgaard", exits = {} })
+check("room change survivors keep their own callbacks", table.concat(fired) == "s",
+  table.concat(fired))
+ri.off_room_change(id_s)
 
 -- ---- unload -----------------------------------------------------------------
 ri.on_unload()

@@ -15,10 +15,117 @@ local map = {
   current_room_id = nil,
   current_layer = "default",
   waypoints = {},       -- name -> room_id
+  areas = {},           -- name -> area table (see ensure_area)
+  -- from room id -> list of learned links {to, command, kind, boot,
+  -- learned_at, fails}; kind is "hidden" (an unlisted direction),
+  -- "special" (any other command) or, shipped from the mudlib only,
+  -- "conditional" (an exit there only some of the time).
+  links = {},
+  boot = 1,             -- boot counter, see current_boot
+  boot_end = nil,       -- predicted reboot moment of the current boot
+  -- Shipped stand-ins learned: real number -> {id = stand-in id, path}
+  -- (see bind_standin).
+  bound = {},
 }
+
+-- A command followed within this many seconds by a room change, with no
+-- other command between, teaches a link.
+local LEARN_WINDOW = 2
+-- Ids from here up are the shipped data's stand-ins (mudmap STANDIN_BASE).
+local STANDIN_BASE = 1000000000
+-- Two failed walks take a link out of use until it is walked again.
+local MAX_FAILS = 2
+-- A predicted reboot this much later than the last one is a new boot: a
+-- fresh countdown after a reboot.
+local BOOT_JUMP = 1800
+-- The player's last command, waiting for a room change: {command, at, from,
+-- several}. `several` is set when another command came within the window.
+local pending = nil
+-- The link the last room change taught: {from, to, command, at, new}. A
+-- second room change hard on its heels with nothing typed means the
+-- command moved you more than once -- an alias, a follow -- so a link it
+-- just created is taken back.
+local last_learned = nil
+local QUICK_SECOND_MOVE = 1.0
+-- Moves save the map at most this often (and always on quit), so a crash
+-- loses little without writing the whole map on every step.
+local SAVE_EVERY = 10
+local last_save = nil
+-- Moves on whenever the map changes; the atlas caches layouts against it.
+-- `generation` moves on for every change, `area_generation[name]` only for
+-- changes to that area, so walking one area keeps every other's layout.
+local generation = 0
+local area_generation = {}
+local function changed(area)
+  generation = generation + 1
+  if area then
+    area_generation[area] = (area_generation[area] or 0) + 1
+  else
+    -- A change of unknown reach moves every area on: each reads `base`,
+    -- which is past any value an area had before.
+    local base = generation
+    area_generation = setmetatable({}, { __index = function() return base end })
+  end
+end
+
+-- Rooms whose Room.Info names no area are kept together under this name.
+local UNGROUPED = "Ungrouped"
+-- Area names the game gives rooms that set none ("Unknown" is room.c's
+-- default). Every wizard's workroom and castle reports it, so as one area
+-- it is a heap of unrelated places. Each connected group of such rooms is
+-- its own area instead, "Unknown: <a room's name>"; room.raw_area keeps
+-- the name the game gave.
+local GENERIC_AREAS = { unknown = true }
+local function is_generic(area)
+  return type(area) == "string" and GENERIC_AREAS[area:lower()] == true
+end
+-- Exits you walk through. Only these join rooms of a generic area into one
+-- group: a workroom's named exits ("chaos", "smithy", "login") lead across
+-- the world and would chain unrelated places together.
+local WALK = { ["in"] = true, out = true, enter = true, leave = true, exit = true }
+for _, d in ipairs({ "n", "s", "e", "w", "ne", "nw", "se", "sw", "north", "south", "east",
+    "west", "northeast", "northwest", "southeast", "southwest" }) do
+  WALK[d] = true
+  WALK["up" .. d], WALK["down" .. d] = true, true
+end
+for _, d in ipairs({ "u", "d", "up", "down" }) do WALK[d] = true end
+local function walks(dir)
+  return WALK[tostring(dir):lower()] == true
+end
+-- How an area is mapped. fixed: learn and keep. grid: VR areas, strict grid
+-- layout. per_boot: rooms change between reboots. dont_map: record nothing.
+local MODES = { fixed = true, grid = true, per_boot = true, dont_map = true }
+-- An area this big whose every link is one grid step is a VR grid.
+local GRID_MIN_ROOMS = 200
+
+-- The area named `name`, created on first sight. `rooms` is derived from the
+-- rooms' own `area` and rebuilt on load; `obs` keeps what the mode guess
+-- reads: whether the area reported room id 0, and how often a known id came
+-- back under another name.
+local function ensure_area(name)
+  local a = map.areas[name]
+  if not a then
+    local now = lera.time()
+    a = { name = name, rooms = {}, first_seen = now, last_seen = now, mode = "fixed",
+      display = nil, notes = nil, submaps = {}, obs = { zero = false, renamed = 0 } }
+    map.areas[name] = a
+  end
+  return a
+end
+
+-- Put room `id` in the area its `area` field names, out of any other.
+local function file_room(id, room)
+  local name = room.area or UNGROUPED
+  for other, a in pairs(map.areas) do
+    if other ~= name then a.rooms[id] = nil end
+  end
+  ensure_area(name).rooms[id] = true
+end
 
 local command_id = nil
 local roominfo_callback_id = nil
+local contents_callback_id = nil
+local frame_callback_id = nil
 
 -- require("command") is optional: a profile that never required 'commands' has
 -- no registry, and the mapping itself still works.
@@ -60,9 +167,11 @@ local function is_cardinal(dir)
   return cardinal_offsets[d] ~= nil
 end
 
--- Positioning only. This names the opposite of a direction so the room we just
--- walked into can tell us which way we came, and it is never used to write a
--- connection: inventing a reverse edge is the bug this design removed.
+-- The opposite of a direction: the room we just walked into tells us which
+-- way we came. It writes a connection only in learn_from_move, and only for
+-- an exit the room itself lists with no destination (a virtual grid's 0):
+-- inventing a reverse edge for an exit that is not there is the bug this
+-- design removed.
 local dir_reverse = {
   n = "s", s = "n", e = "w", w = "e",
   ne = "sw", sw = "ne", nw = "se", se = "nw",
@@ -103,14 +212,28 @@ end
 -- Check if store API is available
 local has_store = (type(store) == "table" and type(store.get) == "function")
 
-local function save_map()
-  if not has_store then return end
+-- The whole map as the plain data the store keeps.
+local function build_save_data()
+  local saved_links = {}
+  for from, list in pairs(map.links) do saved_links[tostring(from)] = list end
 
   local save_data = {
+    version = 2,
     rooms = {},
+    areas = {},
     current_layer = map.current_layer,
     waypoints = map.waypoints,
+    links = saved_links,
+    boot = map.boot,
+    boot_end = map.boot_end,
+    bound = map.bound,
   }
+  -- Area membership is not saved: it is rebuilt from each room's area.
+  for name, a in pairs(map.areas) do
+    save_data.areas[name] = { name = name, first_seen = a.first_seen, last_seen = a.last_seen,
+      mode = a.mode, display = a.display, notes = a.notes, submaps = a.submaps, obs = a.obs,
+      hand = a.hand, rating = a.rating, changing = a.changing or nil }
+  end
 
   for id, room in pairs(map.rooms) do
     save_data.rooms[tostring(id)] = {
@@ -124,19 +247,169 @@ local function save_map()
       layer = room.layer,
       virtual = room.virtual,
       last_seen = room.last_seen,
+      raw_area = room.raw_area,
+      desc = room.desc,
+      desc_at = room.desc_at,
+      seen = room.seen,
+      note = room.note,
     }
   end
 
-  store.set(save_data)
+  return save_data
+end
+
+local function save_map()
+  if not has_store then return end
+  store.set(build_save_data())
   store.save()
 end
 
+-- A save from before generic areas were split: each connected group of
+-- rooms still filed under a generic name becomes its own area, named after
+-- its waypoint room if it has one, else its best-connected room (lowest id
+-- on a tie). The generic area's own record goes.
+local function split_saved_generic()
+  local pending, wp_rooms = {}, {}
+  for _, id in pairs(map.waypoints or {}) do
+    if type(id) == "number" then wp_rooms[id] = true end
+  end
+  for id, room in pairs(map.rooms) do
+    if is_generic(room.area) and not room.raw_area then pending[id] = room.area end
+  end
+  -- Walking exits both ways between rooms of the same generic name.
+  local near = {}
+  for id, raw in pairs(pending) do
+    for dir, dest in pairs(map.rooms[id].connections or {}) do
+      if pending[dest] == raw and walks(dir) then
+        near[id] = near[id] or {}
+        near[dest] = near[dest] or {}
+        table.insert(near[id], dest)
+        table.insert(near[dest], id)
+      end
+    end
+  end
+  local ids = {}
+  for id in pairs(pending) do ids[#ids + 1] = id end
+  table.sort(ids)
+  local done, raws = {}, {}
+  for _, start in ipairs(ids) do
+    if not done[start] then
+      local raw = pending[start]
+      raws[raw] = true
+      local group, queue, head = {}, { start }, 1
+      done[start] = true
+      while queue[head] do
+        local id = queue[head]
+        head = head + 1
+        group[#group + 1] = id
+        for _, n in ipairs(near[id] or {}) do
+          if not done[n] then done[n] = true; queue[#queue + 1] = n end
+        end
+      end
+      local anchor, best = nil, -1
+      for _, id in ipairs(group) do
+        local score = (wp_rooms[id] and 1000 or 0) + #(near[id] or {})
+        if score > best or (score == best and id < anchor) then anchor, best = id, score end
+      end
+      local name = raw .. ": " .. map.rooms[anchor].name
+      for _, id in ipairs(group) do
+        map.rooms[id].area, map.rooms[id].raw_area = name, raw
+      end
+    end
+  end
+  for raw in pairs(raws) do map.areas[raw] = nil end
+end
+
+-- Groups split from a generic area that only named exits (a workroom's
+-- "chaos", "smithy") held together are split again by walking exits: the
+-- biggest part keeps the group's name (and its notes and waypoints), each
+-- other part is named after its best-connected room.
+local function split_chained_generic()
+  local by_group = {}
+  for id, room in pairs(map.rooms) do
+    if room.raw_area and is_generic(room.raw_area) and room.area then
+      by_group[room.area] = by_group[room.area] or {}
+      by_group[room.area][id] = true
+    end
+  end
+  -- Names given out while splitting go here, not into by_group: adding keys
+  -- to the table being walked could skip groups or visit them twice.
+  local new_names = {}
+  local group_names = {}
+  for group_name in pairs(by_group) do group_names[#group_names + 1] = group_name end
+  table.sort(group_names)
+  for _, group_name in ipairs(group_names) do
+    local members = by_group[group_name]
+    local near = {}
+    for id in pairs(members) do
+      for dir, dest in pairs(map.rooms[id].connections or {}) do
+        if members[dest] and walks(dir) then
+          near[id] = near[id] or {}
+          near[dest] = near[dest] or {}
+          table.insert(near[id], dest)
+          table.insert(near[dest], id)
+        end
+      end
+    end
+    local ids = {}
+    for id in pairs(members) do ids[#ids + 1] = id end
+    table.sort(ids)
+    local done, parts = {}, {}
+    for _, start in ipairs(ids) do
+      if not done[start] then
+        local part, queue, head = {}, { start }, 1
+        done[start] = true
+        while queue[head] do
+          local id = queue[head]
+          head = head + 1
+          part[#part + 1] = id
+          for _, n in ipairs(near[id] or {}) do
+            if not done[n] then done[n] = true; queue[#queue + 1] = n end
+          end
+        end
+        parts[#parts + 1] = part
+      end
+    end
+    if #parts > 1 then
+      table.sort(parts, function(a, b)
+        if #a ~= #b then return #a > #b end
+        return a[1] < b[1]
+      end)
+      local raw = map.rooms[parts[1][1]].raw_area
+      for i = 2, #parts do
+        local anchor, best = nil, -1
+        for _, id in ipairs(parts[i]) do
+          local score = #(near[id] or {})
+          if score > best or (score == best and id < anchor) then anchor, best = id, score end
+        end
+        local name = raw .. ": " .. map.rooms[anchor].name
+        local n = 1
+        while map.areas[name] or by_group[name] or new_names[name] do
+          n = n + 1
+          name = raw .. ": " .. map.rooms[anchor].name .. " " .. n
+        end
+        for _, id in ipairs(parts[i]) do map.rooms[id].area = name end
+        new_names[name] = true
+      end
+    end
+  end
+end
+
+local load_from
+-- The shipped map layer (atlas_mudmap), once set_shipped gives one.
+local shipped = nil
+local apply_bindings
 local function load_map()
   if not has_store then return end
-
   store.load()
   local data = store.get()
   if not data then return end
+  load_from(data)
+end
+
+-- Rebuild the map from saved data (the store's, an undo copy, a backup).
+load_from = function(data)
+  generation = generation + 1
 
   map.rooms = {}
   if data.rooms then
@@ -154,6 +427,11 @@ local function load_map()
           layer = room.layer or "default",
           virtual = room.virtual or false,
           last_seen = room.last_seen or 0,
+          raw_area = type(room.raw_area) == "string" and room.raw_area or nil,
+          desc = type(room.desc) == "string" and room.desc or nil,
+          desc_at = tonumber(room.desc_at),
+          seen = type(room.seen) == "table" and room.seen or nil,
+          note = type(room.note) == "string" and room.note or nil,
         }
       end
     end
@@ -161,6 +439,38 @@ local function load_map()
 
   map.current_layer = data.current_layer or "default"
   map.waypoints = data.waypoints or {}
+  map.boot, map.boot_end = data.boot or 1, data.boot_end
+  map.bound = {}
+  for real, b in pairs(type(data.bound) == "table" and data.bound or {}) do
+    if tonumber(real) and type(b) == "table" and tonumber(b.id) then
+      map.bound[tonumber(real)] = { id = tonumber(b.id), path = b.path }
+    end
+  end
+  map.links = {}
+  for from, list in pairs(type(data.links) == "table" and data.links or {}) do
+    local id = tonumber(from)
+    if id and type(list) == "table" then map.links[id] = list end
+  end
+
+  -- Version 2 saves carry area settings; a version 1 save has none and gets
+  -- its areas from the names its rooms carry, below.
+  map.areas = {}
+  if data.version == 2 and type(data.areas) == "table" then
+    for name, a in pairs(data.areas) do
+      local area = ensure_area(name)
+      area.first_seen = a.first_seen or area.first_seen
+      area.last_seen = a.last_seen or area.last_seen
+      area.mode = MODES[a.mode] and a.mode or "fixed"
+      area.display, area.notes = a.display, a.notes
+      area.rating = type(a.rating) == "table" and a.rating or nil
+      area.submaps = a.submaps or {}
+      -- The atlas's hand edits: room id -> submap name ("" = main map).
+      area.hand = type(a.hand) == "table" and a.hand or nil
+      -- Seen to change its layout (a visit's exits differed from the map's).
+      area.changing = a.changing == true or nil
+      area.obs = { zero = a.obs and a.obs.zero or false, renamed = a.obs and a.obs.renamed or 0 }
+    end
+  end
 
   -- Repair a map saved before unmappable areas were refused: drop any node whose
   -- name matches an ignore pattern, then drop every edge that pointed at one of
@@ -180,15 +490,308 @@ local function load_map()
       end
     end
   end
+
+  split_saved_generic()
+  split_chained_generic()
+
+  -- Group rooms into areas. An area a v1 save never stored spans the visits
+  -- of its rooms.
+  -- A blank area name (older saves kept it) is no area.
+  for name in pairs(map.areas) do
+    if not name:find("%S") then map.areas[name] = nil end
+  end
+  local fresh = {}
+  for name in pairs(map.areas) do fresh[name] = false end
+  for id, room in pairs(map.rooms) do
+    if type(room.area) == "string" and not room.area:find("%S") then room.area = nil end
+    local name = room.area or UNGROUPED
+    if fresh[name] == nil then
+      fresh[name] = true
+      local a = ensure_area(name)
+      a.first_seen, a.last_seen = room.last_seen, room.last_seen
+    end
+    local a = ensure_area(name)
+    a.rooms[id] = true
+    if fresh[name] then
+      a.first_seen = math.min(a.first_seen, room.last_seen)
+      a.last_seen = math.max(a.last_seen, room.last_seen)
+    end
+  end
+  if shipped and shipped.bind then apply_bindings() end
 end
 
 --------------------------------------------------------------------------------
 -- Room Processing (fed by roominfo's GMCP Room.Info snapshot)
 --------------------------------------------------------------------------------
 
+--------------------------------------------------------------------------------
+-- Boots and learned links
+--------------------------------------------------------------------------------
+
+local learn_from_move
+local bind_standin
+local walked_exit
+local text_on_room
+
+-- The current boot number. mudstatus counts down to the next reboot; the
+-- moment it predicts stays put within one boot, so a moment much later than
+-- the saved one means the mud rebooted and the countdown started again.
+-- Without mudstatus the boot never moves.
+local function current_boot()
+  local ms = plugin.get("mudstatus")
+  local left = ms and ms.reboot_left and ms.reboot_left()
+  if type(left) ~= "number" then return map.boot end
+  local predicted = lera.time() + left
+  if not map.boot_end then
+    map.boot_end = predicted
+  elseif predicted > map.boot_end + BOOT_JUMP then
+    map.boot = map.boot + 1
+    map.boot_end = predicted
+  end
+  return map.boot
+end
+
+-- Commands that are directions: an unlisted one is a hidden exit.
+local DIRECTIONS = {
+  n = true, s = true, e = true, w = true, ne = true, nw = true, se = true, sw = true,
+  u = true, d = true, up = true, down = true, ["in"] = true, out = true,
+}
+
+local function is_listed(room, command)
+  local short = normalize_dir(command)
+  if short == "up" then short = "u" elseif short == "down" then short = "d" end
+  for _, dir in ipairs(room.exits or {}) do
+    if dir == short or dir == command then return true end
+  end
+  return false
+end
+
+-- Exits the game named a destination for on the room's last visit: a walk
+-- never overrides those. Not saved; a visit refills it.
+local named_exits = {}
+
+-- Rooms whose exits on a visit this session differed from the map's:
+-- id -> {area, what, at}. Not saved; a reset clears them. The area is
+-- flagged changing (saved), so "reset all changing areas" finds it.
+local mismatches = {}
+
+-- The shipped map's room `id` (atlas_mudmap), once set_shipped gives one.
+local shipped_room_of = function() return nil end
+
+-- The area the shipped map files room `id` under, for a room the game calls
+-- "Unknown": nil when it has none, or only a generic one itself.
+local function shipped_area_of(id)
+  local s = shipped_room_of(tonumber(id))
+  local name = s and s.area
+  if type(name) ~= "string" or is_generic(name) then return nil end
+  return name
+end
+-- The shipped map's rooms matching a search (atlas_mudmap search), once set.
+local shipped_search = function() return {} end
+
+local function note_mismatch(id, area, what)
+  area = area or UNGROUPED
+  mismatches[id] = { area = area, what = what, at = lera.time() }
+  ensure_area(area).changing = true
+end
+
+-- The exits a visit names (`destinations`) that lead somewhere else than
+-- the map held (`old_conn`), as "n leads elsewhere"; nil when none do. An
+-- exit coming or going (a door, a puzzle) is no changed layout: only a
+-- known exit to a different room is.
+local function exits_differ(old_conn, destinations)
+  local parts = {}
+  for dir, dest in pairs(destinations or {}) do
+    local d = normalize_dir(dir)
+    local was = old_conn and old_conn[d]
+    if dest and dest > 0 and was and was > 0 and was ~= dest then
+      parts[#parts + 1] = d .. " leads elsewhere"
+    end
+  end
+  table.sort(parts)
+  return #parts > 0 and table.concat(parts, "; ") or nil
+end
+
+-- You walked listed exit `command` from `room` (id `from`) into `to`. A
+-- virtual grid sends such exits with destination 0, so the walk is the
+-- only way to learn where they lead: record it, unless the game named a
+-- destination. The room reached gets the way back when it lists the
+-- opposite exit with no destination of its own.
+-- Whether room `rid`'s exits change by themselves (the shipped map says so:
+-- the Hell cubes' words are shuffled every week).
+local ways_checked = {}   -- walked room id -> true once shuffled_ways ran
+
+local function changing_room(rid)
+  local s = shipped_room_of(rid)
+  return s and s.changing or false
+end
+
+-- Such a room keeps the shipped map's ways: where its exits lead never
+-- changes, only what they are called, and a visit learns only the exits
+-- whose neighbour is loaded (a cube room walked through would be left a
+-- dead end). A walked way to a room the shipped map also leads to is
+-- dropped (an older week's word). True when room `rid` is one.
+local function shuffled_ways(room, rid)
+  local s = shipped_room_of(rid)
+  if not (room and s and s.changing) then return false end
+  local dests = {}
+  for _, d in pairs(s.connections or {}) do dests[d] = true end
+  local conn = {}
+  for k, d in pairs(room.connections or {}) do
+    if not dests[d] then conn[k] = d end
+  end
+  for k, d in pairs(s.connections or {}) do conn[k] = d end
+  room.connections = conn
+  return true
+end
+
+walked_exit = function(room, from, to, command)
+  if shuffled_ways(room, from) then return end
+  local dir = normalize_dir(command)
+  if dir == "up" then dir = "u" elseif dir == "down" then dir = "d" end
+  local named = named_exits[from] or {}
+  if not named[dir] and room.connections[dir] ~= to then
+    -- It led somewhere else last time: the layout has changed.
+    local was = room.connections[dir]
+    if was and was > 0 then note_mismatch(from, room.area, dir .. " leads elsewhere") end
+    room.connections[dir] = to
+    changed()
+  end
+  local back = dir_reverse[dir]
+  local there = map.rooms[to]
+  local there_named = named_exits[to] or {}
+  if back and there and is_listed(there, back) and not there_named[back]
+      and not there.connections[back] then
+    there.connections[back] = from
+    changed()
+  end
+end
+
+-- Record (or refresh) the link from -> to by `command`. Walking a link
+-- again clears its failures.
+local function add_link(from, to, command, kind)
+  local list = map.links[from] or {}
+  map.links[from] = list
+  for _, link in ipairs(list) do
+    if link.to == to and link.command == command then
+      link.kind, link.boot, link.learned_at, link.fails = kind, current_boot(), lera.time(), 0
+      return false
+    end
+  end
+  list[#list + 1] = { to = to, command = command, kind = kind, boot = current_boot(),
+    learned_at = lera.time(), fails = 0 }
+  changed()
+  return true
+end
+
+-- Take back the link just learned when it was new.
+local function retract(l)
+  local list = map.links[l.from]
+  if not (l.new and list) then return end
+  for i = #list, 1, -1 do
+    if list[i].to == l.to and list[i].command == l.command then table.remove(list, i) end
+  end
+  if #list == 0 then map.links[l.from] = nil end
+  changed()
+end
+
+-- A room change from `from` to `to`: learn a link when the player's own
+-- command, alone and within the window, led here by no listed exit.
+-- Teleports, deaths, summons and follows come with no such command.
+learn_from_move = function(from, to)
+  local l = last_learned
+  last_learned = nil
+  if l and lera.time() - l.at <= QUICK_SECOND_MOVE then retract(l) end
+  local p = pending
+  pending = nil
+  if not p or p.several or not from or from == to or p.from ~= from then return end
+  if lera.time() - p.at > LEARN_WINDOW then return end
+  local room = map.rooms[from]
+  if not room then return end
+  if is_listed(room, p.command) then
+    walked_exit(room, from, to, p.command)
+    return
+  end
+  -- A listed exit that leads there explains the move (a map walk, a
+  -- speedwalk step) better than whatever was typed just before.
+  for _, dest in pairs(room.connections or {}) do
+    if dest == to then return end
+  end
+  -- Into a room whose way in is a moving Chaos object: last boot's spot.
+  if not M.keeps_link(from, to) then return end
+  local kind = DIRECTIONS[normalize_dir(p.command)] and "hidden" or "special"
+  local new = add_link(from, to, p.command, kind)
+  last_learned = { from = from, to = to, command = p.command, at = lera.time(), new = new }
+end
+
+-- What a layout reads of a room, as text to compare.
+local function room_signature(room)
+  local parts = { tostring(room.name), tostring(room.area), tostring(room.x), tostring(room.y),
+    tostring(room.layer), tostring(room.virtual) }
+  local dirs = {}
+  for dir in pairs(room.connections or {}) do dirs[#dirs + 1] = dir end
+  table.sort(dirs)
+  for _, dir in ipairs(dirs) do parts[#parts + 1] = dir .. "=" .. tostring(room.connections[dir]) end
+  local exits = {}
+  for _, e in ipairs(room.exits or {}) do exits[#exits + 1] = e end
+  table.sort(exits)
+  parts[#parts + 1] = table.concat(exits, ",")
+  return table.concat(parts, "|")
+end
+
 -- Core room processing logic - called when we detect a room change
+-- The area a room the game files under generic area `raw` belongs to: the
+-- one it already has, else the group of the room you came from or of a
+-- known neighbour in the same generic area, else a new group named after it.
+local function split_area(rid, name, raw, destinations)
+  local known = map.rooms[rid]
+  if known and known.raw_area == raw and known.area then return known.area end
+  -- The room you came from counts only through an exit between the two
+  -- (either way) or a learned link: a teleport or a summon joins nothing.
+  local prev = map.current_room_id and map.rooms[map.current_room_id]
+  local joined = false
+  if prev then
+    for dir, dest in pairs(prev.connections or {}) do
+      if dest == rid and walks(dir) then joined = true end
+    end
+    for dir, dest in pairs(destinations or {}) do
+      if dest == prev.id and walks(dir) then joined = true end
+    end
+    -- A named exit the room lists ("chaos", "smithy" in a workroom) leads
+    -- across the world: typed or learned, it joins nothing. A hidden way
+    -- ("pull lever") the room does not list does.
+    local listed = {}
+    for _, e in ipairs(prev.exits or {}) do listed[tostring(e):lower()] = true end
+    local function hidden_way(command)
+      local c = tostring(command or ""):lower()
+      return walks(c) or not listed[c]
+    end
+    for _, l in ipairs(map.links[prev.id] or {}) do
+      if l.to == rid and hidden_way(l.command) then joined = true end
+    end
+    -- A command you just typed moved you: a hidden way, not learned yet.
+    if pending and not pending.several and pending.from == prev.id
+        and lera.time() - pending.at <= LEARN_WINDOW and hidden_way(pending.command) then
+      joined = true
+    end
+  end
+  if joined and prev.raw_area == raw and prev.area then return prev.area end
+  local dests = {}
+  for dir, dest in pairs(destinations or {}) do
+    if walks(dir) then dests[#dests + 1] = dest end
+  end
+  table.sort(dests)
+  for _, dest in ipairs(dests) do
+    local n = map.rooms[dest]
+    if n and n.raw_area == raw and n.area then return n.area end
+  end
+  return raw .. ": " .. name
+end
+
 local function process_room(rid, name, exits, destinations, area)
   if not rid or rid == 0 then return end
+  -- Room.Info with a blank area names no area.
+  if type(area) == "string" and not area:find("%S") then area = nil end
 
   -- An area that reports no per-room identity cannot be mapped, and mapping it
   -- corrupts the map of everywhere else. Refuse the room, and also drop the
@@ -206,9 +809,41 @@ local function process_room(rid, name, exits, destinations, area)
   -- Collapse multiple spaces into single space and trim
   name = name:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
 
+  -- A generic area name ("Unknown") becomes the area the shipped map gives
+  -- the room (the Pinnacle's science entrance is Foundation), else the
+  -- room's own group.
+  local raw_area = is_generic(area) and area or nil
+  if raw_area then
+    local shipped_name = shipped_area_of(rid)
+    if shipped_name then
+      area, raw_area = shipped_name, nil
+    else
+      area = split_area(rid, name, raw_area, destinations)
+    end
+  end
+
+  bind_standin(rid, name)
+
+  -- The room's area decides whether it is recorded at all. Room.Info that
+  -- names no area keeps the area an earlier visit learned.
+  local known = map.rooms[rid]
+  local area_name = area or (known and known.area) or UNGROUPED
+  local a = ensure_area(area_name)
+  a.last_seen = lera.time()
+  if a.mode == "dont_map" then
+    map.current_room_id = nil
+    return
+  end
+  -- A known id under a new name means the area's rooms change: a hint for
+  -- the mode guess, nothing more.
+  if known and known.name ~= name and (known.area or UNGROUPED) == area_name then
+    a.obs.renamed = a.obs.renamed + 1
+  end
+
   -- Get or create room
   local room = map.rooms[rid]
   local is_new_room = (room == nil)
+  local known_sig = room and { text = room_signature(room), area = room.area or UNGROUPED }
 
   if not room then
     room = {
@@ -222,12 +857,27 @@ local function process_room(rid, name, exits, destinations, area)
       layer = map.current_layer,
       virtual = false,
       last_seen = lera.time(),
+      raw_area = raw_area,
     }
     map.rooms[rid] = room
   else
     room.name = name
     if area then room.area = area end
+    if area then room.raw_area = raw_area end
     room.last_seen = lera.time()
+  end
+
+  -- What the map held for this room before this visit: your walked room,
+  -- else the shipped one (unless the shipped data says its exits change).
+  local before = not is_new_room and room or nil
+  if not before then
+    local s = shipped_room_of(rid)
+    if s and not s.changing then before = s end
+  end
+  local old_conn = nil
+  if before then
+    old_conn = {}
+    for d, to in pairs(before.connections or {}) do old_conn[normalize_dir(d)] = to end
   end
 
   -- Exits and their destinations come straight from Room.Info: there is nothing
@@ -238,6 +888,10 @@ local function process_room(rid, name, exits, destinations, area)
     local short = normalize_dir(dir)
     exit_set[short] = true
     table.insert(room.exits, short)
+  end
+  if before and not changing_room(rid) then
+    local what = exits_differ(old_conn, destinations)
+    if what then note_mismatch(rid, area_name, what) end
   end
 
   -- Rebuild connections from the snapshot, but delete only what the snapshot
@@ -253,8 +907,21 @@ local function process_room(rid, name, exits, destinations, area)
   for dir, dest in pairs(room.connections) do
     if exit_set[dir] then kept[dir] = dest end
   end
+  -- An exit with no destination known yet takes the shipped map's:
+  -- entered by a portal or a goto, every neighbour is idle and comes
+  -- through as 0, and the room would sit on the map linked to nothing.
+  -- A room whose words shuffle takes them only while it knows none: the
+  -- room file's words would sit beside this week's as twins.
+  local shipped_here = shipped_room_of(rid)
+  local fill = shipped_here
+  for dir, dest in pairs(fill and shipped_here.connections or {}) do
+    local d = normalize_dir(dir)
+    if exit_set[d] and kept[d] == nil then kept[d] = dest end
+  end
   room.connections = kept
 
+  local named = {}
+  named_exits[rid] = named
   for dir, dest in pairs(destinations or {}) do
     -- A destination of 0 means the server reported the exit but no usable id.
     -- Recording it would point pathfinding at a room that does not exist. A
@@ -263,8 +930,13 @@ local function process_room(rid, name, exits, destinations, area)
     -- of an area whose rooms all share one id.
     if dest and dest > 0 and dest ~= rid then
       room.connections[normalize_dir(dir)] = dest
+      named[normalize_dir(dir)] = true
     end
   end
+  shuffled_ways(room, rid)
+
+  learn_from_move(map.current_room_id, rid)
+  text_on_room(rid)
 
   -- Position the room on first sight, relative to where we came from.
   local previous_id = map.current_room_id
@@ -301,11 +973,202 @@ local function process_room(rid, name, exits, destinations, area)
     end
   end
 
+  local old_area = known_sig and known_sig.area
+  file_room(rid, room)
   map.current_room_id = rid
+  -- Only a room that is new or looks different changes the map: walking
+  -- known rooms keeps every cached layout.
+  local sig = room_signature(room)
+  if not known_sig or known_sig.text ~= sig then
+    changed(old_area or room.area or UNGROUPED)
+    changed(room.area or UNGROUPED)
+    -- A neighbour in another area draws this room as its way across.
+    for _, dest in pairs(room.connections) do
+      local n = map.rooms[dest]
+      if n and (n.area or UNGROUPED) ~= (room.area or UNGROUPED) then
+        changed(n.area or UNGROUPED)
+      end
+    end
+  end
+  local now = lera.time()
+  last_save = last_save or now
+  if now - last_save >= SAVE_EVERY then
+    last_save = now
+    save_map()
+  end
 
   if room.layer then
     map.current_layer = room.layer
   end
+end
+
+--------------------------------------------------------------------------------
+-- Room text: descriptions read from the game's output, monsters seen, notes
+--------------------------------------------------------------------------------
+
+-- Room.Info carries no description, so it is read from the text: the game
+-- prints a room as its little exit map (brief 0 or 1), the description and
+-- what lies in it, then the exits line ("    There are two obvious exits:
+-- s, ne" or "    No obvious exits."). Lines are kept from the last command
+-- or room change; the exits line closes them as the description of the
+-- room you stand in. When a move's text comes before its Room.Info, it
+-- waits TEXT_WAIT seconds for the room that follows. Brief mode prints no
+-- description: the one already known stays.
+local text_lines = {}
+local TEXT_MAX_LINES = 60
+local text_fresh = false     -- a room change or a look since the last command
+local text_pending = nil     -- {lines, at}: closed before its Room.Info came
+local TEXT_WAIT = 2
+local DESC_MAX = 2000
+-- Monsters kept per room, newest kept when there are more.
+local SEEN_MAX = 12
+local LOOKS = { l = true, look = true, ["look here"] = true, ["l here"] = true }
+
+-- `line` without colour or other escape codes.
+local function plain(line)
+  return (line:gsub("\27%][^\7\27]*\7", ""):gsub("\27%][^\27]*\27\\", "")
+    :gsub("\27%[[0-9;?]*[ -/]*[@-~]", ""):gsub("\27.", ""):gsub("\r", ""))
+end
+
+local function is_exits_line(p)
+  return p:find("^%s*There %a+ %a+ obvious exits?:") ~= nil
+    or p:find("^%s*No obvious exits%.") ~= nil
+end
+
+-- The description in `lines` for `room`: the exit map (no word in it), a
+-- wizard's file line ("... [2523]"), the room's name and prompts left out,
+-- the rest one paragraph. nil when nothing is left (brief mode).
+local function description_of(lines, room)
+  local out = {}
+  for _, p in ipairs(lines) do
+    local t = p:gsub("^%s+", ""):gsub("%s+$", "")
+    if t ~= "" and t:find("%a%a%a") and t ~= room.name and not t:find("%[%d+%]$")
+        and not t:find("^>") then
+      out[#out + 1] = t
+    end
+  end
+  if #out == 0 then return nil end
+  local d = table.concat(out, " "):gsub("%s+", " ")
+  return d:sub(1, DESC_MAX)
+end
+
+local function set_description(id, lines)
+  local room = map.rooms[id]
+  if not room then return end
+  local d = description_of(lines, room)
+  if not d then return end
+  room.desc, room.desc_at = d, lera.time()
+end
+
+-- A room change: a text that came first is this room's; lines from before
+-- the move are not.
+text_on_room = function(rid)
+  if text_pending and lera.time() - text_pending.at <= TEXT_WAIT then
+    set_description(rid, text_pending.lines)
+  end
+  text_pending = nil
+  text_lines = {}
+  text_fresh = true
+end
+
+-- Lera calls this for every line from the MUD; it is only read, and always
+-- comes back unchanged.
+function M.on_line(line)
+  if type(line) ~= "string" then return line end
+  local p = plain(line)
+  if is_exits_line(p) then
+    local lines = text_lines
+    text_lines = {}
+    if text_fresh and map.current_room_id then
+      set_description(map.current_room_id, lines)
+    else
+      text_pending = { lines = lines, at = lera.time() }
+    end
+    text_fresh = false
+  else
+    text_lines[#text_lines + 1] = p
+    if #text_lines > TEXT_MAX_LINES then table.remove(text_lines, 1) end
+  end
+  return line
+end
+
+-- A command: what follows is its answer, not the room's text, unless it is
+-- a look.
+local function text_on_input(command)
+  text_lines = {}
+  text_pending = nil
+  text_fresh = LOOKS[command] == true
+end
+
+-- Room.Contents for the room you stand in: note each monster and when.
+local function on_contents()
+  local roominfo = plugin.get("roominfo")
+  local room = map.current_room_id and map.rooms[map.current_room_id]
+  if not room or not (roominfo and roominfo.monsters) then return end
+  local now = lera.time()
+  room.seen = room.seen or {}
+  for _, name in ipairs(roominfo.monsters() or {}) do
+    if type(name) == "string" and name ~= "" then room.seen[name] = now end
+  end
+  -- Keep the newest SEEN_MAX.
+  local names = {}
+  for name in pairs(room.seen) do names[#names + 1] = name end
+  if #names > SEEN_MAX then
+    table.sort(names, function(a, b)
+      if room.seen[a] ~= room.seen[b] then return room.seen[a] > room.seen[b] end
+      return a < b
+    end)
+    for i = SEEN_MAX + 1, #names do room.seen[names[i]] = nil end
+  end
+end
+
+-- Note `text` on room `id` ("" or nil clears it); false for an unknown room.
+function M.set_room_note(id, text)
+  local room = map.rooms[id]
+  if not room then return false end
+  if type(text) ~= "string" or not text:find("%S") then text = nil end
+  room.note = text
+  save_map()
+  return true
+end
+
+-- Rooms whose name, note, description or monsters seen hold `q` (any case),
+-- {id, name, area, why}: names first, then notes, descriptions, monsters;
+-- by name within each.
+function M.search_rooms(q)
+  if type(q) ~= "string" or not q:find("%S") then return {} end
+  q = q:lower()
+  local rank = { name = 1, note = 2, description = 3 }
+  local out = {}
+  for id, room in pairs(map.rooms) do
+    local why
+    if (room.name or ""):lower():find(q, 1, true) then why = "name"
+    elseif room.note and room.note:lower():find(q, 1, true) then why = "note"
+    elseif room.desc and room.desc:lower():find(q, 1, true) then why = "description"
+    else
+      local names = {}
+      for name in pairs(room.seen or {}) do names[#names + 1] = name end
+      table.sort(names)
+      for _, name in ipairs(names) do
+        if name:lower():find(q, 1, true) then why = "monster: " .. name break end
+      end
+    end
+    if why then out[#out + 1] = { id = id, name = room.name, area = room.area, why = why } end
+  end
+  -- Rooms you never walked, from the shipped map: by name or kind.
+  for _, f in ipairs(shipped_search(q)) do
+    if not map.rooms[f.id] then
+      out[#out + 1] = { id = f.id, name = f.name, area = f.area,
+        why = f.kind and ("map: " .. f.kind) or "map" }
+    end
+  end
+  table.sort(out, function(a, b)
+    local ra, rb = rank[a.why] or 4, rank[b.why] or 4
+    if ra ~= rb then return ra < rb end
+    if a.name ~= b.name then return (a.name or "") < (b.name or "") end
+    return a.id < b.id
+  end)
+  return out
 end
 
 --------------------------------------------------------------------------------
@@ -425,16 +1288,113 @@ local function handle_map_command(args)
   end
 end
 
+-- Shared numbers: the game reports one number for every cell of a server
+-- the explorer counts as one room (all 400 cells of the mages' astral
+-- plane are 60500). The shipped map has each cell; which one you are in
+-- follows from the commands sent, in order, since the last room.
+local shared_moves = {}
+local SHARED_QUEUE = 40
+
+-- Note command `text` (typed or sent by the client) as a possible move.
+local function note_shared_move(text)
+  for part in tostring(text or ""):gmatch("[^;]+") do
+    local c = part:gsub("^%s+", ""):gsub("%s+$", ""):lower()
+    if c ~= "" and not c:match("^[%./]") then
+      shared_moves[#shared_moves + 1] = c
+      if #shared_moves > SHARED_QUEUE then table.remove(shared_moves, 1) end
+    end
+  end
+end
+
+-- The cell of `cells` (a set) a way from room `from` named `command` leads
+-- to, or nil.
+local function shared_step(from, command, cells)
+  local want = normalize_dir(command)
+  local function hit(dir, to)
+    to = tonumber(to)
+    if to and cells[to] and (dir == command or normalize_dir(dir) == want) then return to end
+  end
+  local walked = map.rooms[from]
+  local s = shipped_room_of(from)
+  for _, conns in ipairs({ walked and walked.connections or {}, s and s.connections or {} }) do
+    for dir, to in pairs(conns) do
+      local c = hit(dir, to)
+      if c then return c end
+    end
+  end
+  for _, l in ipairs(M.links(from)) do
+    local c = hit(l.command, l.to)
+    if c then return c end
+  end
+end
+
+-- The shipped cell the game's shared number `rid` stands for now, or nil
+-- when `rid` is no shared number. The first queued command that leads from
+-- where you were to one of its cells is the move just made; commands before
+-- it moved you nowhere. With none, you are where you were (a refreshed
+-- snapshot), else the one cell with the room's name.
+local function shared_cell(rid, name)
+  local cells = shipped and shipped.cells_sharing and shipped.cells_sharing(rid)
+  if not cells then return nil end
+  local from = map.current_room_id
+  while from and #shared_moves > 0 do
+    local c = table.remove(shared_moves, 1)
+    local to = shared_step(from, c, cells)
+    if to then return to end
+  end
+  if from and cells[from] then return from end
+  local want, pick = (name or ""):lower(), nil
+  for id in pairs(cells) do
+    local r = shipped.room(id)
+    if r and (r.name or ""):lower() == want then
+      if pick then return nil end
+      pick = id
+    end
+  end
+  return pick
+end
+
 -- roominfo is the sole GMCP Room.* subscriber; mapper reads the snapshot it
 -- publishes whenever the room changes.
 local function on_roominfo_change(new_room, old_room)
   local roominfo = plugin.get("roominfo")
   if not roominfo or not roominfo.room_id then return end
   local rid = roominfo.room_id()
-  if not rid or rid <= 0 then return end
+  -- A shared number is placed per frame (on_shared_frame): moving between
+  -- its cells changes neither the number nor, often, the name.
+  if rid and shipped and shipped.cells_sharing and shipped.cells_sharing(rid) then return end
+  shared_moves = {}
+  if not rid or rid <= 0 then
+    -- An area that reports id 0 cannot be mapped room by room: remember it
+    -- for the mode guess, and drop the anchor the way an ignored room does.
+    local area = roominfo.area and roominfo.area() or nil
+    if rid == 0 and area then ensure_area(area).obs.zero = true end
+    map.current_room_id = nil
+    return
+  end
   process_room(rid, new_room,
     roominfo.exits and roominfo.exits() or {},
     roominfo.exit_destinations and roominfo.exit_destinations() or {},
+    roominfo.area and roominfo.area() or nil)
+end
+
+-- Every Room.Info frame: one with a shared number is placed on the cell
+-- the commands sent lead to, and the neighbours' shared number is dropped
+-- from its exits (it names no cell).
+local function on_shared_frame(info)
+  local roominfo = plugin.get("roominfo")
+  if not roominfo or not roominfo.room_id then return end
+  local rid = roominfo.room_id()
+  if not rid or rid <= 0 then return end
+  local name = roominfo.room and roominfo.room() or (type(info) == "table" and info.room)
+  local cell = shared_cell(rid, name)
+  if not cell then return end
+  local dests = {}
+  for dir, to in pairs(roominfo.exit_destinations and roominfo.exit_destinations() or {}) do
+    if to ~= rid then dests[dir] = to end
+  end
+  process_room(cell, name or (shipped.room(cell) or {}).name,
+    roominfo.exits and roominfo.exits() or {}, dests,
     roominfo.area and roominfo.area() or nil)
 end
 
@@ -798,6 +1758,13 @@ function M.list_waypoints()
       layer = room and room.layer or "unknown",
     })
   end
+  -- Speedwalk places pinned to a room show here too, as ".place".
+  local sw = plugin and plugin.get and plugin.get("speedwalk")
+  for place, rid in pairs(sw and sw.place_rooms and sw.place_rooms() or {}) do
+    local room = map.rooms[rid]
+    table.insert(result, { name = "." .. place, room_id = rid, place = true,
+      room_name = room and room.name or "Unknown", layer = room and room.layer or "unknown" })
+  end
   table.sort(result, function(a, b) return a.name < b.name end)
   return result
 end
@@ -810,8 +1777,226 @@ function M.current_room()
   return nil
 end
 
+-- The shipped map (atlas_mudmap): rooms built from the mudlib, answering
+-- for rooms you have not walked. Never saved; your walked map wins.
+local shipped_loaded = {}   -- area name -> true once its data has loaded
+local shipped_views = {}    -- area name -> {gen, view}
+local alias_cache = {}      -- area name -> {gen, alias} (shipped_alias)
+
+-- Note that a shipped area's data has just loaded: layouts redraw.
+local function shipped_seen(name)
+  if name and not shipped_loaded[name] then
+    shipped_loaded[name] = true
+    changed(name)
+  end
+end
+
+-- The shipped map's room `id`, or nil.
+function M.shipped_room(id)
+  return shipped_room_of(tonumber(id))
+end
+
+-- Whether a link from room `from` to room `to` is worth keeping: not one
+-- from another area into a room reached through a Chaos object that lies in
+-- a random Chaos town room each boot or wanders (shipped moving_entry). Such
+-- a link points at last boot's spot: no line, no route.
+function M.keeps_link(from, to)
+  local t = shipped_room_of(tonumber(to))
+  if not (t and t.moving_entry) then return true end
+  local f = map.rooms[from] or shipped_room_of(tonumber(from))
+  local into = (map.rooms[to] and map.rooms[to].area) or t.area
+  return f ~= nil and f.area == into
+end
+
+-- Use `layer` (atlas_mudmap.new()) for rooms not walked; nil turns it off.
+-- Rooms saved under a group split from a generic area move to the area the
+-- shipped map gives them. A group left empty goes, unless you named it or
+-- kept notes on it.
+local function regroup_by_shipped()
+  local emptied = {}
+  for id, room in pairs(map.rooms) do
+    if room.raw_area and is_generic(room.raw_area) then
+      local name = shipped_area_of(id)
+      if name then
+        emptied[room.area or UNGROUPED] = true
+        room.area, room.raw_area = name, nil
+        file_room(id, room)
+      end
+    end
+  end
+  for group in pairs(emptied) do
+    local a = map.areas[group]
+    if a and next(a.rooms) == nil and not a.notes and not a.display then
+      map.areas[group] = nil
+    end
+  end
+end
+
+-- Every way in your map to stand-in `sid` leads to `real` instead.
+local function renumber_walked(sid, real)
+  for _, room in pairs(map.rooms) do
+    for dir, to in pairs(room.connections or {}) do
+      if to == sid then room.connections[dir] = real end
+    end
+  end
+  for _, list in pairs(map.links) do
+    for _, l in ipairs(list) do
+      if l.to == sid then l.to = real end
+    end
+  end
+  for name, id in pairs(map.waypoints) do
+    if id == sid then map.waypoints[name] = real end
+  end
+end
+
+-- The shipped stand-ins learned before (map.bound), swapped in again;
+-- ways in your map to a stand-in the data no longer has (the game has
+-- numbered it since, and the data says so) are dropped, to be filled
+-- from the shipped room again.
+apply_bindings = function()
+  for real, b in pairs(map.bound) do
+    local s = shipped.room(b.id)
+    if shipped.room(real) and not (s and s.standin) then
+      map.bound[real] = nil
+    elseif s and s.standin and (not b.path or s.path == b.path) then
+      shipped.bind(real, b.id)
+      renumber_walked(b.id, real)
+    end
+  end
+  for _, room in pairs(map.rooms) do
+    for dir, to in pairs(room.connections or {}) do
+      if type(to) == "number" and to >= STANDIN_BASE and not shipped.room(to) then
+        room.connections[dir] = nil
+      end
+    end
+  end
+end
+
+-- A room nobody had entered when the map data was built has a stand-in id
+-- there: the game gives a room its number the first time someone walks
+-- in. When the game sends a number the map has never had, and the way
+-- just taken (the command sent, else the room's name) leads from the last
+-- room to a stand-in, that stand-in is this room: the shipped data and
+-- your map use the number from now on, and it is kept in the save.
+bind_standin = function(rid, name)
+  if not shipped or not shipped.bind or map.rooms[rid] or shipped_room_of(rid) then return end
+  local from = map.current_room_id
+  if not from or from == rid then return end
+  local ways = {}
+  local function consider(command, to)
+    to = tonumber(to)
+    if to and to >= STANDIN_BASE and shipped.is_standin(to) then
+      ways[#ways + 1] = { command = command, to = to }
+    end
+  end
+  local here = map.rooms[from]
+  for dir, to in pairs(here and here.connections or {}) do consider(dir, to) end
+  local s = shipped_room_of(from)
+  for dir, to in pairs(s and s.connections or {}) do consider(dir, to) end
+  for _, l in ipairs(M.links(from)) do consider(l.command, l.to) end
+  local function only(test)
+    local pick = nil
+    for _, w in ipairs(ways) do
+      if test(w) then
+        if pick and pick ~= w.to then return nil end
+        pick = w.to
+      end
+    end
+    return pick
+  end
+  local sent = pending and pending.from == from and pending.command or nil
+  local pick = sent and only(function(w)
+    return w.command == sent or normalize_dir(w.command) == normalize_dir(sent)
+  end)
+  if not pick then
+    local want = (name or ""):lower()
+    pick = only(function(w)
+      local r = shipped.room(w.to)
+      return r and (r.name or ""):lower() == want
+    end)
+  end
+  if not pick then return end
+  local path = shipped.room(pick).path
+  if not shipped.bind(rid, pick) then return end
+  map.bound[rid] = { id = pick, path = path }
+  renumber_walked(pick, rid)
+  shipped_loaded, shipped_views, alias_cache = {}, {}, {}
+  changed(shipped_area_of(rid) or UNGROUPED)
+end
+
+function M.set_shipped(layer)
+  shipped = (layer and layer.available and layer.available()) and layer or nil
+  shipped_room_of = function(id) return shipped and shipped.room(id) or nil end
+  if shipped and shipped.bind then apply_bindings() end
+  regroup_by_shipped()
+  -- Links learned before into a moving way in go (see keeps_link).
+  for from, list in pairs(map.links) do
+    for i = #list, 1, -1 do
+      if not M.keeps_link(from, list[i].to) then table.remove(list, i) end
+    end
+    if #list == 0 then map.links[from] = nil end
+  end
+  shipped_search = function(q) return shipped and shipped.search and shipped.search(q) or {} end
+  shipped_loaded, shipped_views, alias_cache = {}, {}, {}
+  ways_checked = {}
+  changed()
+end
+
+-- How many rooms the shipped map has in area `name`, or nil (no file read).
+function M.shipped_room_count(name)
+  return shipped and shipped.area_rooms and shipped.area_rooms(name) or nil
+end
+
+-- Whether you have walked (or kept notes on) area `name` yourself.
+function M.has_own_area(name)
+  return map.areas[name] ~= nil
+end
+
+-- What the shipped map says room `id` is: "shop", "pub" or "guild" (from
+-- the standard room it is built on), or nil.
+function M.shipped_kind(id)
+  local s = shipped_room_of(tonumber(id))
+  return s and s.kind or nil
+end
+
+-- Shipped area `name`'s level (from its .rating), or nil.
+function M.shipped_level(name)
+  return shipped and shipped.area_level and shipped.area_level(name) or nil
+end
+
+-- Shipped area `name`'s { realm =, creator = } from the game's area list,
+-- or nil.
+function M.shipped_info(name)
+  return shipped and shipped.area_info and shipped.area_info(name) or nil
+end
+
+-- Room `id`'s place on its grid ({x, y, z}) when the shipped map knows it
+-- (a grid room of a virtual server), else nil.
+function M.grid_at(id)
+  local s = shipped_room_of(tonumber(id))
+  if s and s.grid then return { x = s.x or 0, y = s.y or 0, z = s.z or 0 } end
+  return nil
+end
+
+-- The shipped map's own note on room `id` (what it cannot show: exits or
+-- texts that change), or nil. Kept for rooms you have walked too.
+function M.shipped_about(id)
+  local s = shipped_room_of(tonumber(id))
+  return s and s.about or nil
+end
+
 function M.get_room(id)
-  return map.rooms[id]
+  local room = map.rooms[id]
+  -- A walked room whose words shuffle, saved before its ways were kept:
+  -- set right once a session.
+  if room and shipped and not ways_checked[id] then
+    ways_checked[id] = true
+    shuffled_ways(room, id)
+  end
+  if room or not shipped then return room end
+  room = shipped.room(id)
+  if room then shipped_seen(room.area) end
+  return room
 end
 
 function M.get_rooms()
@@ -892,9 +2077,12 @@ end
 -- Clear all map data
 function M.clear()
   map.rooms = {}
+  map.areas = {}
+  map.links = {}
   map.current_room_id = nil
   map.current_layer = "default"
   map.waypoints = {}
+  map.bound = {}
   save_map()
   print("[mapper] Map cleared")
 end
@@ -907,6 +2095,670 @@ function M.export()
     current_layer = map.current_layer,
     waypoints = map.waypoints,
   }
+end
+
+--------------------------------------------------------------------------------
+-- Areas and map modes
+--------------------------------------------------------------------------------
+
+-- Set an area's notes or display name (nil clears it).
+function M.set_area_info(name, field, value)
+  -- rating: what the game's 'rating' command said, read by the atlas.
+  if field ~= "notes" and field ~= "display" and field ~= "rating" then return false end
+  local a = map.areas[name]
+  if not a then return false end
+  a[field] = value
+  changed(name)
+  save_map()
+  return true
+end
+
+-- A number that moves on whenever the map changes.
+-- With `area`, the generation of that area alone; without, of the map.
+function M.generation(area)
+  if area then return area_generation[area] or 0 end
+  return generation
+end
+
+-- The client sends `command` itself (a map walk, a speedwalk, a trigger): a
+-- command typed just before is not what moves you, so it teaches nothing.
+function M.client_sent(command)
+  pending = { command = tostring(command or ""), at = lera.time(),
+    from = map.current_room_id, several = true }
+  last_learned = nil
+end
+
+-- Lera calls this for every automated send (mud.send from any plugin):
+-- note it and let it through unchanged.
+function M.on_send(text)
+  M.client_sent(text)
+  note_shared_move(text)
+  return text
+end
+
+-- The shipped area most of walked area `name`'s rooms are in, when the
+-- shipped map has none by that name: the game can name an area from a
+-- .rating the mirror lacked. A group split from "Unknown" takes only a
+-- shipped group split the same way. Kept per area generation.
+local function shipped_alias(name)
+  local real = map.areas[name]
+  if not (shipped and shipped.area_of_room and real) or is_generic(name) or name == UNGROUPED then
+    return nil
+  end
+  -- A group split from a generic area ("Unknown: ...") takes only a shipped
+  -- group split the same way, never a named area.
+  local generic_group = is_generic((name:match("^(.-):") or ""))
+  local gen = area_generation[name] or 0
+  local hit = alias_cache[name]
+  if hit and hit.gen == gen then return hit.alias end
+  local votes, best, most, total = {}, nil, 0, 0
+  for id in pairs(real.rooms or {}) do
+    total = total + 1
+    local other = shipped.area_of_room(id)
+    local other_group = other and is_generic((other:match("^(.-):") or ""))
+    if other and not is_generic(other) and (not generic_group or other_group) then
+      votes[other] = (votes[other] or 0) + 1
+      if votes[other] > most or (votes[other] == most and other < best) then
+        best, most = other, votes[other]
+      end
+    end
+  end
+  -- Most of the area's rooms must be in it: one shared room (an entrance
+  -- filed under the neighbour) would draw the neighbour's whole map.
+  if most * 2 <= total then best = nil end
+  alias_cache[name] = { gen = gen, alias = best }
+  return best
+end
+
+-- The area named `name`, or nil.
+function M.get_area(name)
+  -- The shipped "Unknown" is every room with no area name, not an area.
+  local s = shipped and not is_generic(name) and shipped.area(name)
+  if not s then
+    local alias = shipped_alias(name)
+    s = alias and shipped.area(alias)
+  end
+  if not s then return map.areas[name] end
+  shipped_seen(name)
+  -- A view: its rooms are yours and the shipped ones; every other field is
+  -- read from your area and written to it (made on the first write).
+  local gen = area_generation[name] or 0
+  local cached = shipped_views[name]
+  if cached and cached.gen == gen then return cached.view end
+  local rooms = {}
+  for id in pairs(s.rooms) do rooms[id] = true end
+  local real = map.areas[name]
+  for id in pairs(real and real.rooms or {}) do rooms[id] = true end
+  local view = setmetatable({ rooms = rooms }, {
+    __index = function(_, k)
+      local r = map.areas[name]
+      if r then return r[k] end
+      if k == "name" then return name end
+      if k == "mode" then return s.mode end
+      return nil
+    end,
+    __newindex = function(_, k, v)
+      local r = ensure_area(name)
+      if r.mode == "fixed" and s.mode ~= "fixed" and k ~= "mode" then r.mode = s.mode end
+      r[k] = v
+    end,
+  })
+  shipped_views[name] = { gen = gen, view = view }
+  return view
+end
+
+-- Every known area name, sorted: walked and shipped.
+function M.areas()
+  local names, seen = {}, {}
+  for name in pairs(map.areas) do names[#names + 1] = name; seen[name] = true end
+  -- A shipped area you walked under the game's other name is listed once.
+  for name in pairs(map.areas) do
+    if not (shipped and shipped.area_rooms and shipped.area_rooms(name)) then
+      local alias = shipped_alias(name)
+      if alias then seen[alias] = true end
+    end
+  end
+  for _, name in ipairs(shipped and shipped.area_names() or {}) do
+    if not seen[name] and not is_generic(name) then names[#names + 1] = name end
+  end
+  table.sort(names)
+  return names
+end
+
+-- Set how `area` is mapped; false for an unknown mode.
+function M.set_mode(area, mode)
+  if not MODES[mode] then return false end
+  ensure_area(area).mode = mode
+  changed(area)
+  return true
+end
+
+-- True when every recorded link in the area is one grid step: a cardinal
+-- direction whose destination sits exactly one cell that way.
+local function all_single_steps(a)
+  for id in pairs(a.rooms) do
+    local room = map.rooms[id]
+    for dir, dest in pairs(room and room.connections or {}) do
+      local to, off = map.rooms[dest], cardinal_offsets[dir]
+      if to and a.rooms[dest] then
+        if not off or to.x - room.x ~= off[1] or to.y - room.y ~= off[2] then return false end
+      end
+    end
+  end
+  return true
+end
+
+-- The player typed a command: it may be the one that moves them.
+local function note_input(text)
+  local command = tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", ""):lower()
+  if command == "" then return end
+  local now = lera.time()
+  last_learned = nil
+  -- Client commands (".place" speedwalks, "/commands") and several commands
+  -- on one line move you without being the way there: they teach nothing,
+  -- and like any command they spoil one typed just before.
+  if command:match("^[%./]") or command:find(";", 1, true) then
+    pending = { command = command, at = now, from = map.current_room_id, several = true }
+    return
+  end
+  if pending and now - pending.at <= LEARN_WINDOW then
+    pending.several, pending.at = true, now
+    return
+  end
+  pending = { command = command, at = now, from = map.current_room_id, several = false }
+end
+
+-- Lera calls this for every typed command and drops it on a nil return, so
+-- the command always comes back unchanged.
+function M.on_input(text)
+  note_input(text)
+  note_shared_move(text)
+  text_on_input(tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", ""):lower())
+  return text
+end
+
+function M.current_boot()
+  return current_boot()
+end
+
+-- The learned links out of `room_id`. Each carries `usable`: false after two
+-- failed walks, or in a per_boot area when it was learned in another boot.
+function M.links(room_id)
+  local out = {}
+  local room = map.rooms[room_id]
+  local area = room and map.areas[room.area or UNGROUPED]
+  local boot = current_boot()
+  local have = {}
+  local shipped_list = shipped and shipped.links(room_id) or {}
+  -- What the shipped map knows of a way stays with your copy of it: a
+  -- command refused at random is sent again (retry).
+  local retry = {}
+  for _, link in ipairs(shipped_list) do
+    if link.retry then retry[tostring(link.to) .. "|" .. tostring(link.command)] = true end
+  end
+  for _, link in ipairs(map.links[room_id] or {}) do
+    local copy = {}
+    for k, v in pairs(link) do copy[k] = v end
+    copy.retry = copy.retry or retry[tostring(link.to) .. "|" .. tostring(link.command)]
+    copy.usable = link.fails < MAX_FAILS
+      and not (area and area.mode == "per_boot" and link.boot ~= boot)
+    out[#out + 1] = copy
+    have[tostring(link.to) .. "|" .. tostring(link.command)] = true
+  end
+  -- Shipped links you have not learned yourself join them.
+  for _, link in ipairs(shipped_list) do
+    if not have[tostring(link.to) .. "|" .. tostring(link.command)] then
+      out[#out + 1] = { to = link.to, command = link.command, kind = link.kind or "special",
+        open = link.open, hm = link.hm, boot = 0, learned_at = 0, fails = 0, usable = true,
+        shipped = true, retry = link.retry }
+    end
+  end
+  return out
+end
+
+local function find_links(from, to)
+  local found = {}
+  for _, link in ipairs(map.links[from] or {}) do
+    if link.to == to then found[#found + 1] = link end
+  end
+  return found
+end
+
+-- Change the command of the link(s) from -> to; false when there is none.
+function M.edit_link(from, to, command)
+  local found = find_links(from, to)
+  for _, link in ipairs(found) do link.command = command end
+  changed()
+  return #found > 0
+end
+
+-- Forget the link(s) from -> to; false when there is none.
+function M.delete_link(from, to)
+  local list, kept = map.links[from] or {}, {}
+  for _, link in ipairs(list) do
+    if link.to ~= to then kept[#kept + 1] = link end
+  end
+  map.links[from] = #kept > 0 and kept or nil
+  changed()
+  return #kept < #list
+end
+
+-- A walk along from -> to did not arrive.
+function M.link_failed(from, to)
+  for _, link in ipairs(find_links(from, to)) do link.fails = link.fails + 1 end
+  changed()
+end
+
+-- Forget area `name`: its rooms, the links and waypoints into or out of
+-- them, and its record. False when there is no such area.
+function M.forget_area(name)
+  local a = map.areas[name]
+  if not a then return false end
+  for id in pairs(a.rooms) do
+    map.rooms[id] = nil
+    map.links[id] = nil
+    if map.current_room_id == id then map.current_room_id = nil end
+  end
+  for from, list in pairs(map.links) do
+    local kept = {}
+    for _, link in ipairs(list) do
+      if not a.rooms[link.to] then kept[#kept + 1] = link end
+    end
+    map.links[from] = #kept > 0 and kept or nil
+  end
+  for wp, rid in pairs(map.waypoints) do
+    if a.rooms[rid] then map.waypoints[wp] = nil end
+  end
+  map.areas[name] = nil
+  changed()
+  save_map()
+  return true
+end
+
+--------------------------------------------------------------------------------
+-- Repairs: forget a room or an exit, move rooms between areas, undo
+--------------------------------------------------------------------------------
+
+-- Each repair keeps a copy of the map first; undo takes the newest back.
+local UNDO_MAX = 10
+local undo_stack = {}
+
+local function deep_copy(v)
+  if type(v) ~= "table" then return v end
+  local out = {}
+  for k, x in pairs(v) do out[k] = deep_copy(x) end
+  return out
+end
+
+-- Keep a copy of the map as it is, labelled with what is about to change.
+local function before_repair(what)
+  undo_stack[#undo_stack + 1] = { what = what, data = deep_copy(build_save_data()) }
+  if #undo_stack > UNDO_MAX then table.remove(undo_stack, 1) end
+end
+
+-- After a repair: every layout redraws, and the map is saved.
+local function after_repair()
+  changed()
+  save_map()
+end
+
+-- Forget room `id`: the room, every exit and learned link to it, and any
+-- waypoint on it. It is mapped afresh the next time you walk in.
+function M.forget_room(id)
+  local room = map.rooms[id]
+  if not room then return false end
+  before_repair("forget room " .. room.name)
+  map.rooms[id] = nil
+  map.links[id] = nil
+  for _, r in pairs(map.rooms) do
+    for dir, dest in pairs(r.connections or {}) do
+      if dest == id then r.connections[dir] = nil end
+    end
+  end
+  for from, list in pairs(map.links) do
+    local kept = {}
+    for _, link in ipairs(list) do
+      if link.to ~= id then kept[#kept + 1] = link end
+    end
+    map.links[from] = #kept > 0 and kept or nil
+  end
+  for wp, rid in pairs(map.waypoints) do
+    if rid == id then map.waypoints[wp] = nil end
+  end
+  for _, a in pairs(map.areas) do a.rooms[id] = nil end
+  if map.current_room_id == id then map.current_room_id = nil end
+  after_repair()
+  return true
+end
+
+--------------------------------------------------------------------------------
+-- Changing layouts: rooms whose exits differed from the map's, and resets
+--------------------------------------------------------------------------------
+
+-- Rooms whose exits differed from the map's this session: id -> {area, what, at}.
+function M.mismatches()
+  return mismatches
+end
+
+-- How many rooms of area `name` differed this session.
+function M.mismatch_count(name)
+  local n = 0
+  for _, m in pairs(mismatches) do if m.area == name then n = n + 1 end end
+  return n
+end
+
+-- Whether area `name` changes its layout: seen to (a mismatch, saved), or
+-- the shipped index says so (no area file is loaded to answer).
+function M.is_changing(name)
+  local a = map.areas[name]
+  if a and a.changing then return true end
+  return shipped ~= nil and shipped.area_changing ~= nil and shipped.area_changing(name)
+end
+
+-- Drop area `a`'s walked rooms (and the links and waypoints into them) but
+-- keep its record: name, colour, notes and the changing flag stay.
+local function clear_area_rooms(a)
+  for id in pairs(a.rooms) do
+    map.rooms[id] = nil
+    map.links[id] = nil
+    mismatches[id] = nil
+    if map.current_room_id == id then map.current_room_id = nil end
+  end
+  for from, list in pairs(map.links) do
+    local kept = {}
+    for _, link in ipairs(list) do
+      if not a.rooms[link.to] then kept[#kept + 1] = link end
+    end
+    map.links[from] = #kept > 0 and kept or nil
+  end
+  for wp, rid in pairs(map.waypoints) do
+    if a.rooms[rid] then map.waypoints[wp] = nil end
+  end
+  for id, m in pairs(mismatches) do
+    if m.area == a.name then mismatches[id] = nil end
+  end
+  a.rooms = {}
+end
+
+-- Reset room `id`: forget it (undoable); the next visit maps it afresh.
+function M.reset_room(id)
+  mismatches[id] = nil
+  return M.forget_room(id)
+end
+
+-- Reset area `name`: forget its walked layout (undoable). A shipped area
+-- shows its shipped rooms again.
+function M.reset_area(name)
+  local a = map.areas[name]
+  if not a then return false end
+  before_repair("reset area " .. name)
+  clear_area_rooms(a)
+  after_repair()
+  return true
+end
+
+-- Reset every changing area with walked rooms at once (one undo); how many
+-- were reset.
+function M.reset_changing()
+  local names = {}
+  for name, a in pairs(map.areas) do
+    if next(a.rooms) ~= nil and M.is_changing(name) then names[#names + 1] = name end
+  end
+  if #names == 0 then return 0 end
+  table.sort(names)
+  before_repair("reset " .. #names .. " changing areas")
+  for _, name in ipairs(names) do clear_area_rooms(map.areas[name]) end
+  after_repair()
+  return #names
+end
+
+-- Forget where room `id`'s exit `dir` leads; the next walk records it again.
+function M.forget_exit(id, dir)
+  local room = map.rooms[id]
+  dir = dir and normalize_dir(dir)
+  if not room or not room.connections[dir] then return false end
+  before_repair("forget exit " .. dir .. " of " .. room.name)
+  room.connections[dir] = nil
+  after_repair()
+  return true
+end
+
+-- The rooms connected to `id` within its area, `id` included.
+function M.room_group(id)
+  local room = map.rooms[id]
+  if not room then return {} end
+  local area = room.area
+  local near = {}
+  for rid, r in pairs(map.rooms) do
+    if r.area == area then
+      for _, dest in pairs(r.connections or {}) do
+        local d = map.rooms[dest]
+        if d and d.area == area then
+          near[rid] = near[rid] or {}
+          near[dest] = near[dest] or {}
+          table.insert(near[rid], dest)
+          table.insert(near[dest], rid)
+        end
+      end
+      for _, l in ipairs(map.links[rid] or {}) do
+        local d = map.rooms[l.to]
+        if d and d.area == area then
+          near[rid] = near[rid] or {}
+          near[l.to] = near[l.to] or {}
+          table.insert(near[rid], l.to)
+          table.insert(near[l.to], rid)
+        end
+      end
+    end
+  end
+  local out, seen, queue, head = {}, { [id] = true }, { id }, 1
+  while queue[head] do
+    local r = queue[head]
+    head = head + 1
+    out[#out + 1] = r
+    for _, n in ipairs(near[r] or {}) do
+      if not seen[n] then seen[n] = true; queue[#queue + 1] = n end
+    end
+  end
+  table.sort(out)
+  return out
+end
+
+-- Move rooms `ids` into area `name` (made if new). An area left with no
+-- rooms is dropped. Returns how many moved.
+function M.move_rooms(ids, name)
+  if type(name) ~= "string" or not name:find("%S") then return 0 end
+  local moving = {}
+  for _, id in ipairs(ids or {}) do
+    if map.rooms[id] and map.rooms[id].area ~= name then moving[#moving + 1] = id end
+  end
+  if #moving == 0 then return 0 end
+  before_repair("move " .. #moving .. " room(s) to " .. name)
+  local left = {}
+  for _, id in ipairs(moving) do
+    local room = map.rooms[id]
+    left[room.area or UNGROUPED] = true
+    room.area = name
+    file_room(id, room)
+  end
+  for old in pairs(left) do
+    local a = map.areas[old]
+    if a and not next(a.rooms) then map.areas[old] = nil end
+  end
+  after_repair()
+  return #moving
+end
+
+-- Keep a copy for undo before a repair made outside the mapper (the atlas's
+-- check fixes, its relayout).
+function M.checkpoint(what)
+  before_repair(tostring(what or "repair"))
+end
+
+-- Clear area `name`'s hand-made submaps and room moves, so the layout's
+-- own rules decide again.
+function M.clear_hand(name)
+  local a = map.areas[name]
+  if not a then return false end
+  before_repair("clear hand edits of " .. name)
+  a.hand = nil
+  for key, info in pairs(a.submaps or {}) do
+    if type(info) == "table" and info.hand then a.submaps[key] = nil end
+  end
+  after_repair()
+  return true
+end
+
+-- Take back the newest repair. Returns what it undid, or nil.
+function M.undo()
+  local top = table.remove(undo_stack)
+  if not top then return nil end
+  load_from(top.data)
+  changed()
+  save_map()
+  return top.what
+end
+
+function M.undo_list()
+  local out = {}
+  for i = #undo_stack, 1, -1 do out[#out + 1] = undo_stack[i].what end
+  return out
+end
+
+-- The whole map as plain data, a copy (the atlas keeps daily backups of
+-- it in its own store: the plugin sandbox has no file access).
+function M.save_data()
+  return deep_copy(build_save_data())
+end
+
+-- Bring back the map in `data` (from M.save_data). The map as it is now can
+-- still be had with undo, labelled `what`. False and why for bad data.
+function M.restore_data(data, what)
+  if type(data) ~= "table" or type(data.rooms) ~= "table" then return false, "not a saved map" end
+  before_repair(tostring(what or "restore"))
+  load_from(deep_copy(data))
+  changed()
+  save_map()
+  return true
+end
+
+-- Area `name` as plain data to share: its record, rooms and learned links.
+-- Your own notes (the area's and each room's) and the monsters you saw stay
+-- out of it.
+function M.export_area(name)
+  local a = map.areas[name]
+  if not a then return nil end
+  local out = { format = "atlas-area", version = 1, rooms = {}, links = {},
+    area = { name = name, mode = a.mode, display = a.display, rating = a.rating,
+      submaps = a.submaps, hand = a.hand, first_seen = a.first_seen, last_seen = a.last_seen } }
+  for id in pairs(a.rooms) do
+    local r = map.rooms[id]
+    out.rooms[id] = { name = r.name, exits = r.exits, connections = r.connections,
+      x = r.x, y = r.y, layer = r.layer, last_seen = r.last_seen, desc = r.desc,
+      raw_area = r.raw_area }
+    if map.links[id] then out.links[id] = map.links[id] end
+  end
+  return out
+end
+
+-- Load an area exported by export_area; its rooms replace any of the same
+-- id. Returns the area name, or nil and why.
+function M.import_area(data)
+  if type(data) ~= "table" or data.format ~= "atlas-area" or type(data.area) ~= "table"
+      or type(data.area.name) ~= "string" or type(data.rooms) ~= "table" then
+    return nil, "not an exported area map"
+  end
+  local name = data.area.name
+  before_repair("import " .. name)
+  local fresh = map.areas[name] == nil
+  local a = ensure_area(name)
+  -- A new area takes the shared settings; your own area keeps yours.
+  if fresh then
+    a.mode = MODES[data.area.mode] and data.area.mode or "fixed"
+    a.display, a.hand = data.area.display, data.area.hand
+    a.submaps = type(data.area.submaps) == "table" and data.area.submaps or {}
+    a.first_seen = data.area.first_seen or a.first_seen
+    a.last_seen = data.area.last_seen or a.last_seen
+  end
+  a.rating = a.rating or (type(data.area.rating) == "table" and data.area.rating or nil)
+  local added, merged = 0, 0
+  for id, r in pairs(data.rooms) do
+    id = tonumber(id)
+    if id and type(r) == "table" then
+      local have = map.rooms[id]
+      if have then
+        -- A room you know keeps everything of yours; it only gains exits
+        -- and a description it lacks.
+        merged = merged + 1
+        for dir, dest in pairs(type(r.connections) == "table" and r.connections or {}) do
+          if have.connections[dir] == nil and tonumber(dest) then have.connections[dir] = tonumber(dest) end
+        end
+        local known = {}
+        for _, dir in ipairs(have.exits or {}) do known[dir] = true end
+        for _, dir in ipairs(type(r.exits) == "table" and r.exits or {}) do
+          if not known[dir] then table.insert(have.exits, dir) end
+        end
+        if not have.desc and type(r.desc) == "string" then have.desc = r.desc end
+      else
+        added = added + 1
+        map.rooms[id] = { id = id, name = tostring(r.name or "Unknown"), area = name,
+          exits = type(r.exits) == "table" and r.exits or {},
+          connections = type(r.connections) == "table" and r.connections or {},
+          x = tonumber(r.x) or 0, y = tonumber(r.y) or 0, layer = r.layer or "default",
+          virtual = false, last_seen = tonumber(r.last_seen) or 0,
+          desc = type(r.desc) == "string" and r.desc or nil,
+          raw_area = type(r.raw_area) == "string" and r.raw_area or nil }
+        file_room(id, map.rooms[id])
+      end
+    end
+  end
+  -- Learned links join yours; one you already have (same room, same
+  -- command) is kept as it is.
+  for from, list in pairs(type(data.links) == "table" and data.links or {}) do
+    from = tonumber(from)
+    if from and type(list) == "table" then
+      map.links[from] = map.links[from] or {}
+      for _, l in ipairs(list) do
+        local dup = false
+        for _, mine in ipairs(map.links[from]) do
+          if mine.to == l.to and mine.command == l.command then dup = true end
+        end
+        if not dup and type(l) == "table" and tonumber(l.to) and type(l.command) == "string" then
+          table.insert(map.links[from], { to = tonumber(l.to), command = l.command,
+            kind = l.kind, boot = l.boot, learned_at = l.learned_at, fails = 0 })
+        end
+      end
+      if #map.links[from] == 0 then map.links[from] = nil end
+    end
+  end
+  changed()
+  save_map()
+  return name, added, merged
+end
+
+-- Every area as one shared file's data.
+function M.export_all()
+  local out = { format = "atlas-areas", version = 1, areas = {} }
+  for _, name in ipairs(M.areas()) do
+    out.areas[#out.areas + 1] = M.export_area(name)
+  end
+  return out
+end
+
+-- The mode `area` looks like it needs, and why. The player confirms it.
+function M.suggest_mode(area)
+  local a = map.areas[area]
+  if not a then return "fixed", "not seen yet" end
+  if a.obs.zero then return "dont_map", "the area reports no room ids" end
+  if a.obs.renamed > 0 then
+    return "per_boot", "rooms came back under other names; the area changes"
+  end
+  local count = 0
+  for _ in pairs(a.rooms) do count = count + 1 end
+  if count > GRID_MIN_ROOMS and all_single_steps(a) then
+    return "grid", "a large area of single grid steps"
+  end
+  return "fixed", "rooms stay the same"
 end
 
 function M.stats()
@@ -1004,6 +2856,12 @@ function M.on_load()
   if roominfo and roominfo.on_room_change then
     roominfo_callback_id = roominfo.on_room_change(on_roominfo_change)
   end
+  if roominfo and roominfo.on_room_contents then
+    contents_callback_id = roominfo.on_room_contents(on_contents)
+  end
+  if roominfo and roominfo.on_room_info then
+    frame_callback_id = roominfo.on_room_info(on_shared_frame)
+  end
 
   register_command()
 
@@ -1030,6 +2888,18 @@ function M.on_unload()
       roominfo.off_room_change(roominfo_callback_id)
     end
     roominfo_callback_id = nil
+  end
+  if contents_callback_id then
+    local roominfo = plugin.get("roominfo")
+    if roominfo and roominfo.off_room_contents then
+      roominfo.off_room_contents(contents_callback_id)
+    end
+    contents_callback_id = nil
+  end
+  if frame_callback_id then
+    local roominfo = plugin.get("roominfo")
+    if roominfo and roominfo.off_room_info then roominfo.off_room_info(frame_callback_id) end
+    frame_callback_id = nil
   end
 
   unregister_command()

@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="Unknown: Lone Shed",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[801]={["connections"]={},["exits"]={},["layer"]="default",["name"]="Lone Shed",["x"]=0,["y"]=0,},},["version"]=1,}
