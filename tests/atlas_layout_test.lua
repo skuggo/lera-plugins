@@ -455,5 +455,30 @@ do
   check("the_rest_is_laid_out_around_them", lp.rooms[300] and lp.rooms[300].submap == nil)
 end
 
+-- Places the shipped map gives (a shifting maze, Kyoto): false is the main
+-- map, a name a submap of its own; the rest is laid out around them.
+do
+  local maze = area("Lair")
+  room(maze, 900, "Gate", { d = 901 })
+  room(maze, 901, "Shimmering chamber", {})
+  room(maze, 902, "Shimmering chamber", {})
+  room(maze, 903, "Street", {})
+  local where = {
+    [901] = { "Shimmering chamber", 1, 1 }, [902] = { "Shimmering chamber", 3, 2 },
+    [903] = { false, 5, -4 },
+  }
+  layout.set_fixed_hook(function(id)
+    local w = where[id]
+    if w then return w[1], w[2], w[3], 0 end
+  end)
+  local lp = layout.build("Lair")
+  local a, b, c = lp.rooms[901], lp.rooms[902], lp.rooms[903]
+  check("a_named_place_goes_to_its_submap", a and a.submap == "Shimmering chamber" and a.x == 1 and a.y == 1)
+  check("rooms_of_one_submap_keep_their_offsets", b and b.submap == a.submap and b.x == 3 and b.y == 2)
+  check("a_false_place_is_on_the_main_map", c and c.submap == nil and c.x == 5 and c.y == -4)
+  check("the_way_in_is_laid_out_beside_them", lp.rooms[900] and lp.rooms[900].submap == nil)
+  layout.set_fixed_hook(nil)
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")

@@ -91,6 +91,13 @@ function M.new(prefix)
              creator = type(creator) == "string" and creator or nil }
   end
 
+  -- The wizard whose folder holds most of shipped area `name` ("Tuesdai"),
+  -- or nil for domain and core areas.
+  function L.area_owner(name)
+    local entry = index and index.areas[name]
+    return type(entry) == "table" and type(entry.owner) == "string" and entry.owner or nil
+  end
+
   -- Each guild's hall room, where 'guild' from a house lands (guild -> id).
   function L.guild_halls()
     local h = index and index.guild_halls
@@ -207,7 +214,14 @@ function M.new(prefix)
         standin = r.standin == true or nil,
         -- The number the game reports for it: every cell of a server the
         -- explorer counts as one room (the mages' astral plane) shares it.
-        shares = tonumber(r.shares) }
+        shares = tonumber(r.shares),
+        -- Where it lies when its ways cannot say (a shifting maze, Kyoto's
+        -- streets walked by facing): {map = submap or nil, x, y}.
+        place = type(r.place) == "table" and tonumber(r.place.x) and
+          { map = type(r.place.map) == "string" and r.place.map or nil,
+            x = tonumber(r.place.x), y = tonumber(r.place.y) or 0 } or nil,
+        -- When what is walked here goes stale: "boot", "reset" or "time".
+        changes = type(r.changes) == "string" and r.changes or nil }
     end
     -- A Hell cube room's exits by the way they go ("n", "d" ...), not by
     -- the room file's words, which mean another way every week.
