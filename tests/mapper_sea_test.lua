@@ -10,7 +10,8 @@ local function check(name, ok, detail)
   if not ok then failures = failures + 1 end
 end
 
-lera = { time = function() return 1000 end }
+local clock = 1000
+lera = { time = function() return clock end }
 local stored = nil
 store = { load = function() end, get = function() return stored end, set = function(d) stored = d end,
   save = function() end, path = function() return "/tmp" end }
@@ -100,10 +101,33 @@ mp.on_input("w")
 sea_room(1, { "w", "e" })
 check("non_moves_are_skipped", mp.current_room().id == east.id)
 
+-- A blocked move stays queued; the next real move must not take its place.
+mp.on_input("e")
+mp.on_line("A corrupted crab blocks your way!")
+mp.on_input("w")
+sea_room(1, { "e", "s" })
+check("a_blocked_move_is_not_taken_for_the_next", mp.current_room().id == start.id)
+
+-- A move sent long ago that never happened is dropped.
+mp.on_input("s")          -- refused with no line the mapper knows
+clock = clock + 30
+mp.on_input("e")
+sea_room(1, { "w", "e" })
+check("a_stale_move_is_dropped", mp.current_room().id == east.id)
+
 -- Back to the start: the same cell, not a new one.
 mp.on_input("w")
 sea_room(1, { "e", "s" })
 check("walking_back_finds_the_same_cell", mp.current_room().id == start.id)
+
+-- In a corridor both ways look alike: only the block line tells.
+mp.on_input("e"); sea_room(1, { "w", "e" })
+mp.on_input("e"); sea_room(1, { "w", "e" })
+mp.on_input("e")
+mp.on_line("A corrupted crab blocks your way!")
+mp.on_input("w"); sea_room(1, { "w", "e" })
+check("a_block_in_a_corridor_is_not_a_move", mp.current_room().id == east.id)
+mp.on_input("w"); sea_room(1, { "e", "s" })
 
 -- Through the portal to layer 2 and back again.
 mp.on_input("portal")
