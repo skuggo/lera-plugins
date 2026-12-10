@@ -543,6 +543,20 @@ do
   check("with_no_free_cell_the_letter_takes_a_half_step", st[1] == 0.5 and st[2] == 0)
 end
 
+-- An area letter sits just past the end of its line, whichever way the
+-- line runs, so it is never drawn on the line itself.
+do
+  local ok = true
+  for _, d in ipairs({ { 4, 0 }, { -4, 0 }, { 0, 2 }, { 0, -2 }, { 3, 2 }, { -3, -2 } }) do
+    local ex, ey = 10 + d[1], 10 + d[2]
+    local lx, ly = view.beyond(10, 10, ex, ey)
+    -- Further from the start than the line's end, along the same way.
+    local along = (lx - ex) * d[1] + (ly - ey) * 2 * d[2] * 2
+    if along <= 0 then ok = false end
+  end
+  check("a_letter_sits_past_its_line_end_every_way", ok)
+end
+
 -- A shop with stairs both ways: "^v" fills the box, the colour says shop.
 do
   room(11, "Cellar", { up = 1 })
