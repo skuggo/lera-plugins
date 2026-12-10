@@ -201,5 +201,9 @@ mp.save()
 local saved = stored and stored.rooms and stored.rooms["701"]
 check("the_seen_moment_is_saved", saved and saved.ways_at == 30000, saved and saved.ways_at)
 
+-- The library's Resets column: the shipped kind, else "never".
+check("area_changes_gives_the_shipped_kind", mp.area_changes("Maze") == "time"
+  and mp.area_changes("Sea") == "visit" and mp.area_changes("Nowhere") == nil)
+
 out(failures == 0 and "ALL PASS" or (failures .. " FAILED"))
 os.exit(failures == 0 and 0 or 1)

@@ -210,7 +210,7 @@ library.render(ui.rect(0, 0, 120, 20))
 local town_line
 for _, s in ipairs(written) do if s:find("^Town") then town_line = s end end
 check("library_line_shows_exits_left_but_no_rating", town_line
-  and town_line:find("%s1%s") and not town_line:find("Easy as Pie", 1, true)
+  and town_line:find("%s1%s") and town_line:find("never%s+fixed") and not town_line:find("Easy as Pie", 1, true)
   and not town_line:find("class", 1, true), town_line)
 
 -- Sorting and the map title's summary.
