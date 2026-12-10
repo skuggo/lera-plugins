@@ -405,6 +405,17 @@ end
 
 M.free_step = free_step
 
+-- The middle of the cell just past a line's end (ex, ey), going on the way
+-- the line from (ax, ay) runs. A row is about two columns tall, so the step
+-- is measured with rows doubled: one column sideways, half a row up or down.
+local function beyond(ax, ay, ex, ey)
+  local dx, dy = ex - ax, (ey - ay) * 2
+  local len = math.sqrt(dx * dx + dy * dy)
+  if len < 1e-6 then return ex + 1, ey end
+  return ex + dx / len * 1.2, ey + dy / len * 0.6
+end
+M.beyond = beyond
+
 local function draw_borders(rect, cam, l, m, area, submap, hover)
   local border, named = {}, {}
   local ids = {}
@@ -468,9 +479,10 @@ local function draw_borders(rect, cam, l, m, area, submap, hover)
         local ax, ay = M.project(cam, r.x, r.y, r.z)
         local ex, ey = M.project(cam, nx, ny, r.z)
         ui.line(rect, ax, ay, ex, ey, { color = colour, width = 1.5 })
+        local lx, ly = beyond(ax, ay, ex, ey)
         if legend then
-          label(rect, ex + 0.5, ey - 0.5, letter_of[other], { color = colour })
-          hits[#hits + 1] = { x = ex + 1, y = ey, area = other }
+          label(rect, lx - 0.5, ly - 0.5, letter_of[other], { color = colour })
+          hits[#hits + 1] = { x = lx, y = ly, area = other }
         end
         -- Each neighbour is named once a floor; its other exits keep their
         -- coloured line (pointing at one names it).
@@ -480,8 +492,12 @@ local function draw_borders(rect, cam, l, m, area, submap, hover)
         end
         if not near then
           named[#named + 1] = { area = other, x = nx, y = ny, z = r.z }
-          label(rect, ex + 0.5, ey - 0.5, area_names.label(m, other), { color = colour })
-          hits[#hits + 1] = { x = ex + 1, y = ey, area = other }
+          -- The name starts past the line's end: to its left when the
+          -- line points left, so the text never runs back over it.
+          local text = area_names.label(m, other)
+          local tx = lx < ex and lx - #text + 0.5 or lx - 0.5
+          label(rect, tx, ly - 0.5, text, { color = colour })
+          hits[#hits + 1] = { x = tx + #text / 2, y = ly, area = other }
         end
         hits[#hits + 1] = { x = ex, y = ey, area = other }
       end
