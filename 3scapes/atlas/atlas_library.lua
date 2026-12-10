@@ -411,8 +411,11 @@ local function age(seconds, last)
 end
 
 -- The columns of an area line, and the header row that names them.
-local ROW_FORMAT = "%-24s %4s %5s %5s %4s %6s  %s"
-local HEADER = { "Area", "Lvl", "Rooms", "Seen", "Left", "Visit", "Map" }
+local ROW_FORMAT = "%-24s %4s %5s %5s %4s %6s  %-9s %s"
+local HEADER = { "Area", "Lvl", "Rooms", "Seen", "Left", "Visit", "Resets", "Map" }
+-- The Resets column: when what you walk in an area stops holding.
+local RESETS = { visit = "per visit", boot = "reboot", reset = "on reset", time = "timer",
+  changes = "changes" }
 
 -- One line per area under a header row: name, a wizard's level (shipped
 -- map), rooms, share explored, exits left, last visit, whether the map is
@@ -424,6 +427,7 @@ function M.render(rect)
   if type(rect.x) == "function" then x, y, w, h = rect:x(), rect:y(), rect:w(), rect:h()
   else x, y, w, h = rect.x, rect.y, rect.w, rect.h end
   shown_rows = {}
+  local m = mapper()
   local now = lera.time()
   local wiz = rating.is_wizard()
   for _, e in ipairs(M.entries(query)) do
@@ -432,7 +436,8 @@ function M.render(rect)
       (e.display or area_names.plain(e.name)):sub(1, 24),
       wiz and e.level and ("L" .. e.level) or "", e.rooms,
       math.floor(e.explored * 100 + 0.5) .. "%", e.left,
-      age(now - e.last_seen, e.last_seen), e.mode)
+      age(now - e.last_seen, e.last_seen),
+      RESETS[m and m.area_changes and m.area_changes(e.name) or ""] or "never", e.mode)
     if e.notes then line = line .. "  " .. e.notes end
     for i, sub in ipairs(e.submaps) do
       shown_rows[#shown_rows + 1] = { name = e.name, submap = e.submap_keys[i],
@@ -440,7 +445,6 @@ function M.render(rect)
     end
     shown_rows[#shown_rows - #e.submaps].text = line
   end
-  local m = mapper()
   local found = query and m and m.search_rooms and m.search_rooms(query) or {}
   if #found > 0 then
     shown_rows[#shown_rows + 1] = { text = "Rooms matching '" .. query .. "':" }
@@ -454,7 +458,7 @@ function M.render(rect)
     end
   end
   local header = string.format(ROW_FORMAT, HEADER[1], wiz and HEADER[2] or "", HEADER[3],
-    HEADER[4], HEADER[5], HEADER[6], HEADER[7])
+    HEADER[4], HEADER[5], HEADER[6], HEADER[7], HEADER[8])
   ui.text(ui.rect(x, y, w, 1), header:sub(1, w))
   -- Row i of the list sits on pane row i, under the header.
   visible = math.max(1, h - 1)
