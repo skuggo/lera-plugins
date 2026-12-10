@@ -625,10 +625,12 @@ compute_once = function(name, m, area, fresh)
     table.sort(all)
     for _, id in ipairs(all) do
       local sub, x, y, z, entrance = fixed_hook(id)
-      if sub and hand_of(area, id) == nil and not occ[key(sub, x, y, z)] then
-        if not l.submaps[sub] then new_submap(l, area, sub, id, nil) end
+      -- sub false: a place on the main map.
+      if sub == false then sub = nil elseif sub == nil then x = nil end
+      if x and hand_of(area, id) == nil and not occ[key(sub, x, y, z)] then
+        if sub and not l.submaps[sub] then new_submap(l, area, sub, id, nil) end
         place(l, occ, id, sub, x, y, z)
-        if entrance then l.submaps[sub].entrance = id end
+        if sub and entrance then l.submaps[sub].entrance = id end
       end
     end
   end
