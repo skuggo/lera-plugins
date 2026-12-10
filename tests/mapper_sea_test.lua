@@ -190,6 +190,30 @@ mp.on_input("e")
 sea_room(3, { "w" })
 check("and_the_map_grows_from_there", mp.current_room() and mp.current_room().id ~= here.id)
 
+-- Following someone: you send nothing; the leader's leave line says where.
+local function follow_case(label)
+  last_sig, last_ident = nil, nil
+  ri.room_id, ri.room = nil, nil
+  mp = fresh(nil)
+  enter(DOCK, "A swirling Sea of Chaos", "The Sea of Chaos", { "enter" }, {})
+  mp.on_line("Skuggis leaves enter.")
+  sea_room(1, { "e", "s" })
+  local f0 = mp.current_room()
+  mp.on_line("Bosse leaves following Skuggis.")
+  mp.on_line("Skuggis leaves east.")
+  sea_room(1, { "w", "e" })
+  local f1 = mp.current_room()
+  check(label .. "_a_follower_moves_with_the_leader", f1 and f0 and f1.id ~= f0.id
+    and f1.connections.w == f0.id, table.concat(mp.sea_trace(), " | "))
+  mp.on_line("Skuggis leaves east.")
+  sea_room(1, { "w", "e" })
+  mp.on_line("Skuggis leaves west.")
+  sea_room(1, { "w", "e" })
+  check(label .. "_and_back_onto_the_same_room", mp.current_room().id == f1.id)
+  check(label .. "_the_first_room_keeps_its_exits", mp.get_room(f0.id).connections.s ~= nil)
+end
+follow_case("in_order")
+
 -- Room.Info after the entry (or a frame that lags a room): the same map.
 late = true
 last_sig, last_ident = nil, nil
@@ -210,6 +234,7 @@ check("late_frames_walk_back", mp.current_room().id == l1.id)
 mp.on_input("portal"); sea_room(2, { "portal", "n" })
 local l2 = mp.current_room()
 check("late_frames_follow_a_portal", l2 and l2.area == "Sea of Chaos: layer 2", l2 and l2.area)
+follow_case("late")
 check("no_false_lost_in_late_order", (function()
   for _, t in ipairs(mp.sea_trace()) do if t:find("lost") then return false end end
   return true end)(), table.concat(mp.sea_trace(), " | "))
