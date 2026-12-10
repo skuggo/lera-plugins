@@ -127,6 +127,23 @@ mp.on_input("e")
 sea_room(1, { "w", "e" })
 check("a_stale_move_is_dropped", mp.current_room().id == east.id)
 
+-- A typo's "What?" must not cost the move typed after it.
+mp.on_input("e")
+mp.on_line("What?")
+sea_room(1, { "w", "e" })
+check("a_typo_does_not_drop_the_next_move", mp.current_room().id == east2.id,
+  table.concat(mp.sea_trace(), " | "))
+-- A direction with no exit here is what "What?" answers.
+mp.on_input("n")
+mp.on_line("What?")
+mp.on_input("w")
+sea_room(1, { "w", "e" })
+check("what_drops_the_move_that_has_no_exit", mp.current_room().id == east.id)
+mp.on_input("w")
+sea_room(1, { "e", "s" })
+mp.on_input("e")
+sea_room(1, { "w", "e" })
+
 -- Back to the start: the same cell, not a new one.
 mp.on_input("w")
 sea_room(1, { "e", "s" })
