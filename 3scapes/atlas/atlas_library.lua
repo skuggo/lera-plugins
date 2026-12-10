@@ -410,16 +410,98 @@ local function age(seconds, last)
   return math.floor(seconds / 86400) .. "d"
 end
 
--- The columns of an area line, and the header row that names them.
-local ROW_FORMAT = "%-24s %4s %5s %5s %4s %6s  %-9s %s"
-local HEADER = { "Area", "Lvl", "Rooms", "Seen", "Left", "Visit", "Resets", "Map" }
 -- The Resets column: when what you walk in an area stops holding.
 local RESETS = { visit = "per visit", boot = "reboot", reset = "on reset", time = "timer",
   changes = "changes" }
 
+-- Colours (SGR codes) for the list.
+local SGR = { header = "1;4", dim = "90", name = "97", sub = "36", green = "32",
+  yellow = "33", cyan = "96", magenta = "35", match = "1" }
+
+local function paint(code, text)
+  return code and ("\27[" .. code .. "m" .. text .. "\27[0m") or text
+end
+
+-- `text` cut or padded to `n` cells (UTF-8 aware), right-aligned with `right`.
+local function fit(text, n, right)
+  local out, used = {}, 0
+  for ch in tostring(text):gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+    if used >= n then break end
+    out[#out + 1] = ch
+    used = used + 1
+  end
+  local pad = string.rep(" ", n - used)
+  return right and (pad .. table.concat(out)) or (table.concat(out) .. pad)
+end
+
+-- How full an area is explored, as a colour.
+local function seen_colour(share)
+  if share >= 0.995 then return SGR.green end
+  if share >= 0.5 then return SGR.cyan end
+  if share > 0 then return SGR.yellow end
+  return SGR.dim
+end
+
+-- One row from its cells { text, width, right, colour }: the plain text
+-- (for clicks and tests) and the coloured one.
+local function row_of(cells)
+  local plain, ansi = {}, {}
+  for i, c in ipairs(cells) do
+    local t = c.width and fit(c.text, c.width, c.right) or tostring(c.text)
+    plain[i], ansi[i] = t, paint(c.colour, t)
+  end
+  return table.concat(plain, " "), table.concat(ansi, " ")
+end
+
+-- The cells of area `e`'s line, its name `nw` cells wide.
+local function area_cells(m, e, nw, wiz, now)
+  local kind = m and m.area_changes and m.area_changes(e.name)
+  local walked = e.last_seen and e.last_seen > 0
+  local share = math.floor(e.explored * 100 + 0.5)
+  local cells = { { text = e.display or area_names.plain(e.name), width = nw,
+    colour = walked and SGR.name or SGR.dim } }
+  if wiz then cells[#cells + 1] = { text = e.level and ("L" .. e.level) or "", width = 4, right = true } end
+  cells[#cells + 1] = { text = e.rooms, width = 5, right = true }
+  cells[#cells + 1] = { text = share .. "%", width = 5, right = true,
+    colour = seen_colour(e.explored) }
+  cells[#cells + 1] = { text = e.left, width = 4, right = true,
+    colour = e.left == 0 and SGR.green or nil }
+  cells[#cells + 1] = { text = age(now - (e.last_seen or 0), e.last_seen), width = 6,
+    right = true, colour = not walked and SGR.dim or (now - e.last_seen < 3600 and SGR.cyan) or nil }
+  cells[#cells + 1] = { text = " " .. (RESETS[kind or ""] or "never"), width = 10,
+    colour = not kind and SGR.dim or kind == "visit" and SGR.magenta or SGR.yellow }
+  cells[#cells + 1] = { text = e.mode, width = 6, colour = SGR.dim }
+  if e.notes then cells[#cells + 1] = { text = " " .. e.notes } end
+  return cells
+end
+
+-- The header row over area lines with names `nw` cells wide.
+local function header_of(nw, wiz)
+  local cells = { { text = "Area", width = nw } }
+  if wiz then cells[#cells + 1] = { text = "Lvl", width = 4, right = true } end
+  for _, c in ipairs({ { "Rooms", 5, true }, { "Seen", 5, true }, { "Left", 4, true },
+      { "Visit", 6, true }, { " Resets", 10 }, { "Map", 6 } }) do
+    cells[#cells + 1] = { text = c[1], width = c[2], right = c[3] }
+  end
+  local plain = row_of(cells)
+  return plain, paint(SGR.header, plain)
+end
+
+-- The name column's width: the longest name, between 16 cells and what the
+-- popup leaves beside the other columns.
+local function name_width(entries, w, wiz)
+  local rest = (wiz and 5 or 0) + 6 + 6 + 5 + 7 + 11 + 7
+  local longest = 4
+  for _, e in ipairs(entries) do
+    local n = #(e.display or area_names.plain(e.name)):gsub("[\128-\191]", "")
+    if n > longest then longest = n end
+  end
+  return math.max(16, math.min(longest, w - rest))
+end
+
 -- One line per area under a header row: name, a wizard's level (shipped
--- map), rooms, share explored, exits left, last visit, whether the map is
--- fixed or still mapping, and notes; submaps indented under their area.
+-- map), rooms, share explored, exits left, last visit, when it resets,
+-- how the map is kept, and notes; submaps indented under their area.
 -- With a search, the rooms whose name, note, description or monsters seen
 -- match follow. `rect` is the popup's inside: the popup draws the frame.
 function M.render(rect)
@@ -430,43 +512,51 @@ function M.render(rect)
   local m = mapper()
   local now = lera.time()
   local wiz = rating.is_wizard()
-  for _, e in ipairs(M.entries(query)) do
-    shown_rows[#shown_rows + 1] = { name = e.name }
-    local line = string.format(ROW_FORMAT,
-      (e.display or area_names.plain(e.name)):sub(1, 24),
-      wiz and e.level and ("L" .. e.level) or "", e.rooms,
-      math.floor(e.explored * 100 + 0.5) .. "%", e.left,
-      age(now - e.last_seen, e.last_seen),
-      RESETS[m and m.area_changes and m.area_changes(e.name) or ""] or "never", e.mode)
-    if e.notes then line = line .. "  " .. e.notes end
+  local entries = M.entries(query)
+  local nw = name_width(entries, w, wiz)
+  for _, e in ipairs(entries) do
+    local text, ansi = row_of(area_cells(m, e, nw, wiz, now))
+    shown_rows[#shown_rows + 1] = { name = e.name, text = text, ansi = ansi }
     for i, sub in ipairs(e.submaps) do
+      local t = "    > " .. sub
       shown_rows[#shown_rows + 1] = { name = e.name, submap = e.submap_keys[i],
-        text = "    > " .. sub }
+        text = t, ansi = paint(SGR.sub, t) }
     end
-    shown_rows[#shown_rows - #e.submaps].text = line
   end
   local found = query and m and m.search_rooms and m.search_rooms(query) or {}
   if #found > 0 then
-    shown_rows[#shown_rows + 1] = { text = "Rooms matching '" .. query .. "':" }
+    local t = "Rooms matching '" .. query .. "':"
+    shown_rows[#shown_rows + 1] = { text = t, ansi = paint(SGR.match, t) }
     for i = 1, math.min(#found, ROOMS_SHOWN) do
       local f = found[i]
       shown_rows[#shown_rows + 1] = { room = f.id,
         text = string.format("  %s (%s): %s", f.name or "?", f.area or "Ungrouped", f.why) }
     end
     if #found > ROOMS_SHOWN then
-      shown_rows[#shown_rows + 1] = { text = "  ... " .. (#found - ROOMS_SHOWN) .. " more" }
+      local more = "  ... " .. (#found - ROOMS_SHOWN) .. " more"
+      shown_rows[#shown_rows + 1] = { text = more, ansi = paint(SGR.dim, more) }
     end
   end
-  local header = string.format(ROW_FORMAT, HEADER[1], wiz and HEADER[2] or "", HEADER[3],
-    HEADER[4], HEADER[5], HEADER[6], HEADER[7], HEADER[8])
-  ui.text(ui.rect(x, y, w, 1), header:sub(1, w))
+  local header, header_ansi = header_of(nw, wiz)
+  M.draw_row(ui.rect(x, y, w, 1), header, header_ansi)
   -- Row i of the list sits on pane row i, under the header.
   visible = math.max(1, h - 1)
   offset = math.max(0, math.min(offset, #shown_rows - visible))
   for i = 1, visible do
     local row = shown_rows[offset + i]
     if not row then break end
-    ui.text(ui.rect(x, y + i, w, 1), row.text:sub(1, w))
+    M.draw_row(ui.rect(x, y + i, w, 1), row.text, row.ansi)
+  end
+end
+
+-- One row, coloured where the client draws ANSI (it stops at the rect's
+-- edge), else plain and cut to the rect.
+function M.draw_row(r, text, ansi)
+  if ansi and ui.text_ansi then
+    ui.text_ansi(r, ansi)
+  else
+    local w = type(r.w) == "function" and r:w() or r.w
+    ui.text(r, w and text:sub(1, w) or text)
   end
 end
 
