@@ -225,6 +225,21 @@ check("the_library_is_coloured", head and head:find("\27[1;4m", 1, true)
   and town_ansi and town_ansi:find("\27[96m  67%", 1, true),
   tostring(head) .. " | " .. tostring(town_ansi))
 
+-- An area known only from the shipped map reads "unwalked" under Map.
+do
+  local real_areas = fake_mapper.areas
+  fake_mapper.areas = function() return { "Faraway", "Town" } end
+  fake_mapper.has_own_area = function(n) return n ~= "Faraway" end
+  fake_mapper.shipped_room_count = function(n) return n == "Faraway" and 7 or nil end
+  local lines = {}
+  ui.text = function(_, t) lines[#lines + 1] = t end
+  library.render(ui.rect(0, 0, 120, 20))
+  local far
+  for _, t in ipairs(lines) do if t:find("^Faraway") then far = t end end
+  check("an_unwalked_area_says_unwalked", far and far:find("never%s+unwalked"), far)
+  fake_mapper.areas, fake_mapper.has_own_area, fake_mapper.shipped_room_count = real_areas, nil, nil
+end
+
 -- Sorting and the map title's summary.
 areas.Abyss = { name = "Abyss", rooms = {}, mode = "fixed", submaps = {}, last_seen = 9999,
   rating = { words = "Dangerous" } }
