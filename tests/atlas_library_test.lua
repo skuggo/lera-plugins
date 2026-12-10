@@ -128,7 +128,7 @@ stubs.clear()
 library.render(ui.rect(0, 0, 60, 12))
 local row = nil
 for i, r in ipairs(library.rows()) do if r.name == "Mirkwood" then row = i end end
--- Row i is drawn on pane row i, just under the border.
+-- Row i is drawn on pane row i, just under the header.
 library.on_pointer({ kind = "down", button = "left", x = 3, y = row })
 library.on_pointer({ kind = "up", button = "left", x = 3, y = row })
 check("clicking_a_row_picks_its_area", (atlas.showing()) == "Mirkwood")
@@ -144,9 +144,9 @@ check("clicking_a_submap_row_opens_the_submap", a_shown == "Haugheim" and s_show
 
 -- A list longer than the popup scrolls.
 stubs.clear()
-library.render(ui.rect(0, 0, 60, 4))   -- room for two rows
+library.render(ui.rect(0, 0, 60, 3))   -- a header and two rows
 library.scroll(1)
-library.render(ui.rect(0, 0, 60, 4))
+library.render(ui.rect(0, 0, 60, 3))
 library.on_pointer({ kind = "down", button = "left", x = 3, y = 1 })
 library.on_pointer({ kind = "up", button = "left", x = 3, y = 1 })
 check("a_scrolled_library_clicks_the_row_it_shows", (atlas.showing()) == "Haugheim"

@@ -403,28 +403,36 @@ function M.rows()
   return shown_rows
 end
 
-local function age(seconds)
+local function age(seconds, last)
+  if not last or last <= 0 then return "never" end
   if seconds < 3600 then return math.floor(seconds / 60) .. "m" end
   if seconds < 86400 then return math.floor(seconds / 3600) .. "h" end
   return math.floor(seconds / 86400) .. "d"
 end
 
--- One line per area: name, a wizard's level (shipped map), rooms, explored
--- and exits left, last visit, mode and notes; submaps indented under their area. With a search, the
--- rooms whose name, note, description or monsters seen match follow.
+-- The columns of an area line, and the header row that names them.
+local ROW_FORMAT = "%-24s %4s %5s %5s %4s %6s  %s"
+local HEADER = { "Area", "Lvl", "Rooms", "Seen", "Left", "Visit", "Map" }
+
+-- One line per area under a header row: name, a wizard's level (shipped
+-- map), rooms, share explored, exits left, last visit, whether the map is
+-- fixed or still mapping, and notes; submaps indented under their area.
+-- With a search, the rooms whose name, note, description or monsters seen
+-- match follow. `rect` is the popup's inside: the popup draws the frame.
 function M.render(rect)
   local x, y, w, h
   if type(rect.x) == "function" then x, y, w, h = rect:x(), rect:y(), rect:w(), rect:h()
   else x, y, w, h = rect.x, rect.y, rect.w, rect.h end
-  ui.box(rect, "single", query and ("Atlas library: " .. query) or "Atlas library")
   shown_rows = {}
   local now = lera.time()
   local wiz = rating.is_wizard()
   for _, e in ipairs(M.entries(query)) do
     shown_rows[#shown_rows + 1] = { name = e.name }
-    local line = string.format("%-24s %4s %5d rooms %3d%% %3d left  %4s  %s",
-      (e.display or area_names.plain(e.name)):sub(1, 24), wiz and e.level and ("L" .. e.level) or "", e.rooms,
-      math.floor(e.explored * 100 + 0.5), e.left, age(now - e.last_seen), e.mode)
+    local line = string.format(ROW_FORMAT,
+      (e.display or area_names.plain(e.name)):sub(1, 24),
+      wiz and e.level and ("L" .. e.level) or "", e.rooms,
+      math.floor(e.explored * 100 + 0.5) .. "%", e.left,
+      age(now - e.last_seen, e.last_seen), e.mode)
     if e.notes then line = line .. "  " .. e.notes end
     for i, sub in ipairs(e.submaps) do
       shown_rows[#shown_rows + 1] = { name = e.name, submap = e.submap_keys[i],
@@ -445,12 +453,16 @@ function M.render(rect)
       shown_rows[#shown_rows + 1] = { text = "  ... " .. (#found - ROOMS_SHOWN) .. " more" }
     end
   end
-  visible = math.max(1, h - 2)
+  local header = string.format(ROW_FORMAT, HEADER[1], wiz and HEADER[2] or "", HEADER[3],
+    HEADER[4], HEADER[5], HEADER[6], HEADER[7])
+  ui.text(ui.rect(x, y, w, 1), header:sub(1, w))
+  -- Row i of the list sits on pane row i, under the header.
+  visible = math.max(1, h - 1)
   offset = math.max(0, math.min(offset, #shown_rows - visible))
   for i = 1, visible do
     local row = shown_rows[offset + i]
     if not row then break end
-    ui.text(ui.rect(x + 1, y + i, w - 2, 1), row.text:sub(1, w - 2))
+    ui.text(ui.rect(x, y + i, w, 1), row.text:sub(1, w))
   end
 end
 
