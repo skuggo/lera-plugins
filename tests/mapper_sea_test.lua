@@ -1,0 +1,158 @@
+-- The Sea of Chaos: every room shares one game number, so the mapper places
+-- its rooms by dead reckoning from the directions sent, one area per layer,
+-- afresh each run, and keeps none of it.
+package.path = "3scapes/?.lua;3scapes/atlas/?.lua;generic/?.lua;tests/?.lua;" .. package.path
+
+local failures = 0
+local out = print
+local function check(name, ok, detail)
+  out("CASE " .. name .. ": " .. (ok and "PASS" or ("FAIL" .. (detail and (" - " .. tostring(detail)) or ""))))
+  if not ok then failures = failures + 1 end
+end
+
+lera = { time = function() return 1000 end }
+local stored = nil
+store = { load = function() end, get = function() return stored end, set = function(d) stored = d end,
+  save = function() end, path = function() return "/tmp" end }
+local ri = { room = nil, room_id = nil, area = nil, exits = {}, dest = {} }
+local change_cbs, contents_cbs = {}, {}
+local fake_roominfo = {
+  room = function() return ri.room end,
+  room_id = function() return ri.room_id end,
+  area = function() return ri.area end,
+  exits = function() return ri.exits end,
+  exit_destinations = function() return ri.dest end,
+  is_synced = function() return ri.room_id ~= nil end,
+  monsters = function() return {} end,
+  on_room_change = function(fn) change_cbs[#change_cbs + 1] = fn; return #change_cbs end,
+  off_room_change = function() return true end,
+  on_room_contents = function(fn) contents_cbs[#contents_cbs + 1] = fn; return #contents_cbs end,
+  off_room_contents = function() return true end,
+}
+plugin = { get = function(name) if name == "roominfo" then return fake_roominfo end end }
+ui = { box = function() end, rect = function(x, y, w, h) return { x = x, y = y, w = w, h = h } end,
+  text = function() end }
+local real_require = require
+require = function(name)
+  if name == "command" then return { register = function() return 1 end, unregister = function() return true end } end
+  return real_require(name)
+end
+print = function() end
+
+local SEA_NUM = 4242
+local DOCK = 266
+
+local function fresh(saved)
+  package.loaded["mapper"] = nil
+  stored = saved
+  change_cbs, contents_cbs = {}, {}
+  local mp = require("mapper")
+  mp.on_load()
+  return mp
+end
+
+-- Enter a room the way the game does: Room.Info (skipped when it looks the
+-- same as the last one), then Room.Contents marked as an entry.
+local last_sig = nil
+local function enter(id, name, area, exits, dest)
+  local sig = id .. "|" .. name .. "|" .. table.concat(exits or {}, ",")
+  ri.room_id, ri.room, ri.area, ri.exits, ri.dest = id, name, area, exits or {}, dest or {}
+  if sig ~= last_sig then
+    for _, fn in ipairs(change_cbs) do fn(name, nil) end
+  end
+  last_sig = sig
+  for _, fn in ipairs(contents_cbs) do fn({ entry = true }) end
+end
+
+local function sea_room(layer, exits)
+  enter(SEA_NUM, "Layer " .. layer .. " of the Sea of Chaos", "The Sea of Chaos", exits,
+    {})
+end
+
+local function count(t) local n = 0 for _ in pairs(t or {}) do n = n + 1 end return n end
+
+local mp = fresh(nil)
+enter(DOCK, "A swirling Sea of Chaos", "The Sea of Chaos", { "enter" }, {})
+mp.on_input("enter")
+sea_room(1, { "e", "s" })
+local start = mp.current_room()
+check("entering_the_sea_places_you", start ~= nil and mp.is_sea_cell(start.id))
+check("on_a_layer_area", start and start.area == "Sea of Chaos: layer 1", start and start.area)
+check("never_linked_to_the_dock", count(mp.get_room(DOCK).connections) == 0)
+
+mp.on_input("e")
+sea_room(1, { "w", "e" })
+local east = mp.current_room()
+check("a_move_makes_a_new_cell", east and east.id ~= start.id)
+check("linked_back_the_way_you_came", east and east.connections.w == start.id)
+check("and_forward_from_the_start", mp.get_room(start.id).connections.e == east.id)
+
+-- Same name and same exits: the game skips Room.Info, the entry still counts.
+mp.on_input("e")
+sea_room(1, { "w", "e" })
+local east2 = mp.current_room()
+check("a_lookalike_room_is_still_a_move", east2 and east2.id ~= east.id
+  and east2.connections.w == east.id)
+
+-- A command that is not an exit of the room moved you nowhere.
+mp.on_input("kill crab")
+mp.on_input("w")
+sea_room(1, { "w", "e" })
+check("non_moves_are_skipped", mp.current_room().id == east.id)
+
+-- Back to the start: the same cell, not a new one.
+mp.on_input("w")
+sea_room(1, { "e", "s" })
+check("walking_back_finds_the_same_cell", mp.current_room().id == start.id)
+
+-- Through the portal to layer 2 and back again.
+mp.on_input("portal")
+sea_room(2, { "n" })
+local up = mp.current_room()
+check("a_portal_starts_the_next_layer", up and up.area == "Sea of Chaos: layer 2", up and up.area)
+mp.on_input("n")
+sea_room(2, { "s", "portal" })
+mp.on_input("s")
+sea_room(2, { "n" })
+mp.on_input("portal")
+sea_room(1, { "e", "s" })
+check("the_portal_back_lands_where_you_left", mp.current_room().id == start.id)
+
+-- Out of the sea: the dock is placed by its own number, unlinked to cells.
+enter(DOCK, "A swirling Sea of Chaos", "The Sea of Chaos", { "enter" }, {})
+check("leaving_returns_to_real_rooms", mp.current_room().id == DOCK)
+check("the_dock_keeps_no_sea_link", count(mp.get_room(DOCK).connections) == 0)
+
+-- A new run starts afresh.
+mp.on_input("enter")
+sea_room(1, { "n" })
+check("a_new_run_forgets_the_old_one", mp.get_room(east.id) == nil
+  and mp.current_room().id == start.id)
+
+-- A move with no direction sent (a flee): lost, the layer starts again.
+mp.on_input("n")
+sea_room(1, { "s" })
+local north = mp.current_room().id
+sea_room(1, { "w", "n", "e" })
+check("lost_restarts_the_layer", mp.get_room(north) == nil and mp.current_room() ~= nil)
+
+-- Nothing of the sea survives a reload (made from outside the sea).
+enter(DOCK, "A swirling Sea of Chaos", "The Sea of Chaos", { "enter" }, {})
+mp.on_unload()
+check("the_save_held_sea_cells", stored ~= nil)
+mp = fresh(stored)
+check("no_sea_cell_is_kept", mp.get_room(start.id) == nil)
+check("no_layer_area_is_kept", mp.get_area("Sea of Chaos: layer 1") == nil)
+
+-- Loaded while standing in the sea: the run starts where you stand.
+ri.room_id, ri.room, ri.area, ri.exits = SEA_NUM, "Layer 3 of the Sea of Chaos", "The Sea of Chaos", { "e" }
+mp = fresh(nil)
+local here = mp.current_room()
+check("loading_in_the_sea_places_you", here ~= nil and here.area == "Sea of Chaos: layer 3")
+last_sig = nil
+mp.on_input("e")
+sea_room(3, { "w" })
+check("and_the_map_grows_from_there", mp.current_room() and mp.current_room().id ~= here.id)
+
+out(failures == 0 and "ALL PASS" or (failures .. " FAILURES"))
+os.exit(failures == 0 and 0 or 1)

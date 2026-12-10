@@ -140,6 +140,10 @@ end
 -- process_room's is_ignored check below for why mapping such an area
 -- corrupts the rest of the map. Ships with one entry covering the Chaos Sea.
 local ignore_patterns = { "of the sea of chaos" }
+-- True while the sea tracker places one of its own cells (see sea_step).
+local sea_placing = false
+-- The area each Sea of Chaos layer is drawn under: "Sea of Chaos: layer 2".
+local SEA_AREA_PREFIX = "Sea of Chaos: layer "
 
 --------------------------------------------------------------------------------
 -- Direction mappings
@@ -494,6 +498,12 @@ load_from = function(data)
         room.connections[dir] = nil
       end
     end
+  end
+
+  -- A sea's layers are only ever this run's: their rooms went with the
+  -- purge above, and the empty areas go too.
+  for name in pairs(map.areas) do
+    if name:sub(1, #SEA_AREA_PREFIX) == SEA_AREA_PREFIX then map.areas[name] = nil end
   end
 
   split_saved_generic()
@@ -878,7 +888,7 @@ local function process_room(rid, name, exits, destinations, area)
   -- positioning anchor: leaving current_room_id pointing into an unmappable
   -- area is what makes the first real room entered on the way out position
   -- itself relative to a node that is not a room.
-  if M.is_ignored(name) then
+  if M.is_ignored(name) and not sea_placing then
     map.current_room_id = nil
     return
   end
@@ -1208,8 +1218,145 @@ local function text_on_input(command)
   text_fresh = LOOKS[command] == true
 end
 
+--------------------------------------------------------------------------------
+-- The Sea of Chaos, by dead reckoning
+--------------------------------------------------------------------------------
+-- Every room of the sea reports one shared number (explorer_d cuts a virtual
+-- room's path at its ':'), so the sea cannot be mapped by number. It is a
+-- grid, though: each move's direction says where you are. Each run is drawn
+-- afresh on cells of its own (ids from SEA_BASE up, never a game number),
+-- one area per layer, and nothing of it is kept: load_map purges it.
+-- Room.Info is skipped when two sea rooms look alike, so moves are counted
+-- on Room.Contents, which the game marks on every room entry.
+local SEA_BASE = 9e12
+local sea_offsets = {
+  n = { 0, -1, 0 }, s = { 0, 1, 0 }, e = { 1, 0, 0 }, w = { -1, 0, 0 },
+  ne = { 1, -1, 0 }, nw = { -1, -1, 0 }, se = { 1, 1, 0 }, sw = { -1, 1, 0 },
+  u = { 0, 0, 1 }, d = { 0, 0, -1 }, up = { 0, 0, 1 }, down = { 0, 0, -1 },
+}
+local sea = nil        -- { layer, pos = {x, y, z}, cell, exits, arrive = {} }
+local sea_moves = {}   -- direction commands sent since the last sea room
+
+local function sea_dir(c)
+  local d = normalize_dir(c)
+  if d == "up" then d = "u" elseif d == "down" then d = "d" end
+  return d
+end
+
+local function sea_layer_of(name)
+  if not M.is_ignored(name) then return nil end
+  return tonumber(tostring(name):match("[Ll]ayer%s+(%d+)")) or 0
+end
+
+local function sea_id(layer, x, y, z)
+  return SEA_BASE + layer * 1e8 + (z + 50) * 1e6 + (y + 500) * 1e3 + (x + 500)
+end
+
+-- Note a sent command that may move you in the sea.
+local function sea_note(c)
+  if sea_offsets[sea_dir(c)] then
+    sea_moves[#sea_moves + 1] = sea_dir(c)
+    if #sea_moves > 40 then table.remove(sea_moves, 1) end
+  end
+end
+
+-- Drop the rooms of one layer's area, or of every layer when `layer` is nil.
+local function sea_clear(layer)
+  for name, a in pairs(map.areas) do
+    if name:sub(1, #SEA_AREA_PREFIX) == SEA_AREA_PREFIX
+        and (layer == nil or name == SEA_AREA_PREFIX .. layer) then
+      local ids = {}
+      for id in pairs(a.rooms or {}) do ids[id] = true end
+      if next(ids) then forget_rooms(a, ids) end
+    end
+  end
+end
+
+-- The direction just walked from the cell you were in: the oldest queued
+-- command that is one of its exits. Commands before it moved you nowhere.
+local function sea_walked()
+  local have = {}
+  for _, d in ipairs(sea and sea.exits or {}) do have[sea_dir(d)] = true end
+  while #sea_moves > 0 do
+    local d = table.remove(sea_moves, 1)
+    if have[d] then return d end
+  end
+end
+
+-- Put you on the cell at sea.pos and record it, with an exit to each
+-- neighbouring cell (drawn unvisited until walked).
+local function sea_place(name, exits)
+  local p, layer = sea.pos, sea.layer
+  local id = sea_id(layer, p[1], p[2], p[3])
+  local dests = {}
+  for _, d in ipairs(exits) do
+    local o = sea_offsets[sea_dir(d)]
+    if o then dests[d] = sea_id(layer, p[1] + o[1], p[2] + o[2], p[3] + o[3]) end
+  end
+  sea_placing = true
+  local ok, err = pcall(process_room, id, name, exits, dests, SEA_AREA_PREFIX .. layer)
+  sea_placing = false
+  if not ok then error(err, 0) end
+  sea.cell, sea.exits = id, exits
+end
+
+-- Every room entry in the sea (`start`: the mapper just loaded there).
+local function sea_step(name, exits, start)
+  local layer = sea_layer_of(name)
+  local in_sea = sea and map.current_room_id == sea.cell
+  if not in_sea then
+    -- A new run: from the dock, or loaded while already in the sea. The
+    -- room you came from is no room of this sea; never link to it.
+    sea_clear(nil)
+    sea = { layer = layer, pos = { 0, 0, 0 }, arrive = {} }
+    sea_moves = {}
+    map.current_room_id = nil
+  elseif layer ~= sea.layer then
+    -- Through a portal: where it lands, if this run used it before.
+    local key = sea.layer .. ">" .. layer
+    local back = layer .. ">" .. sea.layer
+    local from = { sea.pos[1], sea.pos[2], sea.pos[3] }
+    local land = sea.arrive[key]
+    if not land then
+      sea_clear(layer)
+      land = { 0, 0, 0 }
+    end
+    sea.arrive[key], sea.arrive[back] = land, from
+    sea.layer, sea.pos = layer, { land[1], land[2], land[3] }
+    sea_moves = {}
+  elseif not start then
+    local d = sea_walked()
+    local o = d and sea_offsets[d]
+    if not o then
+      -- Moved without a direction we sent (a flee, a push): lost. Start
+      -- this layer afresh where you are.
+      sea_clear(layer)
+      sea.pos = { 0, 0, 0 }
+      map.current_room_id = nil
+    else
+      sea.pos = { sea.pos[1] + o[1], sea.pos[2] + o[2], sea.pos[3] + o[3] }
+    end
+  end
+  sea_place(name, exits)
+end
+
+-- Whether room `id` is one of the sea tracker's cells.
+function M.is_sea_cell(id)
+  return type(id) == "number" and id >= SEA_BASE
+end
+
+-- Room.Contents marked as an entry: a move, which in the sea is placed here.
+local function sea_on_entry(info)
+  if type(info) ~= "table" or not info.entry then return end
+  local roominfo = plugin.get("roominfo")
+  local name = roominfo and roominfo.room and roominfo.room()
+  if not sea_layer_of(name) then return end
+  sea_step(name, roominfo.exits and roominfo.exits() or {})
+end
+
 -- Room.Contents for the room you stand in: note each monster and when.
-local function on_contents()
+local function on_contents(info)
+  sea_on_entry(info)
   local roominfo = plugin.get("roominfo")
   local room = map.current_room_id and map.rooms[map.current_room_id]
   if not room or not (roominfo and roominfo.monsters) then return end
@@ -1408,6 +1555,7 @@ local function note_shared_move(text)
   for part in tostring(text or ""):gmatch("[^;]+") do
     local c = part:gsub("^%s+", ""):gsub("%s+$", ""):lower()
     if c ~= "" and not c:match("^[%./]") then
+      sea_note(c)
       shared_moves[#shared_moves + 1] = c
       if #shared_moves > SHARED_QUEUE then table.remove(shared_moves, 1) end
     end
@@ -1471,6 +1619,13 @@ local function on_roominfo_change(new_room, old_room)
   -- A shared number is placed per frame (on_shared_frame): moving between
   -- its cells changes neither the number nor, often, the name.
   if rid and shipped and shipped.cells_sharing and shipped.cells_sharing(rid) then return end
+  -- A sea room is placed by sea_step on its entry; out of the sea, the cell
+  -- you left is no room to link the next one to.
+  if sea_layer_of(new_room) then
+    if not M.is_sea_cell(map.current_room_id) then map.current_room_id = nil end
+    return
+  end
+  if M.is_sea_cell(map.current_room_id) then map.current_room_id = nil end
   shared_moves = {}
   if not rid or rid <= 0 then
     -- An area that reports id 0 cannot be mapped room by room: remember it
@@ -2965,7 +3120,12 @@ function M.on_load()
   -- room until the player next moved -- and mapview's correlation, which starts
   -- from the current room, would colour nothing while the player stood still.
   if roominfo and roominfo.is_synced and roominfo.is_synced() then
-    on_roominfo_change(roominfo.room and roominfo.room() or nil, nil)
+    local here = roominfo.room and roominfo.room() or nil
+    on_roominfo_change(here, nil)
+    -- Loaded while in the sea: start this run's map where you stand.
+    if sea_layer_of(here) then
+      sea_step(here, roominfo.exits and roominfo.exits() or {}, true)
+    end
   end
 
   local stats = M.stats()
