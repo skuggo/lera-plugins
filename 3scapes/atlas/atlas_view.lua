@@ -266,6 +266,12 @@ local function draw_links(rect, cam, l, submap, hover, m)
         and shown(cam, fb, submap) and leads(m, c.from, c.to) and not leads(m, c.to, c.from) then
       local ax, ay = M.project(cam, fa.x, fa.y, fa.z)
       local bx, by = M.project(cam, fb.x, fb.y, fb.z)
+      -- A long link drawn as stubs carries its arrowhead on the stub, not
+      -- out in the gap where no line is drawn.
+      local cells = math.max(math.abs(fa.x - fb.x), math.abs(fa.y - fb.y))
+      if cells > FAR_LINK and hover ~= c.from and hover ~= c.to then
+        bx, by = ax + (bx - ax) / cells * 0.6, ay + (by - ay) / cells * 0.6
+      end
       arrowhead(rect, ax, ay, bx, by, COLOR.edge, c.from .. ":" .. c.to)
     end
     local a, b = l.rooms[c.from], l.rooms[c.to]
@@ -382,6 +388,23 @@ end
 -- neighbour is named once a floor, however many exits lead there, so the
 -- map does not fill with its name. Returns the set of border room ids,
 -- which the caller rims in this area's colour.
+-- The way to draw an exit into another area: `step` itself when its cell
+-- is free, else the free neighbouring cell nearest its direction, else a
+-- half step (the letter then sits in the gap between two boxes).
+local AROUND = { { 0, -1 }, { 1, -1 }, { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -1, 0 }, { -1, -1 } }
+local function free_step(step, free)
+  if free(step[1], step[2]) then return step end
+  local best, best_d = nil, math.huge
+  for _, d in ipairs(AROUND) do
+    local dx, dy = d[1] - step[1], d[2] - step[2]
+    local dist = dx * dx + dy * dy
+    if free(d[1], d[2]) and dist < best_d then best, best_d = d, dist end
+  end
+  return best or { step[1] / 2, step[2] / 2 }
+end
+
+M.free_step = free_step
+
 local function draw_borders(rect, cam, l, m, area, submap, hover)
   local border, named = {}, {}
   local ids = {}
@@ -417,6 +440,14 @@ local function draw_borders(rect, cam, l, m, area, submap, hover)
       letter_of[other] = LETTERS:sub(k, k)
     end
   end
+  -- Cells holding a box of this map, and cells a letter already took: an
+  -- exit's letter goes to a free cell next to its room.
+  local taken = {}
+  local function cell(x, y, z) return math.floor(x + 0.5) .. "," .. math.floor(y + 0.5) .. "," .. z end
+  for _, id in ipairs(ids) do
+    local r = l.rooms[id]
+    taken[cell(r.x, r.y, r.z)] = true
+  end
   for _, id in ipairs(ids) do
     local r, room = l.rooms[id], m.get_room(id)
     local dirs = {}
@@ -429,8 +460,11 @@ local function draw_borders(rect, cam, l, m, area, submap, hover)
         border[id] = true
         local colour = area_colour(other)
         -- A compass exit points its way; any other leads up and right.
-        local step = STEP[dir] or { 0.7, -0.7 }
+        local step = free_step(STEP[dir] or { 0.7, -0.7 }, function(dx, dy)
+          return not taken[cell(r.x + dx, r.y + dy, r.z)]
+        end)
         local nx, ny = r.x + step[1], r.y + step[2]
+        taken[cell(nx, ny, r.z)] = true
         local ax, ay = M.project(cam, r.x, r.y, r.z)
         local ex, ey = M.project(cam, nx, ny, r.z)
         ui.line(rect, ax, ay, ex, ey, { color = colour, width = 1.5 })
@@ -464,6 +498,12 @@ local legend_box, legend_top, legend_lines = nil, 0, 0
 -- The map behind the legend is covered with this, so no box shows through.
 local LEGEND_BG = { r = 14, g = 15, b = 18, a = 255 }
 
+-- Whether a label of `n` characters at (x, y) would touch the legend.
+local function covered(x, y, n)
+  local b = legend_box
+  return b ~= nil and x + n > b.x and x < b.x + b.w and y + 1 > b.y and y < b.y + b.h
+end
+
 local function draw_legend(rect, m, rw, rh, order, letter_of)
   legend_box = nil
   if not order or #order == 0 then return end
@@ -490,7 +530,7 @@ local function draw_legend(rect, m, rw, rh, order, letter_of)
   legend_box = { x = x0, y = y0, w = x1 - x0, h = y1 - y0 }
   for i, ln in ipairs(lines) do
     local colour = ln.area and area_colour(ln.area) or COLOR.label
-    label(rect, x, i, ln.text, { color = colour })
+    label(rect, x, i, ln.text, { color = colour, legend = true })
     if ln.area then
       hits[#hits + 1] = { x = x + #ln.text / 2, y = i, area = ln.area, wide = #ln.text / 2 }
     end
@@ -798,7 +838,9 @@ function M.draw(rect, area, submap, cam, opts)
       -- floors it leads to are hidden. In 3D only the pointed room's.
       local mark = ((close or pointed) and KIND_MARK[kind or ""]) or ""
       if want("stairs") and stairs[o.id] and (pointed or M.one_floor(cam)) then
-        mark = mark .. stairs[o.id]
+        -- Two marks fill a box: with both stairs the kind letter gives way
+        -- (the box's colour already says shop, pub or guild).
+        mark = #stairs[o.id] > 1 and stairs[o.id] or mark .. stairs[o.id]
       end
       if mark ~= "" then
         -- On the lid's middle (tilted, the lid sits above the room's
@@ -822,7 +864,12 @@ function M.draw(rect, area, submap, cam, opts)
   if submap then draw_way_in(rect, cam, l, m, submap) end
   draw_compass(rect, cam)
   draw_legend(rect, m, rw, rh, legend_order, letter_of)
-  for _, a in ipairs(labels) do M.draw_label(a[1], a[2], a[3], a[4], a[5]) end
+  -- Labels wait for the legend, so none lands on top of it.
+  for _, a in ipairs(labels) do
+    if (a[5] and a[5].legend) or not covered(a[2], a[3], #tostring(a[4] or "")) then
+      M.draw_label(a[1], a[2], a[3], a[4], a[5])
+    end
+  end
   labels = {}
   return true
 end

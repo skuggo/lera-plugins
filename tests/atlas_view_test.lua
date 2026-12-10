@@ -529,5 +529,77 @@ do
   rooms[6] = nil
 end
 
+-- An exit into another area takes a free cell for its letter: never the
+-- cell of a box already on the map.
+do
+  local blocked = { ["1,0"] = true, ["1,-1"] = true }
+  local free = function(dx, dy) return not blocked[dx .. "," .. dy] end
+  local st = view.free_step({ 1, 0 }, free)
+  check("a_blocked_exit_letter_moves_to_a_free_cell", not blocked[st[1] .. "," .. st[2]]
+    and st[1] == 1 and st[2] == 1, st[1] .. "," .. st[2])
+  st = view.free_step({ 0, -1 }, free)
+  check("a_free_exit_cell_is_kept", st[1] == 0 and st[2] == -1)
+  st = view.free_step({ 1, 0 }, function() return false end)
+  check("with_no_free_cell_the_letter_takes_a_half_step", st[1] == 0.5 and st[2] == 0)
+end
+
+-- A shop with stairs both ways: "^v" fills the box, the colour says shop.
+do
+  room(11, "Cellar", { up = 1 })
+  rooms[1].connections.down = 11
+  fake.shipped_kind = function(id) return id == 1 and "shop" or nil end
+  cam = view.camera()
+  cam.zoom = 6
+  stubs.clear()
+  view.draw(rect, "Town", nil, cam, { current = 4, hover = 1 })
+  local both, overfull = false, false
+  for _, d in ipairs(stubs.drawn("label")) do
+    if d.text == "^v" then both = true end
+    if d.text == "$^v" then overfull = true end
+  end
+  check("both_stairs_show_without_the_kind_letter", both and not overfull)
+  fake.shipped_kind = nil
+  rooms[1].connections.down = nil
+  rooms[11], town.rooms[11] = nil, nil
+end
+
+-- Nothing of the map is written over the legend.
+do
+  rooms[6] = { id = 6, name = "Annex", area = "Old Town", connections = { n = 2 }, exits = {} }
+  rooms[2].connections.s = 6
+  cam = view.camera()
+  cam.zoom = 6
+  local small = ui.rect(0, 0, 24, 12)
+  cam.w, cam.h = 24, 12
+  stubs.clear()
+  view.draw(small, "Town", nil, cam, { current = 1, hover = 2 })
+  -- Pan so the pointed room's name falls where the legend is drawn.
+  local name
+  for _, d in ipairs(stubs.drawn("label")) do
+    if d.text == "Market" then name = d end
+  end
+  cam.pan_x = cam.pan_x - (20 - (name.x + 3)) / cam.zoom
+  cam.pan_y = cam.pan_y - (1 - name.y) / (cam.zoom * 0.5)
+  stubs.clear()
+  view.draw(small, "Town", nil, cam, { current = 1, hover = 2 })
+  local box
+  for _, d in ipairs(stubs.drawn("polygon")) do
+    if d.opts.legend then box = d end
+  end
+  local x0, y0, x1, y1 = box and box.pts[1], box and box.pts[2], box and box.pts[3], box and box.pts[6]
+  local under = 0
+  for _, d in ipairs(stubs.drawn("label")) do
+    local lx1 = d.x + #tostring(d.text)
+    local legend_line = tostring(d.text):find("Old Town", 1, true)
+    if box and not legend_line and lx1 > x0 and d.x < x1 and d.y + 1 > y0 and d.y < y1 then
+      under = under + 1
+    end
+  end
+  check("the_legend_is_drawn", box ~= nil)
+  check("no_map_label_lies_on_the_legend", under == 0, under)
+  rooms[2].connections.s = nil
+  rooms[6] = nil
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
