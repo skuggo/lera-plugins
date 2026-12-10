@@ -1237,12 +1237,10 @@ local sea_offsets = {
   ne = { 1, -1, 0 }, nw = { -1, -1, 0 }, se = { 1, 1, 0 }, sw = { -1, 1, 0 },
   u = { 0, 0, 1 }, d = { 0, 0, -1 }, up = { 0, 0, 1 }, down = { 0, 0, -1 },
 }
-local sea = nil        -- { layer, pos = {x, y, z}, cell, exits, arrive = {} }
+local sea = nil        -- { layer, pos = {x, y, z}, cell, exits, fresh }
 local sea_moves = {}   -- { d, at }: direction commands sent since the last sea room
 -- A queued direction older than this moved you nowhere (blocked, refused).
 local SEA_MOVE_TTL = 5
-local sea_back = { n = "s", s = "n", e = "w", w = "e", ne = "sw", sw = "ne",
-  nw = "se", se = "nw", u = "d", d = "u" }
 
 local function sea_dir(c)
   local d = normalize_dir(c)
@@ -1250,9 +1248,24 @@ local function sea_dir(c)
   return d
 end
 
+local SEA_NUMBERS = { one = 1, two = 2, three = 3, four = 4, five = 5, six = 6,
+  seven = 7, eight = 8, nine = 9, ten = 10, eleven = 11, twelve = 12, thirteen = 13,
+  fourteen = 14, fifteen = 15, sixteen = 16, seventeen = 17, eighteen = 18,
+  nineteen = 19, twenty = 20 }
+
+-- The layer a sea room's name gives ("Layer four of the Sea of Chaos": 4),
+-- 0 for a sea room that names none, nil for a room outside the sea.
 local function sea_layer_of(name)
   if not M.is_ignored(name) then return nil end
-  return tonumber(tostring(name):match("[Ll]ayer%s+(%d+)")) or 0
+  local word = tostring(name):lower():match("layer%s+(%w+)")
+  return word and (tonumber(word) or SEA_NUMBERS[word]) or 0
+end
+
+-- The last few things the sea tracker did, for '/map sea'.
+local sea_trace = {}
+local function sea_log(text)
+  sea_trace[#sea_trace + 1] = os.date("%H:%M:%S") .. " " .. text
+  if #sea_trace > 30 then table.remove(sea_trace, 1) end
 end
 
 local function sea_id(layer, x, y, z)
@@ -1261,8 +1274,12 @@ end
 
 -- Note a sent command that may move you in the sea.
 local function sea_note(c)
-  if sea_offsets[sea_dir(c)] then
-    sea_moves[#sea_moves + 1] = { d = sea_dir(c), at = lera.time() }
+  local d, named = sea_dir(c), c == "portal"
+  for _, e in ipairs(sea and sea.exits or {}) do
+    if e == c then named = true end
+  end
+  if sea_offsets[d] or named then
+    sea_moves[#sea_moves + 1] = { d = d, at = lera.time() }
     if #sea_moves > 40 then table.remove(sea_moves, 1) end
   end
 end
@@ -1279,18 +1296,15 @@ local function sea_clear(layer)
   end
 end
 
--- The direction just walked from the cell you were in: the oldest recent
--- queued command that is one of its exits and whose way back is an exit of
--- the room you are in now (the sea's exits come in pairs). Commands before
--- it moved you nowhere: blocked, refused, or not moves at all.
-local function sea_walked(exits)
-  local have, here = {}, {}
-  for _, d in ipairs(sea and sea.exits or {}) do have[sea_dir(d)] = true end
-  for _, d in ipairs(exits or {}) do here[sea_dir(d)] = true end
+-- The move just made: the oldest queued one sent in the last few seconds.
+-- Exit lists are not trusted to judge it: Room.Info can come after the
+-- entry, or not at all for a lookalike room. Moves that failed are taken
+-- off the queue by sea_line, or age out.
+local function sea_walked()
   local now = lera.time()
   while #sea_moves > 0 do
     local m = table.remove(sea_moves, 1)
-    if now - m.at <= SEA_MOVE_TTL and have[m.d] and here[sea_back[m.d]] then return m.d end
+    if now - m.at <= SEA_MOVE_TTL then return m.d end
   end
 end
 
@@ -1319,50 +1333,90 @@ sea_line = function(p)
   if not (sea and #sea_moves > 0 and map.current_room_id == sea.cell) then return end
   for _, pat in ipairs(SEA_FAILED) do
     if p:find(pat) then
-      table.remove(sea_moves, 1)
+      local m = table.remove(sea_moves, 1)
+      sea_log("dropped " .. m.d .. ": " .. p)
       return
     end
   end
 end
 
+-- A new run where you stand: from the dock, or loaded in the sea. The room
+-- you came from is no room of this sea; never link to it.
+local function sea_start(name, exits, fresh)
+  sea_clear(nil)
+  sea = { layer = sea_layer_of(name), pos = { 0, 0, 0 }, fresh = fresh }
+  sea_moves = {}
+  map.current_room_id = nil
+  sea_log("new run on layer " .. sea.layer)
+  sea_place(name, exits)
+end
+
 -- Every room entry in the sea (`start`: the mapper just loaded there).
 local function sea_step(name, exits, start)
   local layer = sea_layer_of(name)
-  local in_sea = sea and map.current_room_id == sea.cell
-  if not in_sea then
-    -- A new run: from the dock, or loaded while already in the sea. The
-    -- room you came from is no room of this sea; never link to it.
-    sea_clear(nil)
-    sea = { layer = layer, pos = { 0, 0, 0 }, arrive = {} }
-    sea_moves = {}
-    map.current_room_id = nil
+  if start or not (sea and map.current_room_id == sea.cell) then
+    return sea_start(name, exits)
+  end
+  local d = sea_walked()
+  local o = d and sea_offsets[d]
+  -- A run Room.Info just started: this entry is the one that brought you.
+  local fresh = sea.fresh
+  sea.fresh = nil
+  if fresh and not d then
+    sea_log("entered")
   elseif layer ~= sea.layer then
-    -- Through a portal: where it lands, if this run used it before.
-    local key = sea.layer .. ">" .. layer
-    local back = layer .. ">" .. sea.layer
-    local from = { sea.pos[1], sea.pos[2], sea.pos[3] }
-    local land = sea.arrive[key]
-    if not land then
-      sea_clear(layer)
-      land = { 0, 0, 0 }
-    end
-    sea.arrive[key], sea.arrive[back] = land, from
-    sea.layer, sea.pos = layer, { land[1], land[2], land[3] }
-    sea_moves = {}
-  elseif not start then
-    local d = sea_walked(exits)
-    local o = d and sea_offsets[d]
-    if not o then
-      -- Moved without a direction we sent (a flee, a push): lost. Start
-      -- this layer afresh where you are.
-      sea_clear(layer)
-      sea.pos = { 0, 0, 0 }
-      map.current_room_id = nil
-    else
-      sea.pos = { sea.pos[1] + o[1], sea.pos[2] + o[2], sea.pos[3] + o[3] }
-    end
+    -- Through a portal: the game keeps x and y on the next layer.
+    sea_log("layer " .. sea.layer .. " -> " .. layer .. " by " .. tostring(d))
+    sea.layer = layer
+  elseif o then
+    sea.pos = { sea.pos[1] + o[1], sea.pos[2] + o[2], sea.pos[3] + o[3] }
+    sea_log("moved " .. d)
+  elseif d then
+    -- A named exit (a portal) whose Room.Info has not come yet: the cell
+    -- stays until it names the new layer (sea_on_info).
+    sea_log("took " .. d)
+  else
+    -- Moved without a direction sent (a flee, a push): lost. Start this
+    -- layer afresh where you are.
+    sea_log("lost: an entry with no move queued; layer " .. layer .. " starts again")
+    sea_clear(layer)
+    sea.pos = { 0, 0, 0 }
+    map.current_room_id = nil
   end
   sea_place(name, exits)
+end
+
+-- Every Room.Info frame. Entering the sea starts a run here when Room.Info
+-- comes first; on a sea cell with no move pending, the frame is this room's
+-- own (late, or refreshed): it corrects the exits and the layer.
+local function sea_on_info()
+  local roominfo = plugin.get("roominfo")
+  local name = roominfo and roominfo.room and roominfo.room()
+  local layer = sea_layer_of(name)
+  if not layer then return end
+  local exits = roominfo.exits and roominfo.exits() or {}
+  if not (sea and map.current_room_id == sea.cell) then
+    return sea_start(name, exits, true)
+  end
+  if #sea_moves > 0 then return end
+  if layer ~= sea.layer then
+    sea_log("layer " .. sea.layer .. " -> " .. layer .. " (late Room.Info)")
+    sea.layer = layer
+  end
+  sea_place(name, exits)
+end
+
+-- '/map sea': where the tracker thinks you are and what it did last.
+function M.sea_trace()
+  local out = {}
+  if sea then
+    out[1] = string.format("layer %d at %d,%d,%d; %d moves queued", sea.layer,
+      sea.pos[1], sea.pos[2], sea.pos[3], #sea_moves)
+  else
+    out[1] = "not in a sea run"
+  end
+  for _, t in ipairs(sea_trace) do out[#out + 1] = t end
+  return out
 end
 
 -- Whether room `id` is one of the sea tracker's cells.
@@ -1519,6 +1573,9 @@ local function handle_map_command(args)
   elseif cmd == "unvirtual" then
     M.unmark_virtual()
 
+  elseif cmd == "sea" then
+    for _, line in ipairs(M.sea_trace()) do print("[mapper] " .. line) end
+
   elseif cmd == "stats" then
     local s = M.stats()
     print("[mapper] Rooms: " .. s.rooms .. " (" .. s.virtual_rooms .. " virtual)")
@@ -1670,6 +1727,7 @@ end
 -- the commands sent lead to, and the neighbours' shared number is dropped
 -- from its exits (it names no cell).
 local function on_shared_frame(info)
+  sea_on_info()
   local roominfo = plugin.get("roominfo")
   if not roominfo or not roominfo.room_id then return end
   local rid = roominfo.room_id()
