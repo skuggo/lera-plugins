@@ -1,7 +1,9 @@
 -- Ageing: what you walk in a room the shipped map says changes goes stale
--- by its kind ("boot": at the next reboot, "reset": after an hour, "time":
--- after ten minutes) and the room goes back to its shipped ways, so the
--- next walk maps it afresh. Rooms that do not change keep what you walked.
+-- by its kind ("visit": every time you come in, "boot": at the next reboot,
+-- "reset": after an hour, "time": after ten minutes), checked only as you
+-- come into the area (the game leaves an area be while you are in it). A
+-- room that no longer matches what you walked starts its area's changing
+-- rooms afresh. Rooms that do not change keep what you walked.
 package.path = "3scapes/?.lua;3scapes/atlas/?.lua;generic/?.lua;tests/?.lua;" .. package.path
 
 local failures = 0
@@ -54,13 +56,18 @@ local shipped_rooms = {
   [702] = { id = 702, area = "Maze", changes = "boot", changing = true, connections = {} },
   [703] = { id = 703, area = "Maze", changes = "reset", changing = true, connections = {} },
   [704] = { id = 704, area = "Maze", changes = "time", changing = true, connections = { u = 790 } },
+  [705] = { id = 705, area = "Maze", connections = { s = 701 } },
+  [750] = { id = 750, area = "Sea", changes = "visit", changing = true, connections = {} },
+  [740] = { id = 740, area = "Sea", connections = { out = 800 } },
 }
 local fake_shipped = {
   available = function() return true end,
   room = function(id) return shipped_rooms[id] end,
   links = function() return {} end,
   area_of_room = function(id) return shipped_rooms[id] and "Maze" or nil end,
-  area_changing = function(name) return name == "Maze" end,
+  area_changing = function(name) return name == "Maze" or name == "Sea" end,
+  area_changes = function(name) return ({ Maze = "time", Sea = "visit" })[name] end,
+  area_rooms = function(name) return ({ Maze = 5, Sea = 2, Town = 2 })[name] end,
 }
 
 local function fresh()
@@ -82,52 +89,108 @@ local function conn(mp, id, dir)
   return r and r.connections and r.connections[dir]
 end
 
--- Time: ten minutes.
+-- Time: ten minutes, but only counted as you come back in.
 local mp = fresh()
+enter(800, "Road", "Town", { "n" }, { n = 701 })
 enter(701, "Twisty", "Maze", { "n" }, { n = 710 })
-enter(800, "Road", "Town", { "s" }, { s = 801 })
 check("a_walked_way_in_a_timed_room_is_kept_at_first", conn(mp, 701, "n") == 710)
+now = now + 700
+enter(705, "Hall", "Maze", { "s" }, { s = 701 })
+check("nothing_ages_while_you_stay_in_the_area", conn(mp, 701, "n") == 710)
+enter(800, "Road", "Town", { "n" }, { n = 701 })
+now = now + 700
+enter(705, "Hall", "Maze", { "s" }, { s = 701 })
+check("coming_back_after_ten_minutes_forgets_it", conn(mp, 701, "n") == nil, conn(mp, 701, "n"))
+check("a_room_that_does_not_change_keeps_its_ways", conn(mp, 800, "n") == 701)
+
+-- Coming back soon keeps it.
+mp = fresh()
+now = 3000
+enter(800, "Road", "Town", {}, {})
+enter(701, "Twisty", "Maze", { "n" }, { n = 710 })
+enter(800, "Road", "Town", {}, {})
 now = now + 300
-enter(801, "Road", "Town", {}, {})
-check("it_holds_inside_ten_minutes", conn(mp, 701, "n") == 710)
-now = now + 400
-enter(800, "Road", "Town", { "s" }, { s = 801 })
-check("after_ten_minutes_it_is_forgotten", conn(mp, 701, "n") == nil, conn(mp, 701, "n"))
-check("a_room_that_does_not_change_keeps_its_ways", conn(mp, 800, "s") == 801)
+enter(705, "Hall", "Maze", {}, {})
+check("coming_back_inside_ten_minutes_keeps_it", conn(mp, 701, "n") == 710)
 
 -- A fixed way the shipped map knows comes back; the walked one goes.
 mp = fresh()
 now = 5000
-enter(704, "Twisty", "Maze", { "u", "e" }, { u = 790, e = 711 })
-now = now + 700
 enter(800, "Road", "Town", {}, {})
+enter(704, "Twisty", "Maze", { "u", "e" }, { u = 790, e = 711 })
+enter(800, "Road", "Town", {}, {})
+now = now + 700
+enter(705, "Hall", "Maze", {}, {})
 check("the_shipped_fixed_way_stays", conn(mp, 704, "u") == 790)
 check("the_walked_shifting_way_goes", conn(mp, 704, "e") == nil)
+
+-- A room that no longer matches starts the changing rooms afresh, at once.
+mp = fresh()
+now = 7000
+enter(800, "Road", "Town", {}, {})
+enter(701, "Twisty", "Maze", { "n" }, { n = 710 })
+enter(704, "Twisty", "Maze", { "e" }, { e = 711 })
+enter(705, "Hall", "Maze", { "s" }, { s = 701 })
+enter(701, "Twisty", "Maze", { "n" }, { n = 799 })
+check("a_known_exit_leading_elsewhere_restarts", conn(mp, 701, "n") == 799, conn(mp, 701, "n"))
+check("the_other_changing_rooms_start_afresh_too", conn(mp, 704, "e") == nil)
+check("a_fixed_room_of_the_area_is_kept", mp.get_room(705) ~= nil and conn(mp, 705, "s") == 701)
+
+-- Visit: a sea made per run is new every time you go in.
+mp = fresh()
+now = 8000
+enter(800, "Road", "Town", {}, {})
+enter(750, "Open sea", "Sea", { "e" }, { e = 751 })
+enter(751, "Open sea", "Sea", { "w" }, { w = 750 })
+check("a_sea_maps_as_you_sail", conn(mp, 750, "e") == 751 and mp.get_room(751) ~= nil)
+enter(800, "Road", "Town", {}, {})
+enter(750, "Open sea", "Sea", { "n" }, { n = 760 })
+check("going_in_again_forgets_the_last_sea", mp.get_room(751) == nil)
+check("and_maps_the_new_one", conn(mp, 750, "n") == 760 and conn(mp, 750, "e") == nil)
+
+-- The dock is in the sea's own area: 'enter' from it starts a new sea too.
+mp = fresh()
+now = 9000
+enter(740, "Dock", "Sea", {}, {})
+enter(750, "Open sea", "Sea", { "e" }, { e = 751 })
+enter(751, "Open sea", "Sea", { "w" }, { w = 750 })
+enter(740, "Dock", "Sea", {}, {})
+check("the_dock_is_kept", mp.get_room(740) ~= nil)
+enter(750, "Open sea", "Sea", { "s" }, { s = 761 })
+check("entering_from_the_dock_forgets_the_last_sea", mp.get_room(751) == nil and conn(mp, 750, "e") == nil)
+check("sailing_on_inside_one_sea_keeps_it", (function()
+  enter(761, "Open sea", "Sea", { "n" }, { n = 750 })
+  return mp.get_room(750) ~= nil and conn(mp, 750, "s") == 761
+end)())
 
 -- Reset: an hour.
 mp = fresh()
 now = 10000
-enter(703, "Twisty", "Maze", { "w" }, { w = 712 })
-now = now + 1800
 enter(800, "Road", "Town", {}, {})
+enter(703, "Twisty", "Maze", { "w" }, { w = 712 })
+enter(800, "Road", "Town", {}, {})
+now = now + 1800
+enter(705, "Hall", "Maze", {}, {})
 check("a_reset_room_holds_for_half_an_hour", conn(mp, 703, "w") == 712)
+enter(800, "Road", "Town", {}, {})
 now = now + 1900
-enter(801, "Road", "Town", {}, {})
+enter(705, "Hall", "Maze", {}, {})
 check("a_reset_room_is_forgotten_after_an_hour", conn(mp, 703, "w") == nil)
 
 -- Boot: until the next reboot, however long that is.
 mp = fresh()
 now, reboot_left = 20000, 50000
+enter(800, "Road", "Town", {}, {})
 enter(702, "Twisty", "Maze", { "s" }, { s = 713 })
+enter(800, "Road", "Town", {}, {})
 now = now + 20000
 reboot_left = reboot_left - 20000
-enter(800, "Road", "Town", {}, {})
+enter(705, "Hall", "Maze", {}, {})
 check("a_boot_room_holds_through_the_boot", conn(mp, 702, "s") == 713)
+enter(800, "Road", "Town", {}, {})
 -- The mud rebooted: a fresh countdown.
 now, reboot_left = now + 100, 86000
-enter(801, "Road", "Town", {}, {})
-now = now + 61
-enter(800, "Road", "Town", {}, {})
+enter(705, "Hall", "Maze", {}, {})
 check("a_boot_room_is_forgotten_after_a_reboot", conn(mp, 702, "s") == nil, conn(mp, 702, "s"))
 
 -- The seen moment is saved with the room.

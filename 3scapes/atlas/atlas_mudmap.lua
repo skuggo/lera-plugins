@@ -91,6 +91,13 @@ function M.new(prefix)
              creator = type(creator) == "string" and creator or nil }
   end
 
+  -- How shipped area `name` changes ("visit", "boot", "reset", "time"),
+  -- or nil (from the index; no area file is read).
+  function L.area_changes(name)
+    local entry = index and index.areas[name]
+    return type(entry) == "table" and type(entry.changes) == "string" and entry.changes or nil
+  end
+
   -- The wizard whose folder holds most of shipped area `name` ("Tuesdai"),
   -- or nil for domain and core areas.
   function L.area_owner(name)
