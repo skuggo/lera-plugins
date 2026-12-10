@@ -107,12 +107,35 @@ function M.set_fixed_hook(fn)
   cache, previous = {}, {}
 end
 
+-- A room's exit words in a fixed order: the compass round, up, down, then
+-- the rest by name. pairs() order changes from run to run (string hashing
+-- is seeded per process), and the first way is placed first, so the same
+-- area came out differently each time (Buried Trailer, Kimlark).
+local WORD_RANK = {}
+for i, w in ipairs({ "north", "n", "northeast", "ne", "east", "e", "southeast", "se",
+                     "south", "s", "southwest", "sw", "west", "w", "northwest", "nw",
+                     "up", "u", "down", "d" }) do
+  WORD_RANK[w] = i
+end
+
+local function sorted_words(conn)
+  local words = {}
+  for word in pairs(conn) do words[#words + 1] = word end
+  table.sort(words, function(a, b)
+    local ra, rb = WORD_RANK[a] or 1000, WORD_RANK[b] or 1000
+    if ra ~= rb then return ra < rb end
+    return tostring(a) < tostring(b)
+  end)
+  return words
+end
+
 local function edges_of(m, id)
   local out = {}
   local room = m.get_room(id)
   local conn = room and room.connections or {}
   local taken = {}
-  for word, dest in pairs(conn) do
+  for _, word in ipairs(sorted_words(conn)) do
+    local dest = conn[word]
     local dir = dir_hook and dir_hook(id, word, dest) or word
     out[#out + 1] = { dir = dir, to = dest, kind = "exit" }
     -- BACK twice turns "north" into "n", the form the way back uses.
