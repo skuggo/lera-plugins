@@ -38,6 +38,8 @@ local M = {}
 M.name = "atlas"
 M.version = "1.0"
 M.priority = 65
+-- In the Windows launcher: a click opens the full atlas.
+M.window_launcher = { label = "Atlas", compact_label = "Atlas", order = 5 }
 
 local command
 do
@@ -1093,6 +1095,20 @@ end
 function M.open()
   local ok, wm = pcall(require, "wm")
   if ok then open_popup(wm) end
+end
+
+-- Whether the map popup is open (the Windows launcher and the map switch
+-- ask: the atlas draws in one place at a time).
+function M.is_open()
+  if not popup_open then return false end
+  local ok, wm = pcall(require, "wm")
+  return ok and wm.popup.is_open() or false
+end
+
+function M.close()
+  local ok, wm = pcall(require, "wm")
+  if popup_open and ok and wm.popup.is_open() then wm.popup.close() end
+  popup_open = false
 end
 
 local library_open = false
