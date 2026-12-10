@@ -142,6 +142,8 @@ end
 local ignore_patterns = { "of the sea of chaos" }
 -- True while the sea tracker places one of its own cells (see sea_step).
 local sea_placing = false
+-- sea_line(line): a line from the MUD, read for moves that failed in the sea.
+local sea_line
 -- The area each Sea of Chaos layer is drawn under: "Sea of Chaos: layer 2".
 local SEA_AREA_PREFIX = "Sea of Chaos: layer "
 
@@ -1194,6 +1196,7 @@ end
 function M.on_line(line)
   if type(line) ~= "string" then return line end
   local p = plain(line)
+  sea_line(p)
   if is_exits_line(p) then
     local lines = text_lines
     text_lines = {}
@@ -1235,7 +1238,11 @@ local sea_offsets = {
   u = { 0, 0, 1 }, d = { 0, 0, -1 }, up = { 0, 0, 1 }, down = { 0, 0, -1 },
 }
 local sea = nil        -- { layer, pos = {x, y, z}, cell, exits, arrive = {} }
-local sea_moves = {}   -- direction commands sent since the last sea room
+local sea_moves = {}   -- { d, at }: direction commands sent since the last sea room
+-- A queued direction older than this moved you nowhere (blocked, refused).
+local SEA_MOVE_TTL = 5
+local sea_back = { n = "s", s = "n", e = "w", w = "e", ne = "sw", sw = "ne",
+  nw = "se", se = "nw", u = "d", d = "u" }
 
 local function sea_dir(c)
   local d = normalize_dir(c)
@@ -1255,7 +1262,7 @@ end
 -- Note a sent command that may move you in the sea.
 local function sea_note(c)
   if sea_offsets[sea_dir(c)] then
-    sea_moves[#sea_moves + 1] = sea_dir(c)
+    sea_moves[#sea_moves + 1] = { d = sea_dir(c), at = lera.time() }
     if #sea_moves > 40 then table.remove(sea_moves, 1) end
   end
 end
@@ -1272,14 +1279,18 @@ local function sea_clear(layer)
   end
 end
 
--- The direction just walked from the cell you were in: the oldest queued
--- command that is one of its exits. Commands before it moved you nowhere.
-local function sea_walked()
-  local have = {}
+-- The direction just walked from the cell you were in: the oldest recent
+-- queued command that is one of its exits and whose way back is an exit of
+-- the room you are in now (the sea's exits come in pairs). Commands before
+-- it moved you nowhere: blocked, refused, or not moves at all.
+local function sea_walked(exits)
+  local have, here = {}, {}
   for _, d in ipairs(sea and sea.exits or {}) do have[sea_dir(d)] = true end
+  for _, d in ipairs(exits or {}) do here[sea_dir(d)] = true end
+  local now = lera.time()
   while #sea_moves > 0 do
-    local d = table.remove(sea_moves, 1)
-    if have[d] then return d end
+    local m = table.remove(sea_moves, 1)
+    if now - m.at <= SEA_MOVE_TTL and have[m.d] and here[sea_back[m.d]] then return m.d end
   end
 end
 
@@ -1298,6 +1309,20 @@ local function sea_place(name, exits)
   sea_placing = false
   if not ok then error(err, 0) end
   sea.cell, sea.exits = id, exits
+end
+
+-- Lines that answer a move that did not happen: a sea monster blocking
+-- the exit, or a command the game refused.
+local SEA_FAILED = { "blocks your way", "^What ?%?", "can't go that way", "cannot go that way" }
+
+sea_line = function(p)
+  if not (sea and #sea_moves > 0 and map.current_room_id == sea.cell) then return end
+  for _, pat in ipairs(SEA_FAILED) do
+    if p:find(pat) then
+      table.remove(sea_moves, 1)
+      return
+    end
+  end
 end
 
 -- Every room entry in the sea (`start`: the mapper just loaded there).
@@ -1325,7 +1350,7 @@ local function sea_step(name, exits, start)
     sea.layer, sea.pos = layer, { land[1], land[2], land[3] }
     sea_moves = {}
   elseif not start then
-    local d = sea_walked()
+    local d = sea_walked(exits)
     local o = d and sea_offsets[d]
     if not o then
       -- Moved without a direction we sent (a flee, a push): lost. Start
