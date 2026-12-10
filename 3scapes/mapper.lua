@@ -794,42 +794,78 @@ local function split_area(rid, name, raw, destinations)
 end
 
 -- How long what you walk in a changing room holds, by the shipped map's
--- kind for it: "boot" until the next reboot, "reset" an hour (the room
--- re-rolls its ways at reset), "time" ten minutes (a timer re-links them).
+-- kind for it: "visit" until you next come in (a sea made per run),
+-- "boot" until the next reboot, "reset" an hour (the room re-rolls its
+-- ways at reset), "time" ten minutes (a timer re-links them). The game
+-- leaves an area be while someone is in it, so nothing ages while you
+-- are: only as you come in from elsewhere.
 local STALE_AFTER = { reset = 3600, time = 600 }
-local AGE_EVERY = 60
-local last_age = nil
 
 -- Whether ways seen at `at` in boot `seen_boot` are stale for `kind`.
 local function stale(kind, at, seen_boot, now, boot)
+  if kind == "visit" then return true end
   if kind == "boot" then return seen_boot ~= nil and seen_boot ~= boot end
   local span = STALE_AFTER[kind]
   return span ~= nil and at ~= nil and at > 0 and now - at > span
 end
 
--- At most once a minute: walked rooms whose ways have gone stale go back
--- to what the shipped map knows of them (their fixed exits), and the links
--- learned there that went stale are dropped, so walking maps them afresh.
-local function age_changing(now)
-  if last_age and now - last_age < AGE_EVERY then return end
-  last_age = now
-  local boot = current_boot()
-  for id, room in pairs(map.rooms) do
-    local s = shipped_room_of(id)
-    local kind = s and s.changes
-    if kind and room.ways_at and stale(kind, room.ways_at, room.ways_boot, now, boot) then
-      local conn = {}
-      for k, d in pairs(s.connections or {}) do conn[k] = d end
-      room.connections = conn
-      room.ways_at, room.ways_boot = nil, nil
-      local kept = {}
-      for _, l in ipairs(map.links[id] or {}) do
-        if not stale(kind, l.learned_at, l.boot, now, boot) then kept[#kept + 1] = l end
+-- Forget walked rooms `ids` (a set) of area `a`: the rooms, their links,
+-- links and waypoints into them and their mismatches.
+local function forget_rooms(a, ids)
+  for id in pairs(ids) do
+    map.rooms[id] = nil
+    map.links[id] = nil
+    mismatches[id] = nil
+    a.rooms[id] = nil
+    if map.current_room_id == id then map.current_room_id = nil end
+  end
+  for from, list in pairs(map.links) do
+    local kept = {}
+    for _, link in ipairs(list) do
+      if not ids[link.to] then kept[#kept + 1] = link end
+    end
+    map.links[from] = #kept > 0 and kept or nil
+  end
+  for wp, rid in pairs(map.waypoints) do
+    if ids[rid] then map.waypoints[wp] = nil end
+  end
+end
+
+-- How walked room `id` of area `name` changes: the shipped room's kind; a
+-- room the shipped map lacks in a "visit" area (a new run's sea) changes
+-- with every visit. nil: it stays (an area only you have seen change keeps
+-- its walked map; its mismatches are listed for a reset by hand).
+local function room_change(id, name)
+  local s = shipped_room_of(id)
+  if s then return s.changes end
+  local ak = shipped and shipped.area_changes and shipped.area_changes(name)
+  return ak == "visit" and "visit" or nil
+end
+
+-- Area `a` (`name`) starts afresh where it changes: each changing room
+-- that is stale (`all`: every changing room) goes back to its shipped
+-- ways, or is forgotten when the shipped map has none.
+local function refresh_changing(a, name, all)
+  local now, boot = lera.time(), current_boot()
+  local gone = {}
+  for id in pairs(a.rooms) do
+    local room = map.rooms[id]
+    local kind = room and room_change(id, name)
+    if kind and (all or stale(kind, room.ways_at, room.ways_boot, now, boot)) then
+      local s = shipped_room_of(id)
+      if s and kind ~= "visit" then
+        local conn = {}
+        for k, d in pairs(s.connections or {}) do conn[k] = d end
+        room.connections = conn
+        room.ways_at, room.ways_boot = nil, nil
+        map.links[id] = nil
+      else
+        gone[id] = true
       end
-      map.links[id] = #kept > 0 and kept or nil
-      changed(room.area or UNGROUPED)
     end
   end
+  if next(gone) then forget_rooms(a, gone) end
+  changed(name)
 end
 
 local function process_room(rid, name, exits, destinations, area)
@@ -877,6 +913,29 @@ local function process_room(rid, name, exits, destinations, area)
   if a.mode == "dont_map" then
     map.current_room_id = nil
     return
+  end
+  -- A changing area: aged as you come in from elsewhere, and started
+  -- afresh where it no longer matches what you walked (a new sea, a maze
+  -- re-rolled): a room under another name, or a known exit leading
+  -- somewhere else.
+  if M.is_changing(area_name) then
+    local prev = map.current_room_id and map.rooms[map.current_room_id]
+    -- Coming in: from another area, or from a fixed room into a room made
+    -- per run (the Sea of Chaos dock's 'enter' starts a new sea).
+    local into_run = prev and room_change(rid, area_name) == "visit"
+      and room_change(prev.id, area_name) ~= "visit"
+    if not prev or (prev.area or UNGROUPED) ~= area_name or into_run then
+      refresh_changing(a, area_name, false)
+      known = map.rooms[rid]
+    end
+    if known and room_change(rid, area_name) then
+      local held = {}
+      for d, to in pairs(known.connections or {}) do held[normalize_dir(d)] = to end
+      if known.name ~= name or exits_differ(held, destinations) then
+        refresh_changing(a, area_name, true)
+        known = map.rooms[rid]
+      end
+    end
   end
   -- A known id under a new name means the area's rooms change: a hint for
   -- the mode guess, nothing more.
@@ -1040,7 +1099,6 @@ local function process_room(rid, name, exits, destinations, area)
   if sr and sr.changes then
     room.ways_at, room.ways_boot = now, current_boot()
   end
-  age_changing(now)
   last_save = last_save or now
   if now - last_save >= SAVE_EVERY then
     last_save = now
@@ -2350,10 +2408,8 @@ function M.links(room_id)
     local copy = {}
     for k, v in pairs(link) do copy[k] = v end
     copy.retry = copy.retry or retry[tostring(link.to) .. "|" .. tostring(link.command)]
-    local sr = shipped_room_of(room_id)
     copy.usable = link.fails < MAX_FAILS
       and not (area and area.mode == "per_boot" and link.boot ~= boot)
-      and not (sr and sr.changes and stale(sr.changes, link.learned_at, link.boot, lera.time(), boot))
     out[#out + 1] = copy
     have[tostring(link.to) .. "|" .. tostring(link.command)] = true
   end
@@ -2510,22 +2566,9 @@ end
 -- Drop area `a`'s walked rooms (and the links and waypoints into them) but
 -- keep its record: name, colour, notes and the changing flag stay.
 local function clear_area_rooms(a)
-  for id in pairs(a.rooms) do
-    map.rooms[id] = nil
-    map.links[id] = nil
-    mismatches[id] = nil
-    if map.current_room_id == id then map.current_room_id = nil end
-  end
-  for from, list in pairs(map.links) do
-    local kept = {}
-    for _, link in ipairs(list) do
-      if not a.rooms[link.to] then kept[#kept + 1] = link end
-    end
-    map.links[from] = #kept > 0 and kept or nil
-  end
-  for wp, rid in pairs(map.waypoints) do
-    if a.rooms[rid] then map.waypoints[wp] = nil end
-  end
+  local all = {}
+  for id in pairs(a.rooms) do all[id] = true end
+  forget_rooms(a, all)
   for id, m in pairs(mismatches) do
     if m.area == a.name then mismatches[id] = nil end
   end
