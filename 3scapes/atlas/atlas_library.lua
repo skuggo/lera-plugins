@@ -414,6 +414,10 @@ end
 local RESETS = { visit = "per visit", boot = "reboot", reset = "on reset", time = "timer",
   changes = "changes" }
 
+-- The Map column: how the atlas keeps an area. "map" is an area known
+-- only from the shipped index, never walked.
+local MAP_WORDS = { map = "unwalked", per_boot = "per boot", dont_map = "off" }
+
 -- Colours (SGR codes) for the list.
 local SGR = { header = "1;4", dim = "90", name = "97", sub = "36", green = "32",
   yellow = "33", cyan = "96", magenta = "35", match = "1" }
@@ -470,7 +474,7 @@ local function area_cells(m, e, nw, wiz, now)
     right = true, colour = not walked and SGR.dim or (now - e.last_seen < 3600 and SGR.cyan) or nil }
   cells[#cells + 1] = { text = " " .. (RESETS[kind or ""] or "never"), width = 10,
     colour = not kind and SGR.dim or kind == "visit" and SGR.magenta or SGR.yellow }
-  cells[#cells + 1] = { text = e.mode, width = 6, colour = SGR.dim }
+  cells[#cells + 1] = { text = MAP_WORDS[e.mode] or e.mode, width = 8, colour = SGR.dim }
   if e.notes then cells[#cells + 1] = { text = " " .. e.notes } end
   return cells
 end
@@ -480,7 +484,7 @@ local function header_of(nw, wiz)
   local cells = { { text = "Area", width = nw } }
   if wiz then cells[#cells + 1] = { text = "Lvl", width = 4, right = true } end
   for _, c in ipairs({ { "Rooms", 5, true }, { "Seen", 5, true }, { "Left", 4, true },
-      { "Visit", 6, true }, { " Resets", 10 }, { "Map", 6 } }) do
+      { "Visit", 6, true }, { " Resets", 10 }, { "Map", 8 } }) do
     cells[#cells + 1] = { text = c[1], width = c[2], right = c[3] }
   end
   local plain = row_of(cells)
@@ -490,7 +494,7 @@ end
 -- The name column's width: the longest name, between 16 cells and what the
 -- popup leaves beside the other columns.
 local function name_width(entries, w, wiz)
-  local rest = (wiz and 5 or 0) + 6 + 6 + 5 + 7 + 11 + 7
+  local rest = (wiz and 5 or 0) + 6 + 6 + 5 + 7 + 11 + 9
   local longest = 4
   for _, e in ipairs(entries) do
     local n = #(e.display or area_names.plain(e.name)):gsub("[\128-\191]", "")
