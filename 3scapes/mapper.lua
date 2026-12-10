@@ -2348,6 +2348,17 @@ function M.shipped_kind(id)
   return s and s.kind or nil
 end
 
+-- How area `name` changes its layout: the shipped index's kind ("visit",
+-- "boot", "reset", "time"), "boot" for an area you marked per_boot,
+-- "changes" for one seen to change in no known way, nil when it stays.
+function M.area_changes(name)
+  local kind = shipped and shipped.area_changes and shipped.area_changes(name)
+  if kind then return kind end
+  local a = map.areas[name]
+  if a and a.mode == "per_boot" then return "boot" end
+  return M.is_changing(name) and "changes" or nil
+end
+
 -- Shipped area `name`'s level (from its .rating), or nil.
 function M.shipped_level(name)
   return shipped and shipped.area_level and shipped.area_level(name) or nil
