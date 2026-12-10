@@ -16,7 +16,7 @@ local stored = nil
 store = { load = function() end, get = function() return stored end, set = function(d) stored = d end,
   save = function() end, path = function() return "/tmp" end }
 local ri = { room = nil, room_id = nil, area = nil, exits = {}, dest = {} }
-local change_cbs, contents_cbs = {}, {}
+local change_cbs, contents_cbs, info_cbs = {}, {}, {}
 local fake_roominfo = {
   room = function() return ri.room end,
   room_id = function() return ri.room_id end,
@@ -28,6 +28,8 @@ local fake_roominfo = {
   on_room_change = function(fn) change_cbs[#change_cbs + 1] = fn; return #change_cbs end,
   off_room_change = function() return true end,
   on_room_contents = function(fn) contents_cbs[#contents_cbs + 1] = fn; return #contents_cbs end,
+  on_room_info = function(fn) info_cbs[#info_cbs + 1] = fn; return #info_cbs end,
+  off_room_info = function() return true end,
   off_room_contents = function() return true end,
 }
 plugin = { get = function(name) if name == "roominfo" then return fake_roominfo end end }
@@ -46,27 +48,37 @@ local DOCK = 266
 local function fresh(saved)
   package.loaded["mapper"] = nil
   stored = saved
-  change_cbs, contents_cbs = {}, {}
+  change_cbs, contents_cbs, info_cbs = {}, {}, {}
   local mp = require("mapper")
   mp.on_load()
   return mp
 end
 
 -- Enter a room the way the game does: Room.Info (skipped when it looks the
--- same as the last one), then Room.Contents marked as an entry.
-local last_sig = nil
+-- same as the last one; roominfo reports a change only for a new name or
+-- number), then Room.Contents marked as an entry. `late`: Room.Info comes
+-- after the entry instead.
+local last_sig, last_ident = nil, nil
+local late = false
 local function enter(id, name, area, exits, dest)
   local sig = id .. "|" .. name .. "|" .. table.concat(exits or {}, ",")
-  ri.room_id, ri.room, ri.area, ri.exits, ri.dest = id, name, area, exits or {}, dest or {}
-  if sig ~= last_sig then
-    for _, fn in ipairs(change_cbs) do fn(name, nil) end
+  local function info()
+    if sig == last_sig then return end
+    ri.room_id, ri.room, ri.area, ri.exits, ri.dest = id, name, area, exits or {}, dest or {}
+    if id .. "|" .. name ~= last_ident then
+      for _, fn in ipairs(change_cbs) do fn(name, nil) end
+    end
+    for _, fn in ipairs(info_cbs) do fn({ room = name }) end
+    last_sig, last_ident = sig, id .. "|" .. name
   end
-  last_sig = sig
-  for _, fn in ipairs(contents_cbs) do fn({ entry = true }) end
+  local function contents()
+    for _, fn in ipairs(contents_cbs) do fn({ entry = true }) end
+  end
+  if late then contents(); info() else info(); contents() end
 end
 
 local function sea_room(layer, exits)
-  enter(SEA_NUM, "Layer " .. layer .. " of the Sea of Chaos", "The Sea of Chaos", exits,
+  enter(SEA_NUM, "Layer " .. ({ "one", "two", "three" })[layer] .. " of the Sea of Chaos", "The Sea of Chaos", exits,
     {})
 end
 
@@ -170,13 +182,37 @@ check("no_layer_area_is_kept", mp.get_area("Sea of Chaos: layer 1") == nil)
 
 -- Loaded while standing in the sea: the run starts where you stand.
 ri.room_id, ri.room, ri.area, ri.exits = SEA_NUM, "Layer 3 of the Sea of Chaos", "The Sea of Chaos", { "e" }
+last_sig, last_ident = nil, nil
 mp = fresh(nil)
 local here = mp.current_room()
 check("loading_in_the_sea_places_you", here ~= nil and here.area == "Sea of Chaos: layer 3")
-last_sig = nil
 mp.on_input("e")
 sea_room(3, { "w" })
 check("and_the_map_grows_from_there", mp.current_room() and mp.current_room().id ~= here.id)
+
+-- Room.Info after the entry (or a frame that lags a room): the same map.
+late = true
+last_sig, last_ident = nil, nil
+ri.room_id, ri.room = nil, nil
+mp = fresh(nil)
+enter(DOCK, "A swirling Sea of Chaos", "The Sea of Chaos", { "enter" }, {})
+mp.on_input("enter")
+sea_room(1, { "e", "s" })
+local l0 = mp.current_room()
+check("late_frames_start_a_run", l0 and l0.area == "Sea of Chaos: layer 1", l0 and l0.area)
+mp.on_input("e"); sea_room(1, { "w", "e" })
+local l1 = mp.current_room()
+check("late_frames_still_move", l1 and l1.id ~= l0.id and l1.connections.w == l0.id)
+check("late_frames_fix_the_exits", l1 and l1.connections.e ~= nil and l1.connections.s == nil)
+mp.on_input("e"); sea_room(1, { "w", "e" })
+mp.on_input("w"); sea_room(1, { "w", "e" })
+check("late_frames_walk_back", mp.current_room().id == l1.id)
+mp.on_input("portal"); sea_room(2, { "portal", "n" })
+local l2 = mp.current_room()
+check("late_frames_follow_a_portal", l2 and l2.area == "Sea of Chaos: layer 2", l2 and l2.area)
+check("no_false_lost_in_late_order", (function()
+  for _, t in ipairs(mp.sea_trace()) do if t:find("lost") then return false end end
+  return true end)(), table.concat(mp.sea_trace(), " | "))
 
 out(failures == 0 and "ALL PASS" or (failures .. " FAILURES"))
 os.exit(failures == 0 and 0 or 1)
