@@ -213,6 +213,18 @@ check("library_line_shows_exits_left_but_no_rating", town_line
   and town_line:find("%s1%s") and town_line:find("never%s+fixed") and not town_line:find("Easy as Pie", 1, true)
   and not town_line:find("class", 1, true), town_line)
 
+-- Where the client draws ANSI the list is coloured: a bold header, and
+-- two-thirds explored in cyan.
+local coloured = {}
+ui.text_ansi = function(_, t) coloured[#coloured + 1] = t end
+library.render(ui.rect(0, 0, 120, 20))
+ui.text_ansi = nil
+local head, town_ansi = coloured[1], nil
+for _, t in ipairs(coloured) do if t:find("Town", 1, true) then town_ansi = t end end
+check("the_library_is_coloured", head and head:find("\27[1;4m", 1, true)
+  and town_ansi and town_ansi:find("\27[96m  67%", 1, true),
+  tostring(head) .. " | " .. tostring(town_ansi))
+
 -- Sorting and the map title's summary.
 areas.Abyss = { name = "Abyss", rooms = {}, mode = "fixed", submaps = {}, last_seen = 9999,
   rating = { words = "Dangerous" } }
