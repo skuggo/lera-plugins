@@ -252,6 +252,8 @@ local function build_save_data()
       desc_at = room.desc_at,
       seen = room.seen,
       note = room.note,
+      ways_at = room.ways_at,
+      ways_boot = room.ways_boot,
     }
   end
 
@@ -432,6 +434,9 @@ load_from = function(data)
           desc_at = tonumber(room.desc_at),
           seen = type(room.seen) == "table" and room.seen or nil,
           note = type(room.note) == "string" and room.note or nil,
+          -- When (and in which boot) a changing room's ways were seen.
+          ways_at = tonumber(room.ways_at),
+          ways_boot = tonumber(room.ways_boot),
         }
       end
     end
@@ -788,6 +793,45 @@ local function split_area(rid, name, raw, destinations)
   return raw .. ": " .. name
 end
 
+-- How long what you walk in a changing room holds, by the shipped map's
+-- kind for it: "boot" until the next reboot, "reset" an hour (the room
+-- re-rolls its ways at reset), "time" ten minutes (a timer re-links them).
+local STALE_AFTER = { reset = 3600, time = 600 }
+local AGE_EVERY = 60
+local last_age = nil
+
+-- Whether ways seen at `at` in boot `seen_boot` are stale for `kind`.
+local function stale(kind, at, seen_boot, now, boot)
+  if kind == "boot" then return seen_boot ~= nil and seen_boot ~= boot end
+  local span = STALE_AFTER[kind]
+  return span ~= nil and at ~= nil and at > 0 and now - at > span
+end
+
+-- At most once a minute: walked rooms whose ways have gone stale go back
+-- to what the shipped map knows of them (their fixed exits), and the links
+-- learned there that went stale are dropped, so walking maps them afresh.
+local function age_changing(now)
+  if last_age and now - last_age < AGE_EVERY then return end
+  last_age = now
+  local boot = current_boot()
+  for id, room in pairs(map.rooms) do
+    local s = shipped_room_of(id)
+    local kind = s and s.changes
+    if kind and room.ways_at and stale(kind, room.ways_at, room.ways_boot, now, boot) then
+      local conn = {}
+      for k, d in pairs(s.connections or {}) do conn[k] = d end
+      room.connections = conn
+      room.ways_at, room.ways_boot = nil, nil
+      local kept = {}
+      for _, l in ipairs(map.links[id] or {}) do
+        if not stale(kind, l.learned_at, l.boot, now, boot) then kept[#kept + 1] = l end
+      end
+      map.links[id] = #kept > 0 and kept or nil
+      changed(room.area or UNGROUPED)
+    end
+  end
+end
+
 local function process_room(rid, name, exits, destinations, area)
   if not rid or rid == 0 then return end
   -- Room.Info with a blank area names no area.
@@ -991,6 +1035,12 @@ local function process_room(rid, name, exits, destinations, area)
     end
   end
   local now = lera.time()
+  -- What this visit saw of a changing room's ways, and when (age_changing).
+  local sr = shipped_room_of(rid)
+  if sr and sr.changes then
+    room.ways_at, room.ways_boot = now, current_boot()
+  end
+  age_changing(now)
   last_save = last_save or now
   if now - last_save >= SAVE_EVERY then
     last_save = now
@@ -2300,8 +2350,10 @@ function M.links(room_id)
     local copy = {}
     for k, v in pairs(link) do copy[k] = v end
     copy.retry = copy.retry or retry[tostring(link.to) .. "|" .. tostring(link.command)]
+    local sr = shipped_room_of(room_id)
     copy.usable = link.fails < MAX_FAILS
       and not (area and area.mode == "per_boot" and link.boot ~= boot)
+      and not (sr and sr.changes and stale(sr.changes, link.learned_at, link.boot, lera.time(), boot))
     out[#out + 1] = copy
     have[tostring(link.to) .. "|" .. tostring(link.command)] = true
   end

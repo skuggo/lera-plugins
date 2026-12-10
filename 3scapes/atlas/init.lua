@@ -92,7 +92,10 @@ local function give_mudmap()
     local ok, mod = pcall(require, "atlas_mudmap")
     mudmap = ok and mod.new() or false
   end
-  if mudmap and mudmap.available() then m.set_shipped(mudmap) end
+  if mudmap and mudmap.available() then
+    m.set_shipped(mudmap)
+    area_names.set_shipped(mudmap)
+  end
   mudmap_given = true
 end
 
@@ -1758,8 +1761,15 @@ function M.on_load()
   layout.set_dir_hook(function(id, dir, dest)
     return hell.map_dir(path_of(id), path_of(dest))
   end)
-  -- Each cube drawn whole from its room numbers, on a map of its own.
-  layout.set_fixed_hook(function(id) return hell.place(path_of(id)) end)
+  -- Each cube drawn whole from its room numbers, on a map of its own; a
+  -- room the shipped map gives a place (a shifting maze, Kyoto) goes
+  -- there (false: the main map).
+  layout.set_fixed_hook(function(id)
+    local m = mapper()
+    local r = m and m.shipped_room and m.shipped_room(id)
+    if r and r.place then return r.place.map or false, r.place.x, r.place.y, 0 end
+    return hell.place(r and r.path)
+  end)
   hover.set_exit_label(function(id, dir, dest)
     local from = path_of(id)
     if not (from and hell.in_cube(from)) then return nil end
