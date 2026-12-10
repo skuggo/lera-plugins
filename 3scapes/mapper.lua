@@ -1240,7 +1240,7 @@ local sea_offsets = {
 local sea = nil        -- { layer, pos = {x, y, z}, cell, exits, fresh }
 local sea_moves = {}   -- { d, at }: direction commands sent since the last sea room
 -- A queued direction older than this moved you nowhere (blocked, refused).
-local SEA_MOVE_TTL = 5
+local SEA_MOVE_TTL = 10
 
 local function sea_dir(c)
   local d = normalize_dir(c)
@@ -1326,8 +1326,10 @@ local function sea_place(name, exits)
 end
 
 -- Lines that answer a move that did not happen: a sea monster blocking
--- the exit, or a command the game refused.
-local SEA_FAILED = { "blocks your way", "^What ?%?", "can't go that way", "cannot go that way" }
+-- the exit (the oldest move queued), or a command the game refused (the
+-- oldest one that is no exit here: a real exit never answers "What?").
+local SEA_BLOCKED = { "blocks your way", "can't go that way", "cannot go that way" }
+local SEA_REFUSED = "^What ?%?"
 
 -- Whether `d` is a way out of the cell you stand on: a compass step, a
 -- portal, or one of its named exits.
@@ -1352,11 +1354,22 @@ sea_line = function(p)
     return
   end
   if #sea_moves == 0 then return end
-  for _, pat in ipairs(SEA_FAILED) do
+  for _, pat in ipairs(SEA_BLOCKED) do
     if p:find(pat) then
       local m = table.remove(sea_moves, 1)
       sea_log("dropped " .. m.d .. ": " .. p)
       return
+    end
+  end
+  if p:find(SEA_REFUSED) then
+    local here = {}
+    for _, e in ipairs(sea.exits or {}) do here[sea_dir(e)] = true end
+    for i, m in ipairs(sea_moves) do
+      if not here[m.d] then
+        table.remove(sea_moves, i)
+        sea_log("dropped " .. m.d .. ": no exit here")
+        return
+      end
     end
   end
 end
