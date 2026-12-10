@@ -1121,7 +1121,8 @@ local function toggle_library(q)
     wm.popup.close()
     library_open = false
   end
-  wm.popup.open(library, { title = "Atlas library", width = 0.7, height = 0.6,
+  wm.popup.open(library, { title = q and ("Atlas library: " .. q) or "Atlas library",
+    width = 0.7, height = 0.6,
     on_close = function() library_open = false end })
   library_open = true
 end
