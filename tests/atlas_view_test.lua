@@ -615,5 +615,35 @@ do
   rooms[6] = nil
 end
 
+-- With a map generation the view keeps what it worked out between frames
+-- (which ghosts, which lines); a change to the map moves the generation on
+-- and the next frame shows it.
+do
+  local gen = 1
+  fake.generation = function() return gen end
+  local saved = rooms[2].exits
+  rooms[2].exits = { "w", "n" }
+  local function ghost_set()
+    stubs.clear()
+    local c = view.camera()
+    c.pitch = view.TILT
+    view.draw(rect, "Town", nil, c, { current = 1 })
+    local g = {}
+    for _, d in ipairs(stubs.drawn("polygon")) do
+      if d.opts.unwalked then g[d.opts.unwalked] = true end
+    end
+    return g
+  end
+  local first = ghost_set()
+  check("a_cached_frame_draws_the_same", first["2:n"] and not first["2:s"])
+  check("a_second_frame_reuses_the_plan", ghost_set()["2:n"] == true)
+  rooms[2].exits = { "w", "n", "s" }
+  gen = gen + 1
+  local after = ghost_set()
+  check("a_new_generation_shows_a_map_change", after["2:s"] == true)
+  rooms[2].exits = saved
+  fake.generation = nil
+end
+
 if failures > 0 then print(failures .. " FAILURES"); os.exit(1) end
 print("ALL PASS")
