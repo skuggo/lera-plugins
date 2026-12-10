@@ -1329,8 +1329,29 @@ end
 -- the exit, or a command the game refused.
 local SEA_FAILED = { "blocks your way", "^What ?%?", "can't go that way", "cannot go that way" }
 
+-- Whether `d` is a way out of the cell you stand on: a compass step, a
+-- portal, or one of its named exits.
+local function sea_way(d)
+  if sea_offsets[d] or d == "portal" then return true end
+  for _, e in ipairs(sea and sea.exits or {}) do
+    if e == d then return true end
+  end
+  return false
+end
+
+-- The last "<name> leaves <way>." seen where you stand: { d, at }. A
+-- follower sends nothing; the game moves them the way the leader went,
+-- right after this line.
+local sea_left = nil
+
 sea_line = function(p)
-  if not (sea and #sea_moves > 0 and map.current_room_id == sea.cell) then return end
+  if not (sea and map.current_room_id == sea.cell) then return end
+  local who, way = p:match("^(.-) leaves (%a+)%.$")
+  if who and sea_way(sea_dir(way:lower())) then
+    sea_left = { d = sea_dir(way:lower()), at = lera.time() }
+    return
+  end
+  if #sea_moves == 0 then return end
   for _, pat in ipairs(SEA_FAILED) do
     if p:find(pat) then
       local m = table.remove(sea_moves, 1)
@@ -1358,6 +1379,12 @@ local function sea_step(name, exits, start)
     return sea_start(name, exits)
   end
   local d = sea_walked()
+  -- No move of your own: following someone, you go the way they left.
+  if not d and sea_left and lera.time() - sea_left.at <= SEA_MOVE_TTL then
+    d = sea_left.d
+    sea_log("followed " .. d)
+  end
+  sea_left = nil
   local o = d and sea_offsets[d]
   -- A run Room.Info just started: this entry is the one that brought you.
   local fresh = sea.fresh
@@ -1398,7 +1425,10 @@ local function sea_on_info()
   if not (sea and map.current_room_id == sea.cell) then
     return sea_start(name, exits, true)
   end
+  -- A move pending (yours, or a leader's just seen leaving): this frame is
+  -- the next room's, which its entry places.
   if #sea_moves > 0 then return end
+  if sea_left and lera.time() - sea_left.at <= SEA_MOVE_TTL then return end
   if layer ~= sea.layer then
     sea_log("layer " .. sea.layer .. " -> " .. layer .. " (late Room.Info)")
     sea.layer = layer
