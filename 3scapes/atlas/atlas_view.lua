@@ -146,11 +146,24 @@ end
 -- pane's top-left, and a depth that grows towards the viewer. The camera
 -- looks at (pan_x, pan_y, floor), turned by yaw about the vertical and
 -- tilted by pitch from straight down.
+-- The camera's turn and tilt as sines and cosines, worked out again only
+-- when yaw or pitch moved: a frame projects thousands of points.
+local function trig(cam)
+  local t = cam._trig
+  if not t or t.yaw ~= cam.yaw or t.pitch ~= cam.pitch then
+    t = { yaw = cam.yaw, pitch = cam.pitch, c = math.cos(cam.yaw), s = math.sin(cam.yaw),
+      cp = math.cos(cam.pitch), sp = math.sin(cam.pitch) }
+    cam._trig = t
+  end
+  return t
+end
+
 function M.project(cam, x, y, z)
   local wx, wy, wz = x - cam.pan_x, y - cam.pan_y, (z - cam.floor) * FLOOR_H
-  local c, s = math.cos(cam.yaw), math.sin(cam.yaw)
+  local t = trig(cam)
+  local c, s = t.c, t.s
   local rx, ry = wx * c - wy * s, wx * s + wy * c
-  local cp, sp = math.cos(cam.pitch), math.sin(cam.pitch)
+  local cp, sp = t.cp, t.sp
   local sy = ry * cp - wz * sp
   local depth = ry * sp + wz * cp
   return cam.w / 2 + rx * cam.zoom, cam.h / 2 + sy * cam.zoom * ASPECT, depth
@@ -185,22 +198,46 @@ local FACES = {
 -- Whether a face with world normal n is turned towards the viewer: the
 -- same turn and tilt project() applies, read along the depth axis.
 local function facing(cam, n)
-  local c, s = math.cos(cam.yaw), math.sin(cam.yaw)
-  local ry = n[1] * s + n[2] * c
-  return ry * math.sin(cam.pitch) + n[3] * math.cos(cam.pitch) > 1e-6
+  local t = trig(cam)
+  local ry = n[1] * t.s + n[2] * t.c
+  return ry * t.sp + n[3] * t.cp > 1e-6
 end
 
+-- The faces turned to the viewer, for the camera's current angle.
+local function faces_shown(cam)
+  local t = trig(cam)
+  if not t.faces then
+    t.faces = {}
+    for _, f in ipairs(FACES) do
+      if facing(cam, f.n) then t.faces[#t.faces + 1] = f end
+    end
+  end
+  return t.faces
+end
+
+-- A colour shaded by k, made once per colour and shade: every box face
+-- asked for a new table each frame. The source's values are kept beside
+-- it, so a colour changed in place is shaded afresh.
+local shades = setmetatable({}, { __mode = "k" })
 local function shaded(color, k)
-  return { r = math.floor(color.r * k + 0.5), g = math.floor(color.g * k + 0.5),
-    b = math.floor(color.b * k + 0.5), a = color.a }
+  local per = shades[color]
+  if not per then per = {}; shades[color] = per end
+  local e = per[k]
+  if not e or e.r ~= color.r or e.g ~= color.g or e.b ~= color.b or e.a ~= color.a then
+    e = { r = color.r, g = color.g, b = color.b, a = color.a,
+      out = { r = math.floor(color.r * k + 0.5), g = math.floor(color.g * k + 0.5),
+        b = math.floor(color.b * k + 0.5), a = color.a } }
+    per[k] = e
+  end
+  return e.out
 end
 
 -- Draw room `id`'s box at (x, y, z) in `color`: the faces turned to the
 -- viewer, each shaded by the light it catches, the lid rimmed (in `rim`
 -- when given: a border room's area colour).
 local function draw_box(rect, cam, id, x, y, z, color, rim, extra)
-  for _, f in ipairs(FACES) do
-    if facing(cam, f.n) then
+  for _, f in ipairs(faces_shown(cam)) do
+    do
       local pts = {}
       for _, c in ipairs(f.c) do
         local px, py = M.project(cam, x + c[1] * BOX, y + c[2] * BOX, z + c[3] * BOX_H)
@@ -223,6 +260,33 @@ end
 
 local function shown(cam, r, submap)
   return r.submap == submap and (not M.one_floor(cam) or r.z == cam.floor)
+end
+
+-- What part of a layout a frame shows: the submap and, with one floor
+-- shown, which.
+local function view_key(cam, submap)
+  return tostring(submap) .. "|" .. (M.one_floor(cam) and tostring(cam.floor) or "*")
+end
+
+-- Plans: what a frame draws that does not depend on the camera's angle,
+-- zoom or pan (which rooms, which ways, where a ghost or a letter goes),
+-- worked out once per layout, map generation and `key` (the view, and any
+-- setting it reads); a frame then only projects and draws. Without a
+-- generation to tell a change by, every frame plans afresh.
+local plans = setmetatable({}, { __mode = "k" })
+local function plan(l, what, key, build)
+  local m = src()
+  local gen = m and m.generation and m.generation()
+  if gen == nil then return build() end
+  local per = plans[l]
+  if not per then per = {}; plans[l] = per end
+  local k = tostring(gen) .. "|" .. key
+  local p = per[what]
+  if not p or p.k ~= k then
+    p = { k = k, v = build() }
+    per[what] = p
+  end
+  return p.v
 end
 
 -- Link lines between shown rooms; a link into another submap is drawn as
@@ -256,52 +320,76 @@ end
 -- Links longer than this many cells are drawn as stubs (see draw_links).
 local FAR_LINK = 6
 
-local function draw_links(rect, cam, l, submap, hover, m)
-  -- An exit and its way back are one line; learned links each draw.
+-- The links a view draws, in order, with what does not change with the
+-- camera: { c, fa, fb, arrow (a one-way exit: an arrowhead), line (the
+-- line itself: an exit and its way back are one line), back (the far end
+-- leads back), learned, far, cells, key }.
+local function links_plan(cam, l, submap, m)
+  local items = {}
   local drawn = {}
   for _, c in ipairs(l.connectors) do
     local fa, fb = l.rooms[c.from], l.rooms[c.to]
-    -- A real exit with no way back: an arrowhead the way it goes.
-    if m and c.kind == "exit" and not c.cross and fa and fb and shown(cam, fa, submap)
-        and shown(cam, fb, submap) and leads(m, c.from, c.to) and not leads(m, c.to, c.from) then
-      local ax, ay = M.project(cam, fa.x, fa.y, fa.z)
-      local bx, by = M.project(cam, fb.x, fb.y, fb.z)
-      -- A long link drawn as stubs carries its arrowhead on the stub, not
-      -- out in the gap where no line is drawn.
-      local cells = math.max(math.abs(fa.x - fb.x), math.abs(fa.y - fb.y))
-      if cells > FAR_LINK and hover ~= c.from and hover ~= c.to then
-        bx, by = ax + (bx - ax) / cells * 0.6, ay + (by - ay) / cells * 0.6
-      end
-      arrowhead(rect, ax, ay, bx, by, COLOR.edge, c.from .. ":" .. c.to)
-    end
-    local a, b = l.rooms[c.from], l.rooms[c.to]
+    local arrow = m and c.kind == "exit" and not c.cross and fa and fb and shown(cam, fa, submap)
+        and shown(cam, fb, submap) and leads(m, c.from, c.to) and not leads(m, c.to, c.from)
     local pair = math.min(c.from, c.to) .. ":" .. math.max(c.from, c.to)
     local twice = c.kind == "exit" and drawn[pair]
-    if not c.cross and not twice and shown(cam, a, submap) and shown(cam, b, submap) then
-      if c.kind == "exit" then drawn[pair] = true end
+    local line = not c.cross and not twice and shown(cam, fa, submap) and shown(cam, fb, submap)
+    if line and c.kind == "exit" then drawn[pair] = true end
+    if arrow or line then
+      local it = { c = c, fa = fa, fb = fb, arrow = arrow, line = line,
+        key = c.from .. ":" .. c.to,
+        cells = math.max(math.abs(fa.x - fb.x), math.abs(fa.y - fb.y)) }
+      if line then
+        it.learned = c.kind == "hidden" or c.kind == "special" or c.kind == "conditional"
+          or c.kind == "transport" or c.kind == "gated"
+        it.far = math.abs(fa.x - fb.x) > 1.5 or math.abs(fa.y - fb.y) > 1.5
+        it.back = c.kind == "exit" and it.cells > FAR_LINK and leads(m, c.to, c.from)
+      end
+      items[#items + 1] = it
+    end
+  end
+  return items
+end
+
+local function draw_links(rect, cam, l, submap, hover, m)
+  local items = plan(l, "links", view_key(cam, submap), function()
+    return links_plan(cam, l, submap, m)
+  end)
+  for _, it in ipairs(items) do
+    local c, a, b = it.c, it.fa, it.fb
+    local cells = it.cells
+    local pointed = hover == c.from or hover == c.to
+    -- A real exit with no way back: an arrowhead the way it goes.
+    if it.arrow then
       local ax, ay = M.project(cam, a.x, a.y, a.z)
       local bx, by = M.project(cam, b.x, b.y, b.z)
-      local learned = c.kind == "hidden" or c.kind == "special" or c.kind == "conditional"
-        or c.kind == "transport" or c.kind == "gated"
+      -- A long link drawn as stubs carries its arrowhead on the stub, not
+      -- out in the gap where no line is drawn.
+      if cells > FAR_LINK and not pointed then
+        bx, by = ax + (bx - ax) / cells * 0.6, ay + (by - ay) / cells * 0.6
+      end
+      arrowhead(rect, ax, ay, bx, by, COLOR.edge, it.key)
+    end
+    if it.line then
+      local ax, ay = M.project(cam, a.x, a.y, a.z)
+      local bx, by = M.project(cam, b.x, b.y, b.z)
+      local learned, far = it.learned, it.far
       local color = not c.usable and COLOR.faded
         or (c.kind ~= "exit" and COLOR[c.kind]) or COLOR.edge
       -- A link between rooms that are not neighbours on the map is a jump:
-      -- dashed, so it reads as "goes far" rather than as a road.
-      local far = math.abs(a.x - b.x) > 1.5 or math.abs(a.y - b.y) > 1.5
-      -- Far jumps are only a hint until the pointer is on either end.
-      if far and c.kind == "exit" and c.usable ~= false and hover ~= c.from and hover ~= c.to then
+      -- dashed, so it reads as "goes far" rather than as a road. Far jumps
+      -- are only a hint until the pointer is on either end.
+      if far and c.kind == "exit" and c.usable ~= false and not pointed then
         color = COLOR.jump
       end
       -- A link that would cross more than FAR_LINK cells (a maze that does
       -- not fit the grid, many rooms linking to one hub) is a short stub at
       -- each end until you point at one: whole, they tangle the map.
-      local cells = math.max(math.abs(a.x - b.x), math.abs(a.y - b.y))
-      local pointed = hover == c.from or hover == c.to
       if cells > FAR_LINK and not pointed then
         local sx, sy = ax + (bx - ax) / cells * 0.6, ay + (by - ay) / cells * 0.6
         ui.line(rect, ax, ay, sx, sy, { color = color, width = 1, dash = 0.4 })
         hits[#hits + 1] = { x = sx, y = sy, jump = c.to }
-        if c.kind == "exit" and leads(m, c.to, c.from) then
+        if it.back then
           local tx, ty = bx + (ax - bx) / cells * 0.6, by + (ay - by) / cells * 0.6
           ui.line(rect, bx, by, tx, ty, { color = color, width = 1, dash = 0.4 })
           hits[#hits + 1] = { x = tx, y = ty, jump = c.from }
@@ -348,7 +436,10 @@ local function unwalked_dirs(m, room)
   return out
 end
 
-local function draw_unvisited(rect, cam, l, m, submap)
+-- The ghosts and stubs of the shown rooms' unwalked exits, in drawing
+-- order: { r, dir, step, id, half } (half: the next cell holds a room).
+local function unvisited_plan(cam, l, m, submap)
+  local items = {}
   local taken = {}
   for _, r in pairs(l.rooms) do
     taken[(r.submap or "") .. ":" .. r.x .. "," .. r.y .. "," .. r.z] = true
@@ -361,23 +452,34 @@ local function draw_unvisited(rect, cam, l, m, submap)
     if shown(cam, r, submap) and room then
       for _, dir in ipairs(unwalked_dirs(m, room)) do
         local step = STEP[dir]
-        local gx, gy = r.x + step[1], r.y + step[2]
-        local spot = (r.submap or "") .. ":" .. gx .. "," .. gy .. "," .. r.z
-        local ax, ay = M.project(cam, r.x, r.y, r.z)
-        if taken[spot] then
-          -- Half a step out of the room: enough to say "an exit goes on".
-          local bx, by = M.project(cam, r.x + step[1] * 0.5, r.y + step[2] * 0.5, r.z)
-          ui.line(rect, ax, ay, bx, by, { color = COLOR.unvisited })
-        else
-          taken[spot] = true
-          local bx, by = M.project(cam, gx, gy, r.z)
-          ui.line(rect, ax, ay, bx, by, { color = COLOR.unwalked_line, dash = 0.4 })
-          draw_box(rect, cam, nil, gx, gy, r.z, COLOR.unwalked, COLOR.unwalked_line,
-            { unwalked = id .. ":" .. dir })
-          label(rect, bx - 0.5, by - 0.5, "?", { color = COLOR.label })
-          hits[#hits + 1] = { x = bx, y = by, explore = { room = id, dir = dir } }
-        end
+        local spot = (r.submap or "") .. ":" .. (r.x + step[1]) .. "," .. (r.y + step[2]) .. "," .. r.z
+        items[#items + 1] = { r = r, dir = dir, step = step, id = id, half = taken[spot] }
+        taken[spot] = true
       end
+    end
+  end
+  return items
+end
+
+local function draw_unvisited(rect, cam, l, m, submap)
+  local items = plan(l, "unvisited", view_key(cam, submap), function()
+    return unvisited_plan(cam, l, m, submap)
+  end)
+  for _, it in ipairs(items) do
+    local r, step = it.r, it.step
+    local ax, ay = M.project(cam, r.x, r.y, r.z)
+    if it.half then
+      -- Half a step out of the room: enough to say "an exit goes on".
+      local bx, by = M.project(cam, r.x + step[1] * 0.5, r.y + step[2] * 0.5, r.z)
+      ui.line(rect, ax, ay, bx, by, { color = COLOR.unvisited })
+    else
+      local gx, gy = r.x + step[1], r.y + step[2]
+      local bx, by = M.project(cam, gx, gy, r.z)
+      ui.line(rect, ax, ay, bx, by, { color = COLOR.unwalked_line, dash = 0.4 })
+      draw_box(rect, cam, nil, gx, gy, r.z, COLOR.unwalked, COLOR.unwalked_line,
+        { unwalked = it.id .. ":" .. it.dir })
+      label(rect, bx - 0.5, by - 0.5, "?", { color = COLOR.label })
+      hits[#hits + 1] = { x = bx, y = by, explore = { room = it.id, dir = it.dir } }
     end
   end
 end
@@ -416,8 +518,13 @@ local function beyond(ax, ay, ex, ey)
 end
 M.beyond = beyond
 
-local function draw_borders(rect, cam, l, m, area, submap, hover)
-  local border, named = {}, {}
+-- Exits from the shown rooms into other areas, worked out without the
+-- camera: { border = set of border rooms, order, letter_of, legend, items },
+-- each item { r, other, nx, ny, named (the first exit to the neighbour on
+-- its floor, when there is no legend) }. Colours and names are looked up
+-- each frame: the settings can change them.
+local function borders_plan(cam, l, m, area, submap)
+  local border, named, items = {}, {}, {}
   local ids = {}
   for id, r in pairs(l.rooms) do
     if shown(cam, r, submap) then ids[#ids + 1] = id end
@@ -469,21 +576,13 @@ local function draw_borders(rect, cam, l, m, area, submap, hover)
       local other = dest and dest.area
       if other and other ~= area and not l.rooms[room.connections[dir]] then
         border[id] = true
-        local colour = area_colour(other)
         -- A compass exit points its way; any other leads up and right.
         local step = free_step(STEP[dir] or { 0.7, -0.7 }, function(dx, dy)
           return not taken[cell(r.x + dx, r.y + dy, r.z)]
         end)
         local nx, ny = r.x + step[1], r.y + step[2]
         taken[cell(nx, ny, r.z)] = true
-        local ax, ay = M.project(cam, r.x, r.y, r.z)
-        local ex, ey = M.project(cam, nx, ny, r.z)
-        ui.line(rect, ax, ay, ex, ey, { color = colour, width = 1.5 })
-        local lx, ly = beyond(ax, ay, ex, ey)
-        if legend then
-          label(rect, lx - 0.5, ly - 0.5, letter_of[other], { color = colour })
-          hits[#hits + 1] = { x = lx, y = ly, area = other }
-        end
+        local it = { r = r, other = other, nx = nx, ny = ny }
         -- Each neighbour is named once a floor; its other exits keep their
         -- coloured line (pointing at one names it).
         local near = legend
@@ -492,18 +591,40 @@ local function draw_borders(rect, cam, l, m, area, submap, hover)
         end
         if not near then
           named[#named + 1] = { area = other, x = nx, y = ny, z = r.z }
-          -- The name starts past the line's end: to its left when the
-          -- line points left, so the text never runs back over it.
-          local text = area_names.label(m, other)
-          local tx = lx < ex and lx - #text + 0.5 or lx - 0.5
-          label(rect, tx, ly - 0.5, text, { color = colour })
-          hits[#hits + 1] = { x = tx + #text / 2, y = ly, area = other }
+          it.named = true
         end
-        hits[#hits + 1] = { x = ex, y = ey, area = other }
+        items[#items + 1] = it
       end
     end
   end
-  return border, legend and order or nil, letter_of
+  return { border = border, order = order, letter_of = letter_of, legend = legend, items = items }
+end
+
+local function draw_borders(rect, cam, l, m, area, submap, hover)
+  local key = view_key(cam, submap) .. "|" .. tostring(area) .. "|" .. tostring(want("legend"))
+  local p = plan(l, "borders", key, function() return borders_plan(cam, l, m, area, submap) end)
+  for _, it in ipairs(p.items) do
+    local r, other = it.r, it.other
+    local colour = area_colour(other)
+    local ax, ay = M.project(cam, r.x, r.y, r.z)
+    local ex, ey = M.project(cam, it.nx, it.ny, r.z)
+    ui.line(rect, ax, ay, ex, ey, { color = colour, width = 1.5 })
+    local lx, ly = beyond(ax, ay, ex, ey)
+    if p.legend then
+      label(rect, lx - 0.5, ly - 0.5, p.letter_of[other], { color = colour })
+      hits[#hits + 1] = { x = lx, y = ly, area = other }
+    end
+    if it.named then
+      -- The name starts past the line's end: to its left when the line
+      -- points left, so the text never runs back over it.
+      local text = area_names.label(m, other)
+      local tx = lx < ex and lx - #text + 0.5 or lx - 0.5
+      label(rect, tx, ly - 0.5, text, { color = colour })
+      hits[#hits + 1] = { x = tx + #text / 2, y = ly, area = other }
+    end
+    hits[#hits + 1] = { x = ex, y = ey, area = other }
+  end
+  return p.border, p.legend and p.order or nil, p.letter_of
 end
 
 -- The legend: each neighbour's letter and name in its colour, top right of
@@ -643,7 +764,8 @@ end
 -- A small diamond beside each room that leads into submaps, no text. A
 -- click opens the submap when there is one; with several it picks the room,
 -- and the details strip lists them by name.
-local function draw_markers(rect, cam, l, submap)
+-- The shown rooms that lead into submaps, with those submaps: { from, subs }.
+local function markers_plan(cam, l, submap)
   local froms, seen_from = {}, {}
   for _, c in ipairs(l.connectors) do
     local a = l.rooms[c.from]
@@ -653,9 +775,21 @@ local function draw_markers(rect, cam, l, submap)
     end
   end
   table.sort(froms)
+  local items = {}
   for _, from in ipairs(froms) do
     local subs = M.entered_from(l, from, submap)
-    if #subs > 0 then
+    if #subs > 0 then items[#items + 1] = { from = from, subs = subs } end
+  end
+  return items
+end
+
+local function draw_markers(rect, cam, l, submap)
+  local items = plan(l, "markers", view_key(cam, submap), function()
+    return markers_plan(cam, l, submap)
+  end)
+  for _, it in ipairs(items) do
+    local from, subs = it.from, it.subs
+    do
       local a = l.rooms[from]
       local x, y = M.project(cam, a.x, a.y, a.z)
       -- A small diamond, no text: the strip lists the submaps by name.
@@ -675,7 +809,8 @@ end
 -- round it when there are several), the command named when the room is
 -- pointed at; a click is {jump = room}, shown on its own map.
 local OUT_OF = { out = true, leave = true, exit = true }
-local function draw_jumps(rect, cam, l, m, submap, hover)
+-- The shown rooms' jumps into other maps: { froms (sorted), per_room }.
+local function jumps_plan(cam, l, submap)
   local per_room = {}
   for _, c in ipairs(l.connectors) do
     local a, b = l.rooms[c.from], l.rooms[c.to]
@@ -691,7 +826,15 @@ local function draw_jumps(rect, cam, l, m, submap, hover)
   local froms = {}
   for id in pairs(per_room) do froms[#froms + 1] = id end
   table.sort(froms)
-  for _, from in ipairs(froms) do
+  return { froms = froms, per_room = per_room }
+end
+
+local function draw_jumps(rect, cam, l, m, submap, hover)
+  local p = plan(l, "jumps", view_key(cam, submap), function()
+    return jumps_plan(cam, l, submap)
+  end)
+  local per_room = p.per_room
+  for _, from in ipairs(p.froms) do
     local a = l.rooms[from]
     local x, y = M.project(cam, a.x, a.y, a.z)
     for i, c in ipairs(per_room[from]) do
@@ -791,16 +934,28 @@ function M.draw(rect, area, submap, cam, opts)
   local rim = area_colour(area)
 
   -- Rooms far to near, so nearer floors cover the ones behind.
-  local order = {}
-  for id, r in pairs(l.rooms) do
-    if shown(cam, r, submap) then
-      local _, _, depth = M.project(cam, r.x, r.y, r.z)
-      order[#order + 1] = { id = id, r = r, depth = depth }
+  local showing = plan(l, "rooms", view_key(cam, submap), function()
+    local list = {}
+    for id, r in pairs(l.rooms) do
+      if shown(cam, r, submap) then list[#list + 1] = { id = id, r = r } end
     end
-  end
-  table.sort(order, function(a, b)
-    if a.depth ~= b.depth then return a.depth < b.depth end
-    return a.id < b.id
+    return list
+  end)
+  -- Depth does not change with zoom: a zoom (or a frame that changed
+  -- nothing) keeps the order the last frame sorted.
+  local angle = string.format("%s|%.17g|%.17g|%.17g|%.17g|%.17g", view_key(cam, submap),
+    cam.yaw, cam.pitch, cam.pan_x, cam.pan_y, cam.floor)
+  local order = plan(l, "order", angle, function()
+    local list = {}
+    for i, o in ipairs(showing) do
+      local _, _, depth = M.project(cam, o.r.x, o.r.y, o.r.z)
+      list[i] = { id = o.id, r = o.r, depth = depth }
+    end
+    table.sort(list, function(a, b)
+      if a.depth ~= b.depth then return a.depth < b.depth end
+      return a.id < b.id
+    end)
+    return list
   end)
   -- Waypoint and place rooms are coloured; their names show in the details
   -- strip when pointed at (M.room_marks).
@@ -814,19 +969,22 @@ function M.draw(rect, area, submap, cam, opts)
     end
   end
   -- Stairs: "^" up, "v" down, so floors stacked in the top view show.
-  local stairs = {}
-  for _, c in ipairs(l.connectors) do
-    local mark = UP[c.dir] and "^" or DOWN[c.dir] and "v" or nil
-    -- Only stairs that really change floor: an "up" a slope stays level.
-    local a, b = l.rooms[c.from], l.rooms[c.to]
-    if mark and a and b and a.z == b.z then mark = nil end
-    if mark then
-      local have = stairs[c.from] or ""
-      if not have:find(mark, 1, true) then
-        stairs[c.from] = mark == "^" and mark .. have or have .. mark
+  local stairs = plan(l, "stairs", "", function()
+    local marks = {}
+    for _, c in ipairs(l.connectors) do
+      local mark = UP[c.dir] and "^" or DOWN[c.dir] and "v" or nil
+      -- Only stairs that really change floor: an "up" a slope stays level.
+      local a, b = l.rooms[c.from], l.rooms[c.to]
+      if mark and a and b and a.z == b.z then mark = nil end
+      if mark then
+        local have = marks[c.from] or ""
+        if not have:find(mark, 1, true) then
+          marks[c.from] = mark == "^" and mark .. have or have .. mark
+        end
       end
     end
-  end
+    return marks
+  end)
   local close = cam.zoom >= LABEL_ZOOM
   local margin = BOX * cam.zoom + 2
   local changed = m.mismatches and m.mismatches() or {}
