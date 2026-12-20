@@ -621,6 +621,25 @@ end
 do
   local gen = 1
   fake.generation = function() return gen end
+  local zoomed = view.camera()
+  local origin = layout.build("Town").rooms[1]
+  zoomed.pan_x, zoomed.pan_y, zoomed.floor = origin.x, origin.y, origin.z
+  zoomed.zoom = 20
+  view.draw(rect, "Town", nil, zoomed)
+  check("entire_zoomed_face_is_selectable", view.pick(25, 12) == 1)
+  check("outside_zoomed_face_is_clear", view.pick(27, 10) ~= 1)
+  local sort, sorts = table.sort, 0
+  table.sort = function(list, cmp)
+    if list[1] and type(list[1]) == "table" and list[1].depth then sorts = sorts + 1 end
+    return sort(list, cmp)
+  end
+  zoomed.pan_x = zoomed.pan_x + 0.1
+  view.draw(rect, "Town", nil, zoomed)
+  check("pan_reuses_depth_order", sorts == 0)
+  zoomed.yaw = 0.3
+  view.draw(rect, "Town", nil, zoomed)
+  table.sort = sort
+  check("rotation_rebuilds_depth_order", sorts == 1)
   local saved = rooms[2].exits
   rooms[2].exits = { "w", "n" }
   local function ghost_set()

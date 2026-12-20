@@ -84,6 +84,22 @@ check("hover_picks_a_room", atlas.hovered() == 2, tostring(atlas.hovered()))
 
 -- Drag to rotate, wheel to zoom.
 local cam = atlas.camera()
+do
+  local clicked, previous = 0, atlas.on_room_click
+  atlas.on_room_click = function() clicked = clicked + 1 end
+  local start = cam.yaw
+  atlas.on_pointer({ kind = "down", button = "left", fx = 17, fy = 11 })
+  for i = 1, 16 do
+    atlas.on_pointer({ kind = "move", fx = 17 + i / 4, fy = 11 })
+  end
+  atlas.render(rect, {})
+  atlas.on_pointer({ kind = "up", button = "left", fx = 21, fy = 11 })
+  check("slow_rotation_does_not_start_travel", clicked == 0 and cam.yaw ~= start)
+  atlas.on_pointer({ kind = "down", button = "left", fx = 21, fy = 11 })
+  atlas.on_pointer({ kind = "up", button = "left", fx = 21, fy = 11 })
+  check("click_after_drag_still_works", clicked == 1)
+  atlas.on_room_click, cam.yaw = previous, start
+end
 local yaw, zoom = cam.yaw, cam.zoom
 atlas.on_pointer({ kind = "down", button = "left", x = 10, y = 5, fx = 10.5, fy = 5.5 })
 atlas.on_pointer({ kind = "move", button = "left", x = 14, y = 5, fx = 14.5, fy = 5.5 })
