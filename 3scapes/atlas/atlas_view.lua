@@ -235,7 +235,13 @@ end
 -- Draw room `id`'s box at (x, y, z) in `color`: the faces turned to the
 -- viewer, each shaded by the light it catches, the lid rimmed (in `rim`
 -- when given: a border room's area colour).
+-- Orthographic projection gives every room the same silhouette. Save the
+-- first box's faces relative to its centre for picking the entire frame.
+local room_faces, room_radius
 local function draw_box(rect, cam, id, x, y, z, color, rim, extra)
+  local capture = id and #room_faces == 0
+  local cx, cy
+  if capture then cx, cy = M.project(cam, x, y, z) end
   for _, f in ipairs(faces_shown(cam)) do
     do
       local pts = {}
@@ -247,6 +253,13 @@ local function draw_box(rect, cam, id, x, y, z, color, rim, extra)
       local o = { color = shaded(color, f.shade), room = id, face = f.name }
       for k, v in pairs(extra or {}) do o[k] = v end
       ui.polygon(rect, pts, o)
+      if capture then
+        local face = {}
+        for i = 1, 7, 2 do
+          face[i], face[i + 1] = pts[i] - cx, pts[i + 1] - cy
+        end
+        room_faces[#room_faces + 1] = face
+      end
       if f.name == "top" or f.name == "bottom" then
         for i = 1, 7, 2 do
           local j = i + 2 > 8 and 1 or i + 2
@@ -915,6 +928,8 @@ end
 function M.draw(rect, area, submap, cam, opts)
   opts = opts or {}
   hits = {}
+  room_faces = {}
+  room_radius = cam.zoom * math.sqrt(2 * BOX * BOX + (BOX_H * FLOOR_H) ^ 2)
   labels = {}
   local m = src()
   local l = m and layout.build(area)
@@ -941,10 +956,9 @@ function M.draw(rect, area, submap, cam, opts)
     end
     return list
   end)
-  -- Depth does not change with zoom: a zoom (or a frame that changed
-  -- nothing) keeps the order the last frame sorted.
-  local angle = string.format("%s|%.17g|%.17g|%.17g|%.17g|%.17g", view_key(cam, submap),
-    cam.yaw, cam.pitch, cam.pan_x, cam.pan_y, cam.floor)
+  -- Panning shifts every depth by the same amount. Only the visible set
+  -- and viewing angles affect the order.
+  local angle = string.format("%s|%.17g|%.17g", view_key(cam, submap), cam.yaw, cam.pitch)
   local order = plan(l, "order", angle, function()
     local list = {}
     for i, o in ipairs(showing) do
@@ -1048,6 +1062,20 @@ function M.draw(rect, area, submap, cam, opts)
   return true
 end
 
+-- A projected box face is a convex quad. Its edges must all put the
+-- pointer on the same side, including when the map is upside down.
+local function on_face(points, x, y)
+  local positive, negative = false, false
+  for i = 1, 7, 2 do
+    local j = i == 7 and 1 or i + 2
+    local cross = (points[j] - points[i]) * (y - points[i + 1])
+      - (points[j + 1] - points[i + 1]) * (x - points[i])
+    if cross > 0 then positive = true elseif cross < 0 then negative = true end
+    if positive and negative then return false end
+  end
+  return positive or negative
+end
+
 -- What the last draw put under pane cell (px, py): a room id, a submap
 -- name, {area = name} for a border's area name, {entry = room} for a
 -- room's "[+N]" submap tag, or nil.
@@ -1062,6 +1090,13 @@ function M.pick(px, py)
       dy = math.abs(h.y - py) < 0.5 and 0 or PICK_RADIUS * 2
     end
     local d = math.sqrt(dx * dx + dy * dy)
+    -- Keep the generous near-centre target for small rooms. A painted
+    -- face wins over a nearby centre, with later (nearer) boxes on top.
+    if h.room and d <= room_radius then
+      for _, face in ipairs(room_faces) do
+        if on_face(face, px - h.x, py - h.y) then d = 0; break end
+      end
+    end
     if d <= best_d then
       best, best_d = h.room or h.submap or (h.area and { area = h.area })
         or (h.entry and { entry = h.entry }) or (h.explore and { explore = h.explore })
