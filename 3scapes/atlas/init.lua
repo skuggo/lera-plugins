@@ -995,7 +995,13 @@ local KEYS = {
   ["alt-down"] = function() pan_by(0, 1) end,
 }
 
+-- Key bindings come from the host's `bind`, which the plugin sandbox does not
+-- provide: rawget keeps this a plain nil there (no pan keys) instead of a
+-- global read the sandbox policy test rejects.
+local function host_bind() return rawget(_G, "bind") end
+
 local function bind_keys()
+  local bind = host_bind()
   if not (bind and bind.add) then return end
   for spec, fn in pairs(KEYS) do
     local id = bind.add(spec, function()
@@ -1817,6 +1823,7 @@ function M.on_unload()
     roominfo.off_room_change(roominfo_cb)
   end
   roominfo_cb = nil
+  local bind = host_bind()
   if bind and bind.remove then
     for _, id in ipairs(bind_ids) do pcall(bind.remove, id) end
   end

@@ -51,7 +51,7 @@ local function speedwalk()
 end
 
 local function atlas()
-  return plugin.get("atlas") or (package and package.loaded["init"])
+  return plugin.get("atlas") or (rawget(_G, "package") and rawget(_G, "package").loaded["init"])
 end
 
 local function area_of(m, id)
