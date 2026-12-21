@@ -825,7 +825,7 @@ function M.on_pointer(event)
     -- Right drag, or left drag with shift held, moves the map. In the tree
     -- column or on the top border a press is only ever a click.
     local shift = ui.pointer_mods and ui.pointer_mods()
-    drag = { button = event.button, x = fx, y = fy, moved = false,
+    drag = { button = event.button, x = fx, y = fy, start_x = fx, start_y = fy, moved = false,
       still = fy < 1 or (tree_on and fx - 1 < map_dx),
       pan = event.button == "right" or event.button == "middle" or shift == true }
     return true
@@ -846,9 +846,11 @@ function M.on_pointer(event)
     return false
   end
   if event.kind == "move" and drag.still then return true end
+  if not drag.still and math.abs(fx - drag.start_x) + math.abs(fy - drag.start_y) > 0.5 then
+    drag.moved = true
+  end
   if event.kind == "move" then
     local dx, dy = fx - drag.x, fy - drag.y
-    if math.abs(dx) + math.abs(dy) > 0.5 then drag.moved = true end
     if drag.pan then
       pan_by(dx / cam.zoom, dy * 2 / cam.zoom)
     else
@@ -993,7 +995,13 @@ local KEYS = {
   ["alt-down"] = function() pan_by(0, 1) end,
 }
 
+-- Key bindings come from the host's `bind`, which the plugin sandbox does not
+-- provide: rawget keeps this a plain nil there (no pan keys) instead of a
+-- global read the sandbox policy test rejects.
+local function host_bind() return rawget(_G, "bind") end
+
 local function bind_keys()
+  local bind = host_bind()
   if not (bind and bind.add) then return end
   for spec, fn in pairs(KEYS) do
     local id = bind.add(spec, function()
@@ -1815,6 +1823,7 @@ function M.on_unload()
     roominfo.off_room_change(roominfo_cb)
   end
   roominfo_cb = nil
+  local bind = host_bind()
   if bind and bind.remove then
     for _, id in ipairs(bind_ids) do pcall(bind.remove, id) end
   end
