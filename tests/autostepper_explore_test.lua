@@ -276,15 +276,25 @@ frame({ name = "Room B (dead end)", exits = { "s" } })
 quiet(mode.on_arrival)
 
 local hop2 = mode.next_step()
-check("next_step returns exactly one command over a multi-hop route",
-  hop2 and #hop2.commands == 1, hop2 and hop2.commands and #hop2.commands)
-check("raw is the route's first hop ('s', back toward A) -- not the frontier direction ('e') and not the whole path",
-  hop2 and hop2.raw == "s", hop2 and hop2.raw)
+check("next_step returns the entire route to the next unexplored room",
+  hop2 and table.concat(hop2.commands, ",") == "s,e")
+check("raw describes the whole frontier speedwalk", hop2 and hop2.raw == "s e")
+check("an outstanding route cannot be replaced by another frontier plan", mode.next_step() == nil)
+hop2.commands[2] = "n" -- Returning commands must not expose the retained arrival queue.
+frame({ name = "Room A", exits = { "e", "n" } })
+quiet(mode.on_arrival)
+local transit = mode.stats()
+check("first speedwalk entry commits only the first direction", transit.x == 0 and transit.y == 0)
+check("the intermediate room keeps its coordinate identity", mode.room_key() == "xyz:0,0,0")
+frame({ name = "Room C", exits = { "w" } })
+quiet(mode.on_arrival)
+local destination = mode.stats()
+check("second speedwalk entry commits its own copy of the retained direction", destination.x == 1 and destination.y == 0)
 mode.stop()
 
 -- ---- z is read from the room name, not dead-reckoned -------------------------
--- Every z/layer assertion above sits at the origin room, where pending_dir is
--- nil, map:move never runs, and dead reckoning (z stays 0) and the
+-- Every z/layer assertion above sits at the origin room, where pending_dirs is
+-- empty, map:move never runs, and dead reckoning (z stays 0) and the
 -- name-derived layer (also 0 for "Layer one...") are indistinguishable. No
 -- fixture above ever takes a "d" or "u" step, so the layer-override block in
 -- on_arrival -- the entire reason this module reads z from the room name
@@ -692,6 +702,301 @@ local after_reset_step = mode.next_step()
 check("reset discards a pending leave path",
   after_reset_step == nil, tostring(after_reset_step))
 mode.stop()
+
+-- ---- stop pauses, discard tears down, resume picks a paused run back up ----
+-- Task PR: stopping used to throw the map away outright (M.stop nilled map
+-- and profile), so there was no way to pause a run and resume it. M.stop()
+-- now PAUSES -- keeps map, profile, last_exits, last_name; clears active,
+-- pending_dir and pending_leave_path -- and M.discard() is the real teardown.
+quiet(function() mode.start(profile, "clear") end)
+frame(CAPTURE[1])
+quiet(mode.on_arrival)
+step = mode.next_step()
+frame(CAPTURE[2])
+quiet(mode.on_arrival)
+check("two rooms are mapped before stopping", mode.stats().rooms == 2,
+  tostring(mode.stats().rooms))
+
+mode.stop()
+check("-! keeps the map: rooms mapped is unchanged after a stop",
+  mode.stats().rooms == 2, tostring(mode.stats().rooms))
+check("stop leaves a retained map and profile", mode.retained() == true)
+check("a paused run still reports its area profile, not nil",
+  mode.profile() == profile, tostring(mode.profile()))
+check("next_step is nil while paused", mode.next_step() == nil)
+
+-- resume() must read the CURRENT room from roominfo, not the retained
+-- last_name: the run paused while last_name was a sea room (the frame
+-- above), but the player has since walked out by hand.
+ri_info = { room = "A dusty crossroads", room_id = nil, exits = {} }
+check("resume refuses when the CURRENT room is outside the area",
+  mode.resume() == false)
+check("a refused resume leaves the mode inactive", mode.active() == false)
+check("a refused resume keeps the map retained for a later try",
+  mode.retained() == true and mode.stats().rooms == 2,
+  tostring(mode.stats().rooms))
+
+-- Walk back inside by hand (no frame is delivered -- the run is paused, so
+-- nothing would record one) and resume again.
+ri_info = { room = "Layer one of the Sea of Chaos", room_id = nil, exits = {} }
+check("resume succeeds once the current room is back in the area",
+  mode.resume() == true)
+check("resume reactivates the mode", mode.active() == true)
+check("resume does not reset the map", mode.stats().rooms == 2,
+  tostring(mode.stats().rooms))
+mode.stop()
+
+-- The opposite direction of the same property, so a mutant that reads
+-- in_area(last_name) instead of the current room cannot pass by accident:
+-- stopped with last_name OUTSIDE the area, but currently standing back
+-- inside it. on_frame() only requires the mode to be active, not in_area, so
+-- last_name can be set to a non-sea room without on_arrival ever running (no
+-- on_arrival call here means the leave-area gate never fires and the run
+-- stays active until the explicit stop below).
+quiet(function() mode.start(profile, "clear") end)
+frame({ name = "A dusty crossroads", exits = { "n" } })
+mode.stop()
+ri_info = { room = "Layer one of the Sea of Chaos", room_id = nil, exits = {} }
+check("resume reads the CURRENT room, not the stale last_name",
+  mode.resume() == true)
+mode.stop()
+
+-- resume refuses outright once nothing is retained.
+mode.discard()
+check("discard clears the map", mode.stats().rooms == 0,
+  tostring(mode.stats().rooms))
+check("a discarded run reports no profile", mode.profile() == nil,
+  tostring(mode.profile()))
+check("discard clears retained()", mode.retained() == false)
+check("resume refuses with nothing retained", mode.resume() == false)
+
+-- resume refuses while a run is already active -- nothing to resume.
+quiet(function() mode.start(profile, "clear") end)
+frame(CAPTURE[1])
+quiet(mode.on_arrival)
+check("resume refuses while already active", mode.resume() == false)
+mode.stop()
+mode.discard()
+
+-- ---- a pending leave path does not survive a stop ---------------------------
+-- M.resume() deliberately does not re-clear pending_dir/pending_leave_path --
+-- that is M.stop()'s job -- so if a stop ever left one behind, a resume would
+-- hand it straight back to next_step() instead of falling through to
+-- frontier search.
+quiet(function() mode.start(hop_profile, "clear") end)
+frame({ name = "Room A", exits = { "e" } })
+quiet(mode.on_arrival)
+step = mode.next_step()
+frame({ name = "Room B", exits = { "w", "n" } })
+quiet(mode.on_arrival)
+check("leave arms a pending path before the stop", mode.leave() == true)
+mode.stop()
+check("resume succeeds back into the same room", mode.resume() == true)
+local after_stop_step = mode.next_step()
+check("a pending leave path does not survive a stop -- frontier search runs instead",
+  after_stop_step and after_stop_step.raw == "n",
+  after_stop_step and after_stop_step.raw)
+mode.stop()
+mode.discard()
+
+-- ---- reset works while paused, and leaves the run stopped -------------------
+quiet(function() mode.start(profile, "clear") end)
+frame(CAPTURE[1])
+quiet(mode.on_arrival)
+step = mode.next_step()
+frame(CAPTURE[2])
+quiet(mode.on_arrival)
+check("two rooms are mapped before a paused reset", mode.stats().rooms == 2,
+  tostring(mode.stats().rooms))
+mode.stop()
+quiet(function() mode.reset("paused reset") end)
+check("reset works on a paused (retained) map", mode.stats().rooms == 0,
+  tostring(mode.stats().rooms))
+check("reset while paused leaves the run stopped, not started",
+  mode.active() == false)
+mode.discard()
+
+-- reset while running leaves the run running.
+quiet(function() mode.start(profile, "clear") end)
+frame(CAPTURE[1])
+quiet(mode.on_arrival)
+check("one room is mapped before a running reset", mode.stats().rooms == 1,
+  tostring(mode.stats().rooms))
+quiet(function() mode.reset("running reset") end)
+check("reset while running leaves the run active", mode.active() == true)
+check("reset while running still gives a fresh map", mode.stats().rooms == 0,
+  tostring(mode.stats().rooms))
+mode.stop()
+mode.discard()
+
+-- ---- an arrival outside the area discards, not merely deactivates ----------
+-- Task 12's in_area check was already covered for deactivation; this pins
+-- that it is a full teardown now, so a later resume has nothing to work with.
+quiet(function() mode.start(profile, "clear") end)
+frame(CAPTURE[1])
+quiet(mode.on_arrival)
+step = mode.next_step()
+frame({ num = 412, area = "Town", name = "A dusty crossroads", exits = { "n" } })
+quiet(mode.on_arrival)
+check("leaving the area deactivates the mode", mode.active() == false)
+check("an arrival outside the area discards the map, not just pauses it",
+  mode.retained() == false, tostring(mode.retained()))
+check("a later resume finds nothing to resume", mode.resume() == false)
+
+-- ---- Task V: the area declares its vertical geometry -------------------------
+-- Root cause, from sea.log (the owner's `/log start` capture, line ~5300 on):
+-- 'd' increases the layer in this area (set_level_exit_pairs makes "down" the
+-- level-UP direction), but map.lua's DELTA used the ordinary lattice
+-- convention for every area. A vertical exit's destination therefore never
+-- matched a recorded coordinate, so it stayed a frontier forever, and the
+-- explorer ping-ponged between two rooms once the horizontal frontier ran out:
+--   trace: view reseeded xyz:8,6,1 -> xyz:8,6,2 / Step: u
+--   trace: view reseeded xyz:8,6,2 -> xyz:8,6,1 / Step: d
+-- A profile that declares M.vertical (areas/chaossea.lua) is how the area
+-- fixes this for map.lua, which has no way to know its own convention.
+local vertical_profile = {
+  name = "test-vertical",
+  exclude_exits = { out = true, enter = true, ["in"] = true },
+  dive_dirs = { "d" },
+  defer_dirs = { "u" },
+  default_policy = "clear",
+  vertical = { d = 1, u = -1 },
+  in_area = profile.in_area,
+  layer_of = profile.layer_of,
+  complete = function() return false end,
+}
+
+-- The regression test that matters: the owner's shape in miniature. Two
+-- rooms at the same x,y on adjacent layers, joined by d/u, with layer_of
+-- supplying z exactly as the real profile does. A step cap keeps a
+-- regression here a red case rather than a hung suite -- verified for real
+-- below, not just asserted: with M.new ignoring opts.vertical, this loop
+-- does not terminate within the cap (both "d" and "u" stay permanent
+-- frontiers, exactly as in the capture), which is how this case was
+-- confirmed to actually kill that mutant rather than passing by accident.
+quiet(function() mode.start(vertical_profile, "clear") end)
+frame({ name = "Layer two of the Sea of Chaos", exits = { "d" } })
+quiet(mode.on_arrival)
+check("the first room (layer two) is recorded", mode.stats().rooms == 1,
+  tostring(mode.stats().rooms))
+
+local STEP_CAP = 6
+local terminated = false
+for _ = 1, STEP_CAP do
+  local s = mode.next_step()
+  if not s then
+    terminated = true
+    break
+  end
+  if s.raw == "d" then
+    frame({ name = "Layer three of the Sea of Chaos", exits = { "u" } })
+  else
+    frame({ name = "Layer two of the Sea of Chaos", exits = { "d" } })
+  end
+  quiet(mode.on_arrival)
+end
+check("the owner's loop terminates within " .. STEP_CAP ..
+  " steps -- reports exhausted rather than stepping forever",
+  terminated, "still stepping after " .. STEP_CAP .. " calls")
+check("both rooms are mapped, and only both -- the map stopped growing",
+  mode.stats().rooms == 2, tostring(mode.stats().rooms))
+check("the run stops with stop_reason 'exhausted', not a completed leave",
+  mode.stop_reason() == "exhausted", mode.stop_reason())
+check("no spurious desync was raised along the way -- u/d stayed walkable "
+  .. "in the topology check throughout",
+  mode.desyncs() == 0, tostring(mode.desyncs()))
+mode.stop()
+mode.discard()
+
+-- The direction pinned against the capture, named explicitly so a future
+-- reader cannot re-derive the sign from first principles and get it wrong a
+-- third time (this is the second time it was gotten wrong: once in
+-- map.lua's DELTA, once more nearly shipped in the frontier prediction this
+-- task fixes). From "Layer two" (z=1), stepping 'd' must arrive at "Layer
+-- three" (z=2) -- sea.log's xyz:8,6,1 -> xyz:8,6,2.
+quiet(function() mode.start(vertical_profile, "clear") end)
+frame({ name = "Layer two of the Sea of Chaos", exits = { "d" } })
+quiet(mode.on_arrival)
+check("pinned to sea.log: standing on layer two (z=1)", mode.stats().z == 1,
+  tostring(mode.stats().z))
+local pin_step = mode.next_step()
+check("the only exit -- 'd' -- is the one taken", pin_step and pin_step.raw == "d",
+  pin_step and pin_step.raw)
+frame({ name = "Layer three of the Sea of Chaos", exits = { "u" } })
+quiet(mode.on_arrival)
+check("pinned to sea.log: stepping 'd' from layer two arrives at layer three (z=2)",
+  mode.stats().z == 2, tostring(mode.stats().z))
+mode.stop()
+mode.discard()
+
+-- ---- the tripwire speaks: every correction reaches the capture, only the
+-- first reaches the screen ------------------------------------------------
+-- Before this task the layer-correction override fired on EVERY vertical
+-- move, completely silently -- which is how the inverted-delta bug survived
+-- undetected in the first place. It still fires (the safety net is not
+-- removed), but now LOUDLY: lera.log() every time, and a screen line only
+-- the first time per run, since an unconditional print would be the same
+-- flood that hid the bug in the owner's capture.
+local logged = {}
+_G.lera = { log = function(msg) logged[#logged + 1] = msg end }
+local screen_logged = {}
+mode.set_logger(function(msg, kind)
+  screen_logged[#screen_logged + 1] = { msg = msg, kind = kind }
+end)
+
+quiet(function() mode.start(vertical_profile, "clear") end)
+-- The origin's reckoned z (0) already disagrees with "Layer two" (z = 1), so
+-- this first arrival alone forces a correction.
+frame({ name = "Layer two of the Sea of Chaos", exits = { "d" } })
+quiet(mode.on_arrival)
+check("a correction is counted", mode.stats().layer_corrections == 1,
+  tostring(mode.stats().layer_corrections))
+check("the correction reaches lera.log", #logged == 1, tostring(#logged))
+check("lera.log's message names the reckoned z, the name's layer, and the room",
+  logged[1] and logged[1]:find("z=0", 1, true) ~= nil
+    and logged[1]:find("layer 1", 1, true) ~= nil
+    and logged[1]:find("Layer two of the Sea of Chaos", 1, true) ~= nil,
+  logged[1])
+check("the first correction also reaches the screen", #screen_logged == 1,
+  tostring(#screen_logged))
+
+-- Force a second correction: jump the reckoned position somewhere never
+-- recorded (so there is no prior exit set to contradict -- no desync) that
+-- disagrees with the next frame's named layer.
+mode.debug_set_position(50, 50, 0)
+frame({ name = "Layer three of the Sea of Chaos", exits = { "u" } })
+quiet(mode.on_arrival)
+check("a second correction is counted", mode.stats().layer_corrections == 2,
+  tostring(mode.stats().layer_corrections))
+check("the second correction also reaches lera.log", #logged == 2, tostring(#logged))
+check("the second correction does NOT reach the screen -- only the first per run",
+  #screen_logged == 1, tostring(#screen_logged))
+
+-- A nil from next_step() is only exhaustion when stop_reason() says so. Asked
+-- again before the emitted move has arrived, it must say the move is in
+-- flight -- reported as exhaustion, that nil ends a run with rooms left.
+do
+  quiet(function() mode.start(profile, "clear") end)
+  frame({ name = "Layer one of the Sea of Chaos", exits = { "e", "w" } })
+  quiet(mode.on_arrival)
+  local first = mode.next_step()
+  local again = mode.next_step()
+  check("a step with a move in flight is not exhaustion",
+    first ~= nil and again == nil and mode.stop_reason() == "in flight",
+    tostring(mode.stop_reason()))
+  frame({ name = "Layer one of the Sea of Chaos", exits = { "w" } })
+  quiet(mode.on_arrival)
+  check("once the move lands the frontier is offered again",
+    mode.next_step() ~= nil)
+  mode.stop()
+  check("a stopped mode's nil is not exhaustion",
+    mode.next_step() == nil and mode.stop_reason() == "inactive")
+end
+
+mode.stop()
+mode.discard()
+mode.set_logger(nil)
+_G.lera = nil
 
 if failures > 0 then
   print(failures .. " FAILURE(S)")

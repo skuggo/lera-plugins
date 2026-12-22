@@ -122,17 +122,32 @@ local STFX_CAT_ANSI = {
 -- same way. Calling require() from inside a function instead defers it
 -- until the first actual render, long after every module has finished
 -- loading.
+-- Each returns nil in the public base, where the module is not installed.
+local function auto_mod(name) return require("util").optional_require(name) end
 local function trade_status()
-  return require("autotrader.tick").status()
+  -- `return m and m.status()` truncated status()'s FIVE return values to one,
+  -- so trade_pending arrived nil and the "pending=%d" format below killed the
+  -- whole stats render. `and` adjusts a call on its right to a single value;
+  -- a plain tail call does not.
+  local m = auto_mod("autotrader.tick")
+  if not m then return nil end
+  return m.status()
 end
 local function raid_settings()
-  return require("autoraid").settings()
+  local m = auto_mod("autoraid"); return m and m.settings()
 end
 local function voyage_settings()
-  return require("autovoyage").settings()
+  local m = auto_mod("autovoyage"); return m and m.settings()
 end
 local function herd_settings()
-  return require("autoherd").settings()
+  local m = auto_mod("autoherd"); return m and m.settings()
+end
+-- The Automation section is entirely automation: with none of the modules
+-- installed there is nothing to report, so the public base omits the header
+-- rather than drawing four "off" rows for features it does not have.
+local function automation_available()
+  return auto_mod("autotrader.tick") or auto_mod("autoraid")
+      or auto_mod("autovoyage") or auto_mod("autoherd")
 end
 
 function M.lines(width)
@@ -221,18 +236,25 @@ function M.lines(width)
       add(pagelib.trunc(fmt_session(elapsed), width))
     end
 
+    -- One hue per track so the four are distinguishable at a glance -- the
+    -- whole block rendered flat before, which made a wall of near-identical
+    -- numbers. A gain is the part worth noticing, so it is the brightest
+    -- thing on the row; the label carries the track's colour and the total
+    -- stays white so the figure itself never fights the hue for attention.
     local half = math.floor(width / 2)
     local xp_data = {
-      { label = "Vis:", val = S.vis, gain = S.vis_gain },
-      { label = "Kap:", val = S.kap, gain = S.kap_gain },
-      { label = "Soe:", val = S.soe, gain = S.soe_gain },
-      { label = "Aud:", val = S.aud, gain = S.aud_gain },
+      { label = "Vis:", val = S.vis, gain = S.vis_gain, col = C.cyan },
+      { label = "Kap:", val = S.kap, gain = S.kap_gain, col = C.yellow },
+      { label = "Soe:", val = S.soe, gain = S.soe_gain, col = C.magenta },
+      { label = "Aud:", val = S.aud, gain = S.aud_gain, col = C.green },
     }
     for i = 1, #xp_data, 2 do
       local function cell(d)
-        local s = string.format("%s%d", d.label, d.val)
+        local s = d.col .. d.label .. pagelib.RESET
+          .. C.white .. pagelib.fmt_num(d.val or 0) .. pagelib.RESET
         if d.gain and d.gain > 0 then
-          s = s .. string.format(" (+%d)", d.gain)
+          s = s .. C.bright_green .. string.format(" (+%s)",
+                pagelib.fmt_num(d.gain)) .. pagelib.RESET
         end
         return s
       end
@@ -242,18 +264,23 @@ function M.lines(width)
     end
 
     add(pagelib.trunc(C.dim .. "Session gained:" .. pagelib.RESET, width))
+    -- Same hues as the totals above, so a track keeps its colour between the
+    -- two blocks. Session figures are themselves gains, hence bright green.
     local sess_data = {
-      { label = "Vis:", val = S.vis_session },
-      { label = "Kap:", val = S.kap_session },
-      { label = "Soe:", val = S.soe_session },
-      { label = "Aud:", val = S.aud_session },
+      { label = "Vis:", val = S.vis_session, col = C.cyan },
+      { label = "Kap:", val = S.kap_session, col = C.yellow },
+      { label = "Soe:", val = S.soe_session, col = C.magenta },
+      { label = "Aud:", val = S.aud_session, col = C.green },
     }
+    local function scell(d)
+      if not d then return "" end
+      return d.col .. d.label .. pagelib.RESET
+        .. ((d.val or 0) > 0 and C.bright_green or C.dim)
+        .. pagelib.fmt_num(d.val or 0) .. pagelib.RESET
+    end
     for i = 1, #sess_data, 2 do
-      local left = pagelib.trunc(
-        string.format("%s%d", sess_data[i].label, sess_data[i].val), half)
-      local right_d = sess_data[i + 1]
-      local right = right_d and string.format("%s%d", right_d.label, right_d.val) or ""
-      add(pagelib.trunc(left .. " " .. right, width))
+      add(pagelib.trunc(pagelib.trunc(scell(sess_data[i]), half)
+        .. " " .. scell(sess_data[i + 1]), width))
     end
   end
 
@@ -264,10 +291,31 @@ function M.lines(width)
   local enemy_name = (S.mob_name_full and S.mob_name_full ~= "None") and S.mob_name_full
     or ((S.en5 and S.en5 ~= "None") and S.en5 or "None")
   add(pagelib.kv(width, "Target:", enemy_name, S.combat and C.bright_red or C.dim))
-  add(pagelib.trunc(string.format(
-    "En:%s Status:%s Rounds:%d Est:%d%%",
-    S.en5 or "None", (S.ens and S.ens ~= "") and S.ens or "-", S.rndz or 0, S.estatus_pct or 0),
-    width))
+  -- "En:" is dropped: S.en5 is the wire's five-character truncation of the
+  -- same mob the Target line above already names in full ("Growi" for "a
+  -- growing mutated cur"), so it was a worse copy of the line directly above
+  -- it.
+  --
+  -- Both remaining health figures are coloured with pagelib.pct_color, the
+  -- same green-to-red ramp the rest of the pane uses for a health reading.
+  -- Not inverted to "green means nearly dead": a health percentage reads as a
+  -- health bar everywhere else in this plugin, and making this one alone run
+  -- the other way would be a trap at a glance mid-fight.
+  do
+    local ens = (S.ens and S.ens ~= "") and S.ens or "-"
+    -- The wire's status text is usually a percentage ("8%"); colour it on that
+    -- number when there is one and leave any non-numeric status neutral.
+    local ens_pct = tonumber(tostring(ens):match("^(%d+)"))
+    local ens_col = ens_pct and pagelib.pct_color(ens_pct) or C.white
+    local est = S.estatus_pct or 0
+    add(pagelib.trunc(
+      C.dim .. "Status:" .. pagelib.RESET .. ens_col .. ens .. pagelib.RESET
+      .. "  " .. C.dim .. "Rounds:" .. pagelib.RESET
+      .. C.white .. tostring(S.rndz or 0) .. pagelib.RESET
+      .. "  " .. C.dim .. "Est:" .. pagelib.RESET
+      .. pagelib.pct_color(est) .. est .. "%" .. pagelib.RESET,
+      width))
+  end
 
   -- ---- Active effects / STFX (7349-7382, gated show_stats_buffs) ------
   if S.stfx and #S.stfx > 0 and page_opts.get("show_stats_buffs") then
@@ -301,17 +349,23 @@ function M.lines(width)
 
   -- ---- Automation (lera-only, gated show_stats_automation) -- see the -----
   -- module comment above for the disclosure and the deferred-require note.
-  if page_opts.get("show_stats_automation") then
+  if page_opts.get("show_stats_automation") and automation_available() then
     add(pagelib.header(width, "Automation"))
 
+    -- Each row is gated on its OWN module, not just on the section: the
+    -- modules are installed as a set today, but one missing member must
+    -- drop its row rather than nil-format the whole page.
     local trade_phase, trade_pending = trade_status()
-    local trade_on = page_opts.get("auto_trade")
-    add(pagelib.kv(width, "Auto-Trade:",
-      string.format("%s (phase=%s pending=%d)", trade_on and "ON" or "off",
-        trade_phase, trade_pending),
-      trade_on and C.bright_green or C.dim))
+    if trade_phase then
+      local trade_on = page_opts.get("auto_trade")
+      add(pagelib.kv(width, "Auto-Trade:",
+        string.format("%s (phase=%s pending=%d)", trade_on and "ON" or "off",
+          trade_phase, trade_pending),
+        trade_on and C.bright_green or C.dim))
+    end
 
     local ar = raid_settings()
+    if ar then
     local raid_on = page_opts.get("auto_raid")
     local raid_last = "none"
     if ar.last_dispatch then
@@ -321,19 +375,23 @@ function M.lines(width)
     add(pagelib.kv(width, "Auto-Raid:",
       string.format("%s (last: %s)", raid_on and "ON" or "off", raid_last),
       raid_on and C.bright_green or C.dim))
+    end
 
     local av = voyage_settings()
+    if av then
     local voyage_on = page_opts.get("auto_voyage")
     local voyage_last = (av.log and #av.log > 0) and av.log[#av.log] or "none"
     add(pagelib.kv(width, "Auto-Voyage:",
       string.format("%s (last: %s)", voyage_on and "ON" or "off", voyage_last),
       voyage_on and C.bright_green or C.dim))
+    end
 
     -- Auto-Herd, mirroring the three rows above. Its log entries are
     -- { t = "HH:MM", desc = ... } records rather than Auto-Voyage's plain
     -- strings, hence the join. It is the one automation that SPENDS the
     -- player's daler and was the one missing from both status surfaces.
     local ah = herd_settings()
+    if ah then
     local herd_on = page_opts.get("auto_herd")
     local herd_last = "none"
     if ah.log and #ah.log > 0 then
@@ -343,6 +401,7 @@ function M.lines(width)
     add(pagelib.kv(width, "Auto-Herd:",
       string.format("%s (last: %s)", herd_on and "ON" or "off", herd_last),
       herd_on and C.bright_green or C.dim))
+    end
   end
 
   return lines

@@ -152,7 +152,7 @@ end
 
 local function no_data_lines(add, width)
   add(pagelib.header(width, "Trade Goods"))
-  add(pagelib.trunc(C.dim .. "No data -- enable with: vtoggle mip_trade_goods" .. pagelib.RESET, width))
+  add(pagelib.trunc(C.dim .. "No data yet -- town prices arrive as the guild reports them" .. pagelib.RESET, width))
 end
 
 -- ---------------------------------------------------------------------------
@@ -187,6 +187,13 @@ end
 
 -- Market Movers (guild_viking.lua:3376-3437 build_mover_rows's movers part;
 -- rendering shape from draw_mover_row, :3507-3540).
+-- Profit and margin get fixed, right-aligned cells for the same reason the
+-- town and good names get %- padded ones: they are the only remaining
+-- variable-width fields, so a four-digit profit next to a five-digit one used
+-- to push the margin column sideways row by row.
+local MOVER_PROFIT_W = 8   -- "+13464d"
+local MOVER_MARGIN_W = 7   -- "(100/u)"
+
 local function mover_row(width, rank, a)
   local left = string.format("%s%2d.%s %s%-12s%s",
     C.cyan, rank, pagelib.RESET, cc.good_color(a.good), cc.good_label(a.good), pagelib.RESET)
@@ -194,8 +201,10 @@ local function mover_row(width, rank, a)
     C.white, town_short(a.buy_lin), pagelib.RESET, C.yellow, a.buy, pagelib.RESET)
   local sell = string.format("%s%-10s%s %s%4d%s",
     C.white, town_short(a.sell_lin), pagelib.RESET, C.bright_green, a.sell, pagelib.RESET)
-  local tail = string.format("%s+%dd%s  %s(%d/u)%s",
-    C.bright_green, a.profit or 0, pagelib.RESET, C.dim, a.margin or 0, pagelib.RESET)
+  local tail = pagelib.rjust(C.bright_green .. string.format("+%dd", a.profit or 0)
+      .. pagelib.RESET, MOVER_PROFIT_W)
+    .. "  " .. pagelib.rjust(C.dim .. string.format("(%d/u)", a.margin or 0)
+      .. pagelib.RESET, MOVER_MARGIN_W)
   local hot_tag = market.mover_is_hot(a.sell, a.sell_lin, a.good)
     and ("  " .. C.bright_green .. "HOT" .. pagelib.RESET) or ""
   return pagelib.trunc(left .. " " .. buy .. C.dim .. " -> " .. pagelib.RESET .. sell .. "  " .. tail
@@ -204,42 +213,84 @@ end
 
 -- Refined Goods (guild_viking.lua:3376-3437's refined part; rendering shape
 -- from draw_refsell_row, :3544-3572).
+-- Every numeric field gets its own fixed cell. Padding the stock block as a
+-- whole was not enough: the unit price ahead of it was still variable-width,
+-- so a three-digit price ("264/u") pushed everything after it one cell right
+-- of a two-digit one, and inside the block "have 1365" and "have 847" put
+-- their (~value) parentheses in different columns.
+local REF_PRICE_W = 6    -- "264/u", right-aligned on the digits
+local REF_HAVE_W  = 10   -- "have 1365"
+local REF_VALUE_W = 12   -- "(~96915d)", right-aligned
+local REF_DEMAND_W = 13  -- "Demand: 118" plus the gap before "N blocked"
+
 local function refsell_row(width, rank, r)
-  local left = string.format("%s%2d.%s %s%-12s%s%s -> %s%s%-10s%s %s%d/u%s",
+  local left = string.format("%s%2d.%s %s%-12s%s%s -> %s%s%-10s%s",
     C.cyan, rank, pagelib.RESET, cc.good_color(r.good), cc.good_label(r.good), pagelib.RESET,
-    C.dim, pagelib.RESET, C.bright_green, town_short(r.sell_lin), pagelib.RESET,
-    C.bright_green, r.sell, pagelib.RESET)
+    C.dim, pagelib.RESET, C.bright_green, town_short(r.sell_lin), pagelib.RESET)
+  local price = pagelib.rjust(C.bright_green .. string.format("%d/u", r.sell or 0)
+    .. pagelib.RESET, REF_PRICE_W)
   local stock
   if (r.stock or 0) > 0 then
-    stock = string.format("%shave %d%s  %s(~%dd)%s",
-      C.yellow, r.stock, pagelib.RESET, C.bright_green, r.value or 0, pagelib.RESET)
+    stock = pagelib.trunc(C.yellow .. "have " .. tostring(r.stock) .. pagelib.RESET, REF_HAVE_W)
+      .. pagelib.rjust(C.bright_green .. string.format("(~%dd)", r.value or 0)
+        .. pagelib.RESET, REF_VALUE_W)
   else
-    stock = C.dim .. "no stock" .. pagelib.RESET
+    -- Spans both cells so Demand lands in the same column either way.
+    stock = pagelib.trunc(C.dim .. "no stock" .. pagelib.RESET, REF_HAVE_W + REF_VALUE_W)
   end
-  local demand = string.format("%sDemand: %d%s", C.dim, r.demand or 0, pagelib.RESET)
+  local demand = pagelib.trunc(string.format("%sDemand: %d%s", C.dim, r.demand or 0, pagelib.RESET),
+    REF_DEMAND_W)
   local blocked = (r.blocked or 0) > 0
-    and string.format("  %s%d blocked%s", C.cyan, r.blocked, pagelib.RESET) or ""
-  return pagelib.trunc(left .. "  " .. stock .. "  " .. demand .. blocked, width)
+    and string.format("%s%d blocked%s", C.cyan, r.blocked, pagelib.RESET) or ""
+  return pagelib.trunc(left .. price .. "  " .. stock .. "  " .. demand .. blocked, width)
 end
 
 -- Auto-Trade status / log (guild_viking.lua:3376-3437's at_line part;
 -- job-segment shape from at_build_job_segs, :3288-3306).
+-- Fixed columns. Every field here was variable-width and concatenated with
+-- literal gaps, so the source town, the arrow, the profit and the margin all
+-- slid with the length of the good's name and the quantity's digits -- and
+-- job_row is what BOTH "Last run:" and the Auto-Trade Log render, so neither
+-- section lined up.
+local JOB_VERB_W  = 5    -- "sell " / "buy "
+local JOB_QTY_W   = 7    -- "1200x"
+local JOB_GOOD_W  = 14   -- longest good label
+local JOB_TOWN_W  = 11
+local JOB_PROFIT_W = 8   -- "+12345d"
+
 local function job_row(width, j, indent)
   local pad = string.rep(" ", indent or 4)
   local out = C.dim .. "- " .. pagelib.RESET
-  out = out .. ((j.mode == "sell")
-    and (C.cyan .. "sell " .. pagelib.RESET)
-    or (C.green .. "buy " .. pagelib.RESET))
-  out = out .. C.white .. (j.qty or 0) .. "x " .. pagelib.RESET
-  out = out .. cc.good_color(j.good) .. cc.good_label(j.good) .. pagelib.RESET
+
+  out = out .. pagelib.trunc((j.mode == "sell")
+    and (C.cyan .. "sell" .. pagelib.RESET)
+    or (C.green .. "buy" .. pagelib.RESET), JOB_VERB_W)
+
+  out = out .. pagelib.trunc(
+    C.white .. tostring(j.qty or 0) .. "x" .. pagelib.RESET, JOB_QTY_W)
+
+  out = out .. pagelib.trunc(
+    cc.good_color(j.good) .. cc.good_label(j.good) .. pagelib.RESET, JOB_GOOD_W)
+
+  local src
   if j.mode == "buy" and j.btown_lin then
-    out = out .. "  " .. C.white .. town_short(j.btown_lin) .. pagelib.RESET
+    src = C.white .. town_short(j.btown_lin) .. pagelib.RESET
   elseif j.stock then
-    out = out .. "  " .. C.dim .. "(stock)" .. pagelib.RESET
+    src = C.dim .. "(stock)" .. pagelib.RESET
+  else
+    src = ""
   end
-  out = out .. " " .. C.dim .. "->" .. pagelib.RESET .. " "
-  out = out .. C.bright_green .. town_short(j.stown_lin) .. pagelib.RESET
-  out = out .. "  " .. C.bright_green .. string.format("+%dd", j.profit or 0) .. pagelib.RESET
+  out = out .. pagelib.trunc(src, JOB_TOWN_W)
+
+  out = out .. C.dim .. "-> " .. pagelib.RESET
+  out = out .. pagelib.trunc(
+    C.bright_green .. town_short(j.stown_lin) .. pagelib.RESET, JOB_TOWN_W)
+
+  -- Profit right-aligned so the digits stack rather than the plus signs.
+  local prof = string.format("+%dd", j.profit or 0)
+  out = out .. string.rep(" ", math.max(0, JOB_PROFIT_W - #prof))
+    .. C.bright_green .. prof .. pagelib.RESET
+
   if (j.margin or 0) > 0 then
     out = out .. "  " .. C.dim .. string.format("(%d/u)", j.margin) .. pagelib.RESET
   end
@@ -333,7 +384,7 @@ local function movers_block_lines(add, width)
   local arb = market.compute_market_movers()
   if #arb == 0 then
     add(pagelib.trunc(
-      C.dim .. "Gathering data - need town prices (vtoggle mip_trade_goods)" .. pagelib.RESET, width))
+      C.dim .. "Gathering data - waiting on town prices" .. pagelib.RESET, width))
   else
     local show_n = (S.autotrade and S.autotrade.show_n) or 6
     local shown = math.min(#arb, show_n)

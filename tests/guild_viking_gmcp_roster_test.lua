@@ -31,20 +31,8 @@ local RESERVED = RESERVED_KEYS
 for _, name in ipairs({ "handlers.trade", "handlers.kingdom", "handlers.voyage",
                         "handlers.city" }) do
   local mod = require(name)
-  for key, fn in pairs(mod) do
-    if not RESERVED[key] then protocol.handler(key, fn) end
-  end
-  for _, pat in ipairs(mod._patterns or {}) do
-    protocol.pattern_handler(pat.pattern, pat.fn)
-  end
   for key, fn in pairs(mod._gmcp or {}) do
     protocol.gmcp_handler(key, fn)
-  end
-  for _, k in ipairs(mod._retired_keys or {}) do
-    protocol.retired_key(k)
-  end
-  for _, pat in ipairs(mod._retired_patterns or {}) do
-    protocol.retired_pattern(pat)
   end
 end
 
@@ -57,7 +45,11 @@ end
 -- `stats` is a comma-joined string in a fixed order on both transports; the
 -- server builds exactly one such string and MIP embeds it, so the parse is the
 -- same. The order is combat,trade,craft,sea,wild,land,charm.
-roster({ staff = {
+-- staff arrives as ONE ROTATING SLICE per push: the server walks a cursor and
+-- sends staff_<idx> with staff_total/staff_slices alongside, because a full
+-- roster does not fit a package's page budget. The client accumulates slices
+-- by index until it holds the whole list.
+roster({ staff_total = 1, staff_slices = 1, staff_0 = {
   { id = 3, name = "Ingrid", assigned = "smithy", stat = "craft",
     stats = "10,20,30,40,50,60,70", trait = "diligent", loyalty = 5,
     age = "young", arrive = 1234, best_stat = "charm" },
@@ -70,21 +62,83 @@ check("staff stat lands on stat_key", st.stat_key == "craft", st.stat_key)
 check("staff arrive lands on arrive_at", st.arrive_at == 1234, st.arrive_at)
 check("staff scalar fields", st.name == "Ingrid" and st.trait == "diligent"
       and st.loyalty == 5 and st.age == "young")
+check("staff counters land", S.staff_total == 1 and S.staff_slices == 1,
+      S.staff_total .. "/" .. S.staff_slices)
 -- The stat string is positional, so a decoder that mapped it to the wrong
 -- names would still produce seven numbers. Each is named here.
 check("staff stats map to their names in order",
       st.stats.combat == 10 and st.stats.trade == 20 and st.stats.craft == 30
       and st.stats.sea == 40 and st.stats.wild == 50 and st.stats.land == 60
       and st.stats.charm == 70)
-roster({ staff = { { name = "Bare" } } })
+roster({ staff_slices = 1, staff_0 = { { name = "Bare" } } })
 check("staff defaults match the MIP handler's",
       S.staff_list[1].assigned_to == "0" and S.staff_list[1].stat_key == ""
       and S.staff_list[1].trait == "0" and S.staff_list[1].loyalty == 3
       and S.staff_list[1].age == "veteran" and S.staff_list[1].arrive_at == 0)
-local many = {}
-for i = 1, 60 do many[i] = { name = "S" .. i } end
-roster({ staff = many })
-check("staff cap at 50", #S.staff_list == 50, #S.staff_list)
+
+-- Rotation: the server sends one slice per push, so the list must FILL IN
+-- across frames rather than be rebuilt from whichever slice arrived last.
+-- A rebuild-per-frame handler passes every assertion above and still leaves
+-- the roster showing only the newest slice, which is the bug this guards.
+local many_a, many_b = {}, {}
+for i = 1, 30 do many_a[i] = { name = "A" .. i } end
+for i = 1, 30 do many_b[i] = { name = "B" .. i } end
+roster({ staff_total = 60, staff_slices = 2, staff_0 = many_a })
+check("one slice alone renders as a partial list", #S.staff_list == 30, #S.staff_list)
+roster({ staff_1 = many_b })
+check("the next push accumulates onto it", #S.staff_list == 60, #S.staff_list)
+check("slices stitch in index order", S.staff_list[1].name == "A1"
+      and S.staff_list[31].name == "B1", S.staff_list[31].name)
+-- A re-sent slice replaces its own index rather than appending, so a roster
+-- cannot drift as staff are hired or die.
+roster({ staff_0 = { { name = "A1b" } } })
+check("a re-sent slice replaces in place", #S.staff_list == 31
+      and S.staff_list[1].name == "A1b", #S.staff_list)
+
+-- A delta carrying no slice at all must leave the roster alone. Blanking it
+-- here is the bug that took the grades off the Refineries panel.
+roster({ staff_total = 64 })
+check("a sliceless delta keeps the roster", #S.staff_list == 31, #S.staff_list)
+check("but still updates the counter", S.staff_total == 64, S.staff_total)
+-- A shrinking roster drops its stale tail: slices past the new count go.
+roster({ staff_total = 1, staff_slices = 1, staff_0 = { { name = "Only" } } })
+check("a shrunk roster drops the stale tail", #S.staff_list == 1
+      and S.staff_list[1].name == "Only", #S.staff_list)
+
+-- A slice index ABOVE the old fixed scan range (0..7). Slices hold 4 records
+-- now so they fit one PROTOCOL_FRAME_MAX page, which makes a 55-strong roster
+-- 14 slices -- and the reader used to scan 0..7 only, so everything past index
+-- 7 was silently dropped on the floor. That is what produced "Hired Folk
+-- (2 of 55)" on screen: the tail of the list and nothing else.
+roster({ staff_total = 36, staff_slices = 9, staff_8 = {
+  { name = "Tail Ninth", assigned = "smithy", stat = "craft", best_stat = "craft",
+    stats = "1,2,3,4,5,6,7", trait = "taskmaster", loyalty = 3, age = "veteran",
+    arrive = 0, id = 99 },
+} })
+-- Slices accumulate in S.staff_parts.slices (util.merge_roster), by index.
+local slices = S.staff_parts and S.staff_parts.slices
+check("a slice past index 7 is accumulated, not ignored",
+  slices and slices[8] ~= nil and #slices[8] == 1, slices and #(slices[8] or {}))
+check("the accumulated high slice reaches staff_list",
+  (function()
+     for _, r in ipairs(S.staff_list or {}) do
+       if r.name == "Tail Ninth" then return true end
+     end
+     return false
+   end)(), #(S.staff_list or {}))
+
+-- ---- hird ------------------------------------------------------------------
+-- hird rotates the same way, and Bonds resolves its pair ids against
+-- S.hird_by_id -- a half-filled accumulator is what renders "#7 + #8".
+roster({ hird_total = 2, hird_slices = 2,
+         hird_0 = { { id = 7, name = "Sigrun" } } })
+check("hird slice 0 lands by id", S.hird_by_id[7] ~= nil
+      and S.hird_by_id[7].name == "Sigrun")
+roster({ hird_1 = { { id = 8, name = "Toste" } } })
+check("hird accumulates across pushes", S.hird_by_id[7] ~= nil
+      and S.hird_by_id[8] ~= nil and #S.hird_list == 2, #S.hird_list)
+roster({ hird_total = 2 })
+check("a sliceless hird delta keeps the roster", #S.hird_list == 2, #S.hird_list)
 
 -- ---- bonds -----------------------------------------------------------------
 roster({ bonds = { { a = 3, b = 7, ticks = 12, tier = 2 } } })
@@ -115,6 +169,20 @@ check("courier run fields", S.courier.runs[1].good == "timber"
 roster({ courier_tier = 4 })
 check("a tier-only courier delta leaves the runs standing",
       S.courier.tier == 4 and #S.courier.runs == 1)
+
+-- A 'vcourier gift' runner carries gift=1 and the rep it pays on arrival; a
+-- fetch run reads gift=false.
+roster({
+  courier_tier = 3,
+  courier = { { good = "grain", village = "Birka", secs = 300, amount = 10,
+                cost = 0, fee = 0, gift = 1, rep = 13 },
+              { good = "iron", village = "Havn", secs = 60, amount = 4,
+                cost = 90, fee = 12 } },
+})
+check("a gift run is flagged with its rep", S.courier.runs[1].gift == true
+      and S.courier.runs[1].rep == 13 and S.courier.runs[1].village == "Birka")
+check("a fetch run is not a gift", S.courier.runs[2].gift == false
+      and S.courier.runs[2].rep == 0)
 
 -- ---- spy + spy_scouts ------------------------------------------------------
 roster({
@@ -168,8 +236,8 @@ check("a hall-only vfind delta leaves the lists standing",
       S.vfind.tier == 3 and #S.vfind.postings == 1 and #S.vfind.offers == 1
       and #S.vfind.auctions == 1)
 
--- ---- hird ------------------------------------------------------------------
-roster({ hird = {
+-- ---- hird record fields ----------------------------------------------------
+roster({ hird_total = 2, hird_slices = 1, hird_0 = {
   { id = 11, name = "Bjorn", status = "ready", level = 4, atk = 12, def = 9,
     loyalty = 5, hired = 900, age = "prime", mode = "offensive", champ = 1,
     wpn = 2, arm = 3 },
@@ -247,6 +315,36 @@ local after = protocol.gmcp_stats().unknown
 check("an unmapped key is counted under its own GMCP name, not applied",
       (after["gneeds"] or 0) > before and after["rneeds"] ~= nil
       and after["some_future_key"] ~= nil)
+
+-- ---- paged rosters: the server's fixed <name>_page + <name>_from keys ----
+-- The server replaced the rotating <name>_<n> keys with one window per push.
+-- The client neither routed nor parsed the new keys, so the hird and staff
+-- lists stayed empty.
+S.hird_parts, S.hird_total = {}, 0
+local function hm(id, name, status) return { id = id, name = name, status = status } end
+roster({ hird_total = 5, hird_slices = 2, hird_from = 0,
+         hird_page = { hm(11, "Ulf", "city_pool"), hm(12, "Bjorn", "personal_guard"),
+                       hm(13, "Sigrid", "garrison") } })
+check("hird_page: the first window fills the first three members",
+      #S.hird_list == 3 and S.hird_by_id[11] and S.hird_by_id[11].status == "city_pool",
+      #S.hird_list)
+roster({ hird_from = 3, hird_page = { hm(14, "Astrid", "city_pool"), hm(15, "Leif", "wounded") } })
+check("hird_page: the next window completes the hird in member order",
+      #S.hird_list == 5 and S.hird_list[4].name == "Astrid" and S.hird_by_id[15] ~= nil,
+      #S.hird_list)
+roster({ hird_from = 0, hird_page = { hm(11, "Ulf", "unit_leader"),
+         hm(12, "Bjorn", "personal_guard"), hm(13, "Sigrid", "garrison") } })
+check("hird_page: a re-sent window replaces rather than appends",
+      #S.hird_list == 5 and S.hird_by_id[11].status == "unit_leader", #S.hird_list)
+roster({ hird_total = 3, hird_from = 0, hird_page = { hm(11, "Ulf", "unit_leader"),
+         hm(12, "Bjorn", "personal_guard"), hm(13, "Sigrid", "garrison") } })
+check("hird_page: a shrunk hird leaves no stale tail",
+      #S.hird_list == 3 and S.hird_by_id[15] == nil, #S.hird_list)
+S.staff_parts, S.staff_total = {}, 0
+roster({ staff_total = 2, staff_slices = 1, staff_from = 0,
+         staff_page = { { name = "Grima" }, { name = "Oddny" } } })
+check("staff_page: staff arrive through the page keys too",
+      #S.staff_list == 2 and S.staff_list[2].name == "Oddny", #S.staff_list)
 
 if failures > 0 then
   print("FAILURES: " .. failures)

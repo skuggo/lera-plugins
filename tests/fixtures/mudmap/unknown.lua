@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="Unknown",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[501]={["connections"]={},["exits"]={},["layer"]="default",["name"]="Some Workroom",["x"]=0,["y"]=0,},},["version"]=1,}

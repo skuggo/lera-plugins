@@ -17,6 +17,15 @@ pagelib.C = {
   white        = "\27[37m",
   dim          = "\27[90m",
   magenta      = "\27[35m",
+  -- Added so the goods table can separate colours that previously had to
+  -- share a slot (six meats collapsing onto two reds, most notably). Plain
+  -- SGR 3x/9x codes, same family as the ten above -- nothing here needs
+  -- 256-colour or truecolour support.
+  bright_yellow  = "\27[93m",
+  bright_magenta = "\27[95m",
+  bright_white   = "\27[97m",
+  blue           = "\27[34m",
+  bright_blue    = "\27[94m",
 }
 
 -- Strip SGR escapes and measure what's left. Simpler than the trunc walker
@@ -64,6 +73,21 @@ function pagelib.trunc(s, width)
     out[#out + 1] = pagelib.RESET
   end
   return table.concat(out)
+end
+
+-- Right-align to exactly `width` visible cells, padding on the LEFT. The
+-- counterpart to trunc's left-align, for numeric columns: a column of prices
+-- or profits has to stack on its digits, not on its leading "+" or "(", or
+-- every row with one more digit pushes the rest of the line sideways.
+--
+-- Over-wide input is truncated from the left to keep the cell's width exact,
+-- since the low-order digits are the ones that matter least to lose.
+function pagelib.rjust(s, width)
+  s = s or ""
+  if width < 0 then width = 0 end
+  local visible = pagelib.visible_width(s)
+  if visible >= width then return pagelib.trunc(s, width) end
+  return string.rep(" ", width - visible) .. s
 end
 
 -- Ported from LEGACY's fmt_num (/home/simon/code/3s_scripts_old/lua/guild_viking.lua:7423):
@@ -161,6 +185,38 @@ function pagelib.kv(width, label, value, value_color)
   local raw = pagelib.C.dim .. (label or "") .. pagelib.RESET .. " " ..
     (value_color or "") .. tostring(value)
   return pagelib.trunc(raw, width)
+end
+
+-- Wrap a list of already-coloured parts under `label`, breaking BETWEEN
+-- parts so an escape sequence is never split and a name is never cut
+-- mid-word. Continuation lines are indented to the label's width, so the
+-- list reads as one block. Returns an array of lines.
+--
+-- kv() truncates, which is right for a single value but silently ate the
+-- tail of the long comma-joined lists (civic buildings, consumption) --
+-- "Poorhouse" arriving as "Poorhous" with the rest of the list gone.
+function pagelib.wrap_parts(width, label, parts, sep)
+  sep = sep or ", "
+  local lines = {}
+  if #parts == 0 then return lines end
+  local indent = string.rep(" ", #label + 1)
+  local head = pagelib.C.dim .. label .. pagelib.RESET .. " "
+  local cur, cur_w = head, #label + 1
+  local first = true
+  for _, part in ipairs(parts) do
+    local pw = pagelib.visible_width(part)
+    local sw = first and 0 or #sep
+    if not first and cur_w + sw + pw > width then
+      lines[#lines + 1] = cur
+      cur, cur_w = indent, #indent
+      sw = 0
+    end
+    cur = cur .. (sw > 0 and sep or "") .. part
+    cur_w = cur_w + sw + pw
+    first = false
+  end
+  if cur_w > #indent then lines[#lines + 1] = cur end
+  return lines
 end
 
 -- cols: array of { title = string, w = number | "*" } -- exactly one "*"

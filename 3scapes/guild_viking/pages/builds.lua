@@ -42,13 +42,18 @@ local BLDG_NAMES = {
   tannery = "Tannery", fishery = "Fishery", farm = "Farm", apiary = "Apiary",
   longhouse = "Longhouse", garrison = "Garrison", palisade = "Palisade",
   watchtower = "Watchtower", mead_hall = "Mead Hall", thrall_pen = "Thrall Pen",
-  muster_ground = "Muster Ground", settler_plots = "Settler Plots", well = "Well",
+  muster_ground = "Muster Ground", settler_plots = "Settler Plots", well = "Well", matbur = "Matbur",
   mead_cellar = "Mead Cellar", salting_house = "Salting House", bakehouse = "Bakehouse",
   furriers_lodge = "Furrier's Lodge", mine = "Mine", smelter = "Smelter",
   weaponry = "Weaponry", armoury = "Armoury", goldsmith = "Goldsmith's Hall",
   skald_hall = "Skald's Hall", moat = "Moat", castle = "Castle",
   throne_room = "Throne Room", hiring_hall = "Hiring Hall", herbyrgi = "Levy Grounds",
   siege_workshop = "Siege Workshop", prison = "Prison",
+  -- Added after the port; the fallback got these right already, but keep both
+  -- pages reading from one complete list.
+  sheepfold = "Sheepfold", henhouse = "Henhouse", piggery = "Piggery", byre = "Byre",
+  stable = "Stable", butchery = "Butchery", weaver = "Weaver", smokehouse = "Smokehouse",
+  creamery = "Creamery", matbur = "Matbur",
 }
 
 local function bldg_display(id)
@@ -73,11 +78,20 @@ end
 -- across a separately-colored number and a ratio-independent bar tone.
 -- Content fidelity over pixel fidelity, same precedent as the
 -- veterancy-bar note in pages/army.lua.
+-- The good name was %-padded but the done/need ratio was not, so the progress
+-- bars slid with the number of digits -- "12/40" and "1200/4000" pushed the
+-- bar to different columns on consecutive rows of the same project.
+local MAT_GOOD_W  = 13
+local MAT_RATIO_W = 12   -- "12000/15000"
+
 local function mat_row(width, mg)
   local color = pagelib.pct_color(mg.done or 0, mg.need or 1)
-  return pagelib.trunc(string.format("  %s%-12s%s %d/%d %s",
-    cc.good_color(mg.good), cc.good_label(mg.good), pagelib.RESET,
-    mg.done or 0, mg.need or 0, pagelib.bar(12, mg.done or 0, mg.need or 1, color)), width)
+  local ratio = string.format("%d/%d", mg.done or 0, mg.need or 0)
+  return pagelib.trunc("  "
+    .. pagelib.trunc(cc.good_color(mg.good) .. cc.good_label(mg.good)
+                     .. pagelib.RESET, MAT_GOOD_W)
+    .. pagelib.trunc(C.white .. ratio .. pagelib.RESET, MAT_RATIO_W)
+    .. pagelib.bar(12, mg.done or 0, mg.need or 1, color), width)
 end
 
 -- ---------------------------------------------------------------------------
@@ -108,9 +122,12 @@ local function construction_lines(add, width)
   end
   for _, pb in ipairs(list) do
     local status_text, status_color = construction_status(pb)
-    add(pagelib.trunc(string.format("%s%-16s%s T%d  %s%s%s",
-      C.white, bldg_display(pb.bldg_id), pagelib.RESET, pb.tier or 1,
-      status_color, status_text, pagelib.RESET), width))
+    -- Tier gets its own column too: "T1" and "T10" are different widths, so
+    -- the status text moved between rows.
+    add(pagelib.trunc(
+      pagelib.trunc(C.white .. bldg_display(pb.bldg_id) .. pagelib.RESET, 18)
+      .. pagelib.trunc(C.dim .. "T" .. tostring(pb.tier or 1) .. pagelib.RESET, 5)
+      .. status_color .. status_text .. pagelib.RESET, width))
 
     if pb.mats and #pb.mats > 0 then
       -- Time-to-completion bar, only while the build clock is running and
@@ -262,7 +279,19 @@ end
 local function staff_lines(add, width)
   local list = S.staff_list or {}
   if #list == 0 then return end
-  add(pagelib.header(width, "Hired Folk"))
+  -- The roster is capped on the wire -- a full one does not fit a package's
+  -- page budget -- so say so when it is. A partial list that reads as complete
+  -- is the failure this whole mechanism exists to avoid: you would otherwise
+  -- look at 28 of 64 staff and conclude the other 36 had wandered off.
+  -- The roster arrives one rotating slice per push, so the first few frames
+  -- after a connect show a partial list. Say so rather than letting it read as
+  -- a complete roster that happens to be short.
+  local total = tonumber(S.staff_total) or 0
+  if total > 0 and #list < total then
+    add(pagelib.header(width, "Hired Folk (" .. #list .. " of " .. total .. ")"))
+  else
+    add(pagelib.header(width, "Hired Folk"))
+  end
   for _, sf in ipairs(list) do
     add(pagelib.trunc(C.bright_green .. (sf.name or "?") .. pagelib.RESET, width))
 

@@ -1,0 +1,1 @@
+return {["area"]={["mode"]="fixed",["name"]="Ruin",},["format"]="atlas-area",["links"]={},["mudmap"]=1,["rooms"]={[301]={["connections"]={},["exits"]={},["layer"]="default",["name"]="Rubble",["x"]=0,["y"]=0,},},["version"]=1,}

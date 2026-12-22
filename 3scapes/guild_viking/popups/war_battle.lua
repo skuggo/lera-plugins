@@ -46,6 +46,7 @@
 -- and this module's send commands both key on.
 local pagelib = require("pagelib")
 local maplib = require("maplib")
+local details = require("popups.hover_details")
 local state = require("state")
 local track = require("popups.pointer_track").tracker()
 
@@ -55,11 +56,30 @@ local track = require("popups.pointer_track").tracker()
 -- and a reserved wall slot. `compact` drops both.
 --
 -- The one cost (see maplib's COMPACT note): a glyph longer than one char
--- truncates to its first. Every UGLYPH entry is a single letter; the only
--- computed glyph is a duplicate unit's ordinal, `tostring(u.ord)`, which
--- would truncate at ord >= 10 -- far past the handful of same-type units a
--- board carries.
-local GRID_OPTS = { compact = true }
+-- truncates to its first. Every UGLYPH entry is a single letter, and so is
+-- the server's per-unit letter (`u.g`), which is checked for length before
+-- it is used. The legacy fallback is a duplicate unit's ordinal,
+-- `tostring(u.ord)`, which would truncate at ord >= 10 -- far past the
+-- handful of same-type units a board carries.
+-- Axis labels, matching the in-game board exactly: letters across the top
+-- (A, B, C...) and 1-based row numbers down the side, which is also how
+-- 'vbattle' names a square ("D2"). The grid was rendered without them, so the
+-- pane showed a field of glyphs with no way to read a coordinate off it.
+local function col_letter(c) return string.char(65 + c) end
+local function row_number(r) return tostring(r + 1) end
+
+-- The battle board counts rows from the BOTTOM: coord_at() names a square
+-- char(65+gc) .. (h - gr), so grid row 0 is game row h. A label of r+1 would
+-- therefore print the axis upside down -- someone reading "1" off the top
+-- row and typing D1 would order a unit to the far end of the field. The
+-- label needs the board's height, so the opts are built per render rather
+-- than shared as a constant.
+local function grid_opts(b)
+  local h = (b and b.height) or 8
+  return { compact = true, col_headers = true, row_headers = true,
+           col_label = col_letter,
+           row_label = function(r) return tostring(h - r) end }
+end
 
 local S = state.S
 local C = pagelib.C
@@ -82,6 +102,14 @@ local UGLYPH = {
 }
 
 -- BTERR_NAME (guild_viking.lua:14157-14158), ported verbatim.
+-- Short type names for the generated letter key, matching UNIT_LEGEND's.
+local ULABEL = {
+  skirmishers = "skirm", bogmenn = "bows", shieldwall = "wall",
+  huscarls = "huscarl", berserkir = "berserk", moose = "moose",
+  ally_levy = "allies", siege = "siege",
+  foe_raiders = "raiders", foe_levy = "levy", foe_hird = "hird",
+}
+
 local BTERR_NAME = {
   ["."] = "plains", ["^"] = "hills", ["*"] = "forest",
   w = "marsh", ["="] = "fjord", x = "chokepoint", ["#"] = "rampart",
@@ -144,19 +172,52 @@ end
 -- 14110, 14201).
 local function make_grid(b)
   local w, h = b.width or 8, b.height or 8
+  local tiles = require("tiles")
+  local rows = {}
+  for r = 1, h do rows[r] = (b.terrain_rows or {})[h-r+1] or string.rep(".", w) end
+  local tile = tiles.enabled("battle") and tiles.board("battle", rows, w, h)
   local dz = b.dz or 2
   local deploying = (b.phase == "deploy")
 
   return {
     w = w, h = h,
+    -- The terrain under an overlay marker, so maplib can draw the ground
+    -- first and let a marker with a transparent backdrop sit on it.
+    under = tile and function(c, r) return tile(c, r) end or nil,
+    image = tile and function(c, r)
+      local game_row = h-r
+      local works = ((b.works_rows or {})[game_row] or ""):sub(c+1,c+1)
+      local unit = unit_at(b, coord_at(c,r,h))
+      if unit then
+        local known = {skirmishers=true, bogmenn=true, shieldwall=true, huscarls=true,
+          berserkir=true, moose=true, ally_levy=true, siege=true,
+          foe_raiders=true, foe_levy=true, foe_hird=true}
+        if not known[unit.utype] then return nil end
+        local side = unit.side == "you" and "you" or "foe"
+        local name = "unit_" .. unit.utype .. "_" .. side
+        local ord = tonumber(unit.ord) or 0
+        if ord >= 1 and ord <= 9 then name = name .. "_" .. math.floor(ord) end
+        return tiles.city(name), true
+      end
+      if works == "v" or works == "u"
+          or (deploying and game_row <= dz) then return nil end
+      return tile(c, r)
+    end,
     cell = function(gc, gr)
       local r_game = h - gr
       local coord = coord_at(gc, gr, h)
       local u = unit_at(b, coord)
       local cell
       if u then
-        local g = UGLYPH[u.utype or ""] or "*"
-        if (u.ord or 0) > 0 then g = tostring(u.ord) end
+        -- The server hands every unit its own letter for the battle, so the
+        -- glyph names exactly one unit and is the same thing you type at
+        -- `vbattle order`. Older servers send no letter; fall back to the
+        -- shared type glyph plus the duplicate ordinal they do send.
+        local g = u.g
+        if not g or #g ~= 1 then
+          g = UGLYPH[u.utype or ""] or "*"
+          if (u.ord or 0) > 0 then g = tostring(u.ord) end
+        end
         cell = { glyph = g, color = (u.side == "you") and C.bright_green or C.bright_red }
       else
         local rowstr = (b.terrain_rows and b.terrain_rows[r_game]) or string.rep(".", w)
@@ -195,14 +256,52 @@ local TERRAIN_LEGEND = {
   { glyph = "v", color = C.yellow, label = "stakes" }, { glyph = "u", color = C.white, label = "dugout" },
 }
 
+-- The board draws each unit with its own letter, so the type-letter key above
+-- no longer describes it. Build the key from the units actually on the board
+-- instead -- letter, then what that letter is -- which makes it a one-line
+-- roster as well as a key. Servers that send no letters fall back to
+-- UNIT_LEGEND, which still matches what those boards draw.
+local function unit_legend_for(b)
+  local entries, seen = {}, {}
+  for _, u in ipairs(b.units or {}) do
+    local g = u.g
+    if not g or #g ~= 1 then return UNIT_LEGEND end
+    if not seen[g] then
+      seen[g] = true
+      entries[#entries + 1] = {
+        glyph = g,
+        color = (u.side == "you") and C.bright_green or C.bright_red,
+        label = ULABEL[u.utype or ""] or "unit",
+      }
+    end
+  end
+  if #entries == 0 then return UNIT_LEGEND end
+  table.sort(entries, function(x, y)
+    -- Yours (lowercase) first, then the foe's, each alphabetically.
+    local xl, yl = x.glyph:match("%l") ~= nil, y.glyph:match("%l") ~= nil
+    if xl ~= yl then return xl end
+    return x.glyph < y.glyph
+  end)
+  return entries
+end
+
 local function legend_lines(width, b)
   local deploying = (b.phase == "deploy")
   local out = {}
   local side_line = C.bright_green .. "green = you" .. RESET .. "  " .. C.bright_red .. "red = foe" .. RESET
   if deploying then side_line = side_line .. "  " .. C.bright_cyan .. "+ deploy" .. RESET end
   out[#out + 1] = pagelib.trunc(side_line, width)
-  for _, l in ipairs(maplib.legend(width, UNIT_LEGEND)) do out[#out + 1] = l end
+  for _, l in ipairs(maplib.legend(width, unit_legend_for(b))) do out[#out + 1] = l end
   for _, l in ipairs(maplib.legend(width, TERRAIN_LEGEND)) do out[#out + 1] = l end
+  -- Turn order is a tactical lever now: the server steps your companies in the
+  -- order you order them, one enemy company moving between each, and two
+  -- companies cannot share a square. Worth saying on the board itself, since
+  -- it is the kind of rule nobody discovers by playing.
+  if not deploying then
+    out[#out + 1] = pagelib.trunc(
+      C.dim .. "Ordered first moves first -- command what matters most first." ..
+      RESET, width)
+  end
   return out
 end
 
@@ -261,20 +360,31 @@ end
 -- Builds the full line array plus the 1-based index of the "[Actions]"
 -- line (nil if unreachable), in lockstep by construction -- same
 -- discipline popups/sea.lua's pre_chart_lines/actions_line_index follow.
+local hover_text
 local function build_lines(width)
   local out, has_grid = pre_grid_lines(width)
   if not has_grid then return out, nil end
 
   local b = S.battle
-  for _, l in ipairs(maplib.render(make_grid(b), GRID_OPTS)) do out[#out + 1] = l end
-  out[#out + 1] = hover ~= "" and pagelib.trunc(hover, width) or ""
+  for _, l in ipairs(maplib.render(make_grid(b), grid_opts(b), width)) do out[#out + 1] = l end
+  details.append_grid(out, hover, width, b.width or 8, b.height or 8,
+    function(c, r) return hover_text(b, c, r) end)
   for _, l in ipairs(legend_lines(width, b)) do out[#out + 1] = l end
   out[#out + 1] = pagelib.trunc(string.format(
-    "%sCommand %d/%d%s   %sFraegd %d%s",
+    "%sCommand %d/%d%s   %sFraegd: %d%s",
     C.yellow, b.spent or 0, b.budget or 0, RESET,
     C.bright_cyan, b.war_points or S.war_points or 0, RESET), width)
   out[#out + 1] = pagelib.trunc(actions_line_text(b), width)
   return out, #out
+end
+
+-- The board alone, without this popup's legend and action lines -- see the
+-- matching M.grid_lines() in popups/war_campaign.lua for why it exists.
+function M.grid_lines()
+  local b = S.battle
+  if not b then return nil, 0 end
+  local grid = make_grid(b)
+  return maplib.render(grid, grid_opts(S.battle)), maplib.geometry(grid, grid_opts(S.battle)).width
 end
 
 function M.lines(width)
@@ -301,10 +411,16 @@ function M.actions_line_index(width)
   return idx
 end
 
+function M.tile_grid(width)
+  if not S.battle then return {}, nil end
+  local grid = make_grid(S.battle)
+  return maplib.render(grid, grid_opts(S.battle), width), maplib.geometry(grid, grid_opts(S.battle), width)
+end
+
 function M.geometry(width)
   local _, has_grid = pre_grid_lines(width)
   if not has_grid then return nil end
-  return maplib.geometry(make_grid(S.battle), GRID_OPTS)
+  return maplib.geometry(make_grid(S.battle), grid_opts(S.battle), width)
 end
 
 function M.grid_line_offset(width)
@@ -314,7 +430,7 @@ end
 
 -- viking_battle_click's tooltip (guild_viking.lua:14337-14359), flattened
 -- to one line, "\r\n" collapsed to "  " like every other module's hover.
-local function hover_text(b, gc, gr)
+hover_text = function(b, gc, gr)
   local w, h = b.width or 8, b.height or 8
   local r_game = h - gr
   local coord = coord_at(gc, gr, h)
@@ -330,7 +446,11 @@ local function hover_text(b, gc, gr)
 
   local tip
   if u then
-    tip = coord .. "  " .. (u.label or "unit") .. (u.side == "you" and " (yours)" or " (enemy)")
+    local label = u.label and u.label ~= "" and u.label or ULABEL[u.utype or ""] or "unit"
+    tip = coord .. "  " .. label .. (u.side == "you" and " (yours)" or " (enemy)")
+    if u.utype and u.utype ~= "" then tip = tip .. "  Type: " .. u.utype:gsub("_", " ") end
+    if u.leader and u.leader ~= "" then tip = tip .. "  Leader: " .. u.leader end
+    if u.owner and u.owner ~= "" then tip = tip .. "  Owner: " .. u.owner end
     if u.size ~= nil then tip = tip .. string.format("  %d men", u.size) end
     if u.morale ~= nil then tip = tip .. string.format("  morale %d", u.morale) end
     tip = tip .. "  on " .. (BTERR_NAME[ch] or "plains")

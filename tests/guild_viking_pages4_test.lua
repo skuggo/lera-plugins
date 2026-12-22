@@ -89,8 +89,10 @@ local nodata_lines = goods_page.lines(WIDTH)
 local nodata_all = joined(nodata_lines)
 check("goods: 'Trade Goods' no-data header present when trade_goods is empty",
       find_line(nodata_lines, "Trade Goods") ~= nil, nodata_all)
-check("goods: no-data message names the toggle",
-      nodata_all:find("vtoggle mip_trade_goods", 1, true) ~= nil, nodata_all)
+-- The empty state no longer names a toggle to enable: prices arrive with the
+-- guild's own reports, so the message says "not yet", not "switch this on".
+check("goods: no-data message says the prices have not arrived yet",
+      nodata_all:find("town prices arrive", 1, true) ~= nil, nodata_all)
 check("goods: Market Movers is skipped entirely when trade_goods is empty",
       find_line(nodata_lines, "Market Movers") == nil, nodata_all)
 check("goods: demand cycle line still renders before the no-data exit",
@@ -165,6 +167,47 @@ do
   check("goods: Auto-Trade status ALSO disappears when show_goods_movers is off",
         find_line(without_movers, "Auto-Trade") == nil, joined(without_movers))
   page_opts.set("show_goods_movers", true)
+end
+
+-- ---- Column alignment ------------------------------------------------------
+-- The point of a fixed-cell row is that rows with DIFFERENT digit counts put
+-- their later columns in the SAME screen column, so assertions here compare
+-- two rows against each other rather than against a literal layout -- a
+-- literal would have to be rewritten on every width tweak and would not
+-- actually test alignment.
+--
+-- Two refined rows are seeded whose unit prices differ in digit count (a
+-- two-digit price against a three-digit one) and whose stock differs likewise,
+-- since those were the two fields that used to shove the Demand column
+-- sideways. One row has stock and one has none, which is the other case that
+-- used to move it.
+do
+  local strip = function(t) return (t:gsub("\27%[[%d;]*m", "")) end
+  S.wstock_by_good = { mead = { amount = 1365 }, gemstones = { amount = 0 } }
+  S.blocks = {}
+  S.trade_goods[0].mead      = { score = 2, supply = 0, demand = 118, buy = 0, sell = 71 }
+  S.trade_goods[0].gemstones = { score = 2, supply = 0, demand = 152, buy = 0, sell = 264 }
+
+  local lines = goods_page.lines(WIDTH)
+  local mead, gems
+  for _, l in ipairs(lines) do
+    local plain = strip(l)
+    if plain:find("Mead", 1, true) and plain:find("/u", 1, true) then mead = plain end
+    if plain:find("Gemstones", 1, true) and plain:find("/u", 1, true) then gems = plain end
+  end
+  check("goods: both refined rows rendered", mead ~= nil and gems ~= nil, joined(lines))
+  if mead and gems then
+    -- "71/u" against "264/u": the unit price is right-aligned, so the slash
+    -- lands in the same column despite the extra digit.
+    check("goods: refined unit price is right-aligned on the digits",
+          mead:find("/u", 1, true) == gems:find("/u", 1, true),
+          mead:find("/u", 1, true) .. " vs " .. gems:find("/u", 1, true))
+    -- The Demand column stacks across "have 1365 (~Nd)" and "no stock", which
+    -- is the misalignment that started this.
+    check("goods: Demand starts in the same column with and without stock",
+          mead:find("Demand:", 1, true) == gems:find("Demand:", 1, true),
+          mead .. "\n" .. gems)
+  end
 end
 
 -- ---- Refined Goods own gate (nested inside show_goods_movers) --------------
@@ -302,8 +345,8 @@ S.army = nil
 local no_army_lines = army_page.lines(WIDTH)
 check("army: 'No army data' fallback when state.army is nil",
       find_line(no_army_lines, "No army data") ~= nil, joined(no_army_lines))
-check("army: no-army fallback names the toggle",
-      joined(no_army_lines):find("vtoggle mip_kingdom", 1, true) ~= nil, joined(no_army_lines))
+check("army: no-army fallback names the command that populates it",
+      joined(no_army_lines):find("run 'varmy'", 1, true) ~= nil, joined(no_army_lines))
 
 -- ---- Levy + Units (13313-13350) ---------------------------------------------
 S.army = {
@@ -324,19 +367,44 @@ check("army: Levy header shows conscript count",
       army_all:find("Levy", 1, true) ~= nil and army_all:find("42 conscripts", 1, true) ~= nil, army_all)
 check("army: Units header shows used/cap", army_all:find("Units", 1, true) ~= nil and
       army_all:find("(6 / 10)", 1, true) ~= nil, army_all)
-check("army: unit 1 shows type and size", army_all:find("skirmishers x12", 1, true) ~= nil, army_all)
+-- The unit rows are laid out in fixed columns now, so type/size and
+-- "led by"/leader are no longer adjacent -- padding and colour resets sit
+-- between them. Collapse runs of whitespace (and strip ANSI) before matching,
+-- which keeps these assertions about FIELD ORDER rather than exact spacing.
+local army_flat = strip_ansi(army_all):gsub("%s+", " ")
+-- Unit types are title-cased for display now ("shieldwall" -> "Shieldwall"),
+-- so these assert the rendered label rather than the raw wire value.
+check("army: unit 1 shows type and size", army_flat:find("Skirmishers x12", 1, true) ~= nil, army_flat)
 check("army: unit 1 status is 'ready'", army_all:find("ready", 1, true) ~= nil, army_all)
-check("army: unit 1 leader is named", army_all:find("led by Ivar", 1, true) ~= nil, army_all)
+check("army: unit 1 leader is named", army_flat:find("led by Ivar", 1, true) ~= nil, army_flat)
 check("army: unit 1 veterancy bar shows 55%", army_all:find("55%", 1, true) ~= nil, army_all)
 check("army: unit 1 traits line names both traits",
       army_all:find("Blooded", 1, true) ~= nil and army_all:find("Scarred", 1, true) ~= nil, army_all)
 check("army: unit 2 status is 'training' (no leader -> '-')",
-      army_all:find("huscarls x8", 1, true) ~= nil and
-      army_all:find("training", 1, true) ~= nil and
-      army_all:find("led by -", 1, true) ~= nil, army_all)
+      army_flat:find("Huscarls x8", 1, true) ~= nil and
+      army_flat:find("training", 1, true) ~= nil and
+      army_flat:find("led by -", 1, true) ~= nil, army_flat)
 
 -- ---- Gate off -----------------------------------------------------------------
 page_opts.set("show_army_levy", false)
+-- ---- Siege park: the Army page owns it (it moved off the War page) --------
+S.siege = { engines = 2, cap = 4, ordered = 1, forging = 0,
+            reserved = { timber = 3 }, next_needs = { timber = 1 } }
+local siege_lines_out = army_page.lines(WIDTH)
+local siege_all = joined(siege_lines_out)
+check("army: siege park header shows engines held over capacity",
+      siege_all:find("2 / 4 held", 1, true) ~= nil, siege_all)
+check("army: on-order engines name the shortfall for the next engine",
+      siege_all:find("On order:", 1, true) ~= nil
+      and siege_all:find("Next engine still needs:", 1, true) ~= nil
+      and siege_all:find("Timber", 1, true) ~= nil, siege_all)
+check("army: siege park absent when the park is empty and nothing is on order",
+      (function()
+        S.siege = nil
+        return find_line(army_page.lines(WIDTH), "Siege Engines") == nil
+      end)(), "siege section rendered with no park data")
+S.siege = nil
+
 local no_levy = army_page.lines(WIDTH)
 check("army: Levy section absent when show_army_levy is off",
       find_line(no_levy, "Levy") == nil, joined(no_levy))
@@ -389,17 +457,20 @@ S.diplomacy = nil
 
 local camp_lines = war_page.lines(WIDTH)
 local camp_all = joined(camp_lines)
+-- The resource lines colour each value separately now, so the escapes fall
+-- between the label and the numbers: search the stripped text for them.
+local camp_stripped = strip_ansi(camp_all)
 check("war: campaign map header names the town and turn",
       camp_all:find("War Campaign: Jorvik", 1, true) ~= nil and
       camp_all:find("turn 3", 1, true) ~= nil, camp_all)
-check("war: campaign map grid collapses to the placeholder line",
-      find_line(camp_lines, "Battle map: /vik war") ~= nil, camp_all)
+check("war: campaign grid replaces the placeholder line",
+      find_line(camp_lines, "Battle map: /vik war") == nil, camp_all)
 check("war: campaign map march-ETA hint (125s -> '2m')",
       camp_all:find("On the march -- next tile in 2m", 1, true) ~= nil, camp_all)
 check("war: campaign map upkeep/tile line",
-      camp_all:find("Upkeep/tile: 10 food  5 mead  2 tools  1 iron  3d", 1, true) ~= nil, camp_all)
+      camp_stripped:find("Upkeep/tile: 10 food  5 mead  2 tools  1 iron  3d", 1, true) ~= nil, camp_stripped)
 check("war: campaign map spoils-if-win line",
-      camp_all:find("Spoils if you win: 500 daler, 20 renown  (2 deeds)", 1, true) ~= nil, camp_all)
+      camp_stripped:find("Spoils if you win: 500 daler, 20 renown  (2 deeds)", 1, true) ~= nil, camp_stripped)
 
 S.war_map.pending = 1
 local camp_pending = joined(war_page.lines(WIDTH))
@@ -416,8 +487,12 @@ S.war_map.march_eta = 125
 S.war_map.dim = 0
 S.war_map.rows = {}
 local camp_waiting = joined(war_page.lines(WIDTH))
-check("war: campaign map shows '(waiting for map data...)' with no rows yet",
-      camp_waiting:find("waiting for map data", 1, true) ~= nil, camp_waiting)
+-- The two empty states are told apart now: no rows at all means the map has
+-- not been drawn yet, which wants a different reaction from a dim that never
+-- arrived alongside rows that did.
+check("war: campaign map names WHICH half is missing when there are no rows",
+      camp_waiting:find("no terrain yet -- the map has not been drawn", 1, true) ~= nil,
+      camp_waiting)
 S.war_map.dim = 5
 S.war_map.rows = { ".....", ".....", ".....", ".....", "....." }
 
@@ -442,10 +517,43 @@ check("war: War Captives header shows held/cap",
       prison_all:find("War Captives  (2/5 held)", 1, true) ~= nil, prison_all)
 check("war: pending-judgement line names the captive and 'commander'",
       prison_all:find("Awaiting judgement: Ragnar  (8, commander)", 1, true) ~= nil, prison_all)
+-- The captive roster is laid out in fixed columns now, so the fields are no
+-- longer adjacent and the size reads "x3" rather than "(3)". Match against an
+-- ANSI-stripped, whitespace-collapsed copy so this still asserts field ORDER
+-- without pinning the spacing.
+local prison_flat = strip_ansi(prison_all):gsub("%s+", " ")
 check("war: roster row shows id/name/size/ransom",
-      prison_all:find("1) Thrall A (3)  ransom 50d", 1, true) ~= nil, prison_all)
+      prison_flat:find("1) Thrall A x3 50d", 1, true) ~= nil, prison_flat)
+check("war: roster carries a column header",
+      prison_flat:find("# Captive Size Rank Ransom", 1, true) ~= nil, prison_flat)
 check("war: kin-held-by-foe line", prison_all:find("Our kin held by the foe: 1", 1, true) ~= nil, prison_all)
-check("war: siege engines line", prison_all:find("Siege engines: 2/4", 1, true) ~= nil, prison_all)
+-- The siege park is the Army page's, not this one's: it used to render on
+-- both, the same three things twice. These two assertions moved to the Army
+-- section below; this one guards the removal.
+check("war: siege park does NOT render on the War page",
+      prison_all:find("Siege engines:", 1, true) == nil
+      and prison_all:find("breach a garrison's walls", 1, true) == nil, prison_all)
+
+-- A name that exactly fills the 22-wide name column used to run straight into
+-- the size field ("the village of Haugnesx6").
+S.prison = {
+  held = 1, cap = 5,
+  roster = { { id = 1, name = "the village of Haugnes", size = 6, cmd = true, val = 1540 } },
+}
+local long_name_flat = strip_ansi(joined(war_page.lines(WIDTH))):gsub("%s+", " ")
+check("war: a captive name is title-cased and keeps a gap before the size",
+      long_name_flat:find("The Village Of Haugnes x6", 1, true) ~= nil, long_name_flat)
+check("war: a commander's rank reads as 'Cmdr' and the ransom is grouped",
+      long_name_flat:find("x6 Cmdr 1,540d", 1, true) ~= nil, long_name_flat)
+
+-- A name longer than the 30-wide column still must not touch the size.
+S.prison = {
+  held = 1, cap = 5,
+  roster = { { id = 1, name = "the fortified steading of Raudrnes", size = 9, val = 4210 } },
+}
+local over_flat = strip_ansi(joined(war_page.lines(WIDTH))):gsub("%s+", " ")
+check("war: an over-wide captive name keeps a gap before the size",
+      over_flat:find("The Fortified Steading Of Rau x9", 1, true) ~= nil, over_flat)
 
 S.prison = nil
 S.siege = nil
@@ -471,11 +579,14 @@ local deploy_all = joined(deploy_lines_out)
 local deploy_stripped = strip_ansi(deploy_all)
 check("war: battle header (deploying)",
       deploy_all:find("Deploying vs Jorvik  (field)", 1, true) ~= nil, deploy_all)
-check("war: battle grid collapses to the placeholder line",
-      find_line(deploy_lines_out, "Battle map: /vik war") ~= nil, deploy_all)
-check("war: command budget + Fraegd line",
+check("war: battle grid replaces the placeholder line",
+      find_line(deploy_lines_out, "Battle map: /vik war") == nil, deploy_all)
+check("war: command budget line (Fraegd is the page's own first line)",
       deploy_all:find("Command 40/100", 1, true) ~= nil and
-      deploy_all:find("Fraegd 15", 1, true) ~= nil, deploy_all)
+      deploy_all:find("Command 40/100   Fraegd", 1, true) == nil, deploy_all)
+check("war: Fraegd is the first line of the page, battle or not",
+      strip_ansi(deploy_lines_out[1]):find("Fraegd: 15", 1, true) ~= nil,
+      deploy_lines_out[1])
 check("war: 'In reserve' roster row names id/size/label/cost/leader",
       deploy_all:find("In reserve", 1, true) ~= nil and
       deploy_all:find("[5] 10x Skirmishers", 1, true) ~= nil and
@@ -513,9 +624,12 @@ check("war: 'Enemy' roster row with position and morale (no leader)",
       turn_stripped:find("Morale 20", 1, true) ~= nil, turn_all)
 
 S.battle = nil
+S.war_points = 42          -- the running total outlives the battle it came from
 local no_battle = joined(war_page.lines(WIDTH))
 check("war: 'No battle underway.' when state.battle is nil",
       no_battle:find("No battle underway.", 1, true) ~= nil, no_battle)
+check("war: running Fraegd total still shown with no battle underway",
+      strip_ansi(no_battle):find("Fraegd: 42", 1, true) ~= nil, no_battle)
 
 S.battle = { phase = "turn", target = "Jorvik", turn = 1, budget = 10, spent = 0, units = {} }
 page_opts.set("show_war_battle", false)

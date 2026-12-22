@@ -97,6 +97,11 @@ local SP_ANSI = { sheepfold = C.green, byre = C.cyan, stable = C.bright_cyan,
 -- byte-faithful rather than reconciled.
 local SP_DISP = { sheep = "Sheep", chicken = "Chickens", pig = "Pigs",
                   cow = "Cattle", horse = "Horses" }
+-- Species colours for those same species-keyed rows -- LEGACY's own SP_COL2
+-- (guild_viking.lua:10265), mirroring SP_ANSI above (which is keyed by
+-- building id) under species ids instead, mapped to the same pagelib.C hues.
+local SP_ANSI2 = { sheep = C.green, cow = C.cyan, horse = C.bright_cyan,
+                   pig = C.magenta, chicken = C.bright_cyan }
 
 local BR_DISP = {
   spelsau = "Spelsau", soay = "Soay", manx = "Manx Loaghtan",
@@ -166,7 +171,8 @@ end
 
 local function herd_head_row(width, bldg, herd)
   local label = SP_LABEL[bldg] or cc.cap_first(bldg)
-  local cap = herd_cap(bldg)
+  local cap = herd.management and herd.management.cap or herd_cap(bldg)
+    if herd.management_present and not herd.management then cap = nil end
   local hc = cap and string.format("%d/%d", herd.head or 0, cap) or tostring(herd.head or 0)
   return pagelib.trunc(string.format("%s%-10s%s %s%s%s",
     SP_ANSI[bldg] or C.white, label, pagelib.RESET, C.yellow, hc, pagelib.RESET), width)
@@ -179,7 +185,8 @@ end
 -- for its own brown-ish entries (e.g. furs).
 local function herd_stats_row(width, herd)
   local raw = string.format(
-    "%sH:%d%s %sF:%d%s %sY:%d%s %sV:%d%s %sC:%d%s  Gen:%d",
+    herd.management and "%sH:%.2f%s %sF:%.2f%s %sY:%.2f%s %sV:%.2f%s %sC:%.2f%s  Gen:%.2f"
+          or "%sH:%d%s %sF:%d%s %sY:%d%s %sV:%d%s %sC:%d%s  Gen:%d",
     C.green, herd.hard or 0, pagelib.RESET,
     C.magenta, herd.fert or 0, pagelib.RESET,
     C.yellow, herd.yield or 0, pagelib.RESET,
@@ -189,11 +196,43 @@ local function herd_stats_row(width, herd)
   if (herd.hv or 0) > 0 then
     raw = raw .. string.format("  %s+HV:%d%s", C.bright_green, herd.hv, pagelib.RESET)
   end
-  if (herd.age_ticks or 0) > 0 then
-    raw = raw .. string.format("  Age:%d", herd.age_ticks)
+  if herd.age_ticks ~= nil then
+    raw = raw .. string.format(herd.management and "  Age:%.2f" or "  Age:%d", herd.age_ticks)
+  else
+    raw = raw .. "  Age:?"
   end
   raw = raw .. trait_tag(herd.trait)
   return pagelib.trunc(raw, width)
+end
+
+-- The management row under each herd. Every field here is a number you act
+-- on, and reading it as one grey run meant scanning it word by word: pen
+-- space that has run out is the difference between a herd that grows and one
+-- that does not, and a pending head is work already paid for. So the labels
+-- stay dim and the values carry the meaning -- a count that is zero is dim
+-- too, because "nothing to see" is most of the time.
+local function count_cell(label, n, colour)
+  local value = (n or 0) > 0 and (colour .. n .. pagelib.RESET)
+                             or (C.dim .. "0" .. pagelib.RESET)
+  return C.dim .. label .. ":" .. pagelib.RESET .. value
+end
+
+local function management_row(mg)
+  -- Free pen space is the one field whose ZERO is the alarming state: a full
+  -- pen silently stops the herd growing, so it is called out rather than
+  -- dimmed away.
+  local free = (mg.free or 0) > 0
+    and (C.green .. mg.free .. pagelib.RESET)
+    or (C.bright_red .. "0" .. pagelib.RESET)
+  local auto = mg.auto_slaughter == 1
+    and (C.yellow .. "on" .. pagelib.RESET)
+    or (C.dim .. "off" .. pagelib.RESET)
+  return table.concat({
+    C.dim .. "Penfree:" .. pagelib.RESET .. free,
+    count_cell("Pending", mg.pending, C.cyan),
+    count_cell("Protected", mg.protected, C.bright_cyan),
+    C.dim .. "Auto-cull:" .. pagelib.RESET .. auto,
+  }, "  ")
 end
 
 local function herds_lines(add, width)
@@ -207,6 +246,12 @@ local function herds_lines(add, width)
     if herd and (herd.head or 0) > 0 then
       add(herd_head_row(width, bldg, herd))
       add(herd_stats_row(width, herd))
+      local mg = herd.management
+      if mg then
+        add(pagelib.trunc(management_row(mg), width))
+      elseif herd.management_present then
+        add(pagelib.trunc("Management:? (invalid metadata; auto-buy paused)", width))
+      end
     end
   end
 end
@@ -280,10 +325,21 @@ local function feed_lines(add, width)
   if market.wh_known() and draw > 0 then
     local stock = market.wh_amount_of("grain")
     local ticks = math.floor(stock / draw)
+    -- Colour by how much runway is left, not a flat cyan. "Covers: 0 ticks"
+    -- means the herd is about to go unfed, which is the single most
+    -- actionable line on this page and previously read the same as a healthy
+    -- 40. Zero also gets a plain-English tail -- a reader should not have to
+    -- infer starvation from a 0.
+    local cov_col = C.bright_green
+    if ticks <= 0 then cov_col = C.bright_red
+    elseif ticks < 5 then cov_col = C.red
+    elseif ticks < 20 then cov_col = C.yellow end
     add(pagelib.trunc(string.format(
-      "%sCovers:%s %s%d tick%s%s %s(%d grain in the warehouse)%s",
-      C.dim, pagelib.RESET, C.cyan, ticks, ticks == 1 and "" or "s",
-      pagelib.RESET, C.dim, stock, pagelib.RESET), width))
+      "%sCovers:%s %s%d tick%s%s %s(%d grain in the warehouse)%s%s",
+      C.dim, pagelib.RESET, cov_col, ticks, ticks == 1 and "" or "s",
+      pagelib.RESET, C.dim, stock, pagelib.RESET,
+      ticks <= 0 and (" " .. C.bright_red .. "-- the herd will not be fed"
+                      .. pagelib.RESET) or ""), width))
   end
 end
 
@@ -297,19 +353,39 @@ local function pending_lines(add, width)
     add(pagelib.trunc(C.dim .. "None" .. pagelib.RESET, width))
     return
   end
+  -- pagelib.columns pads each cell with pagelib.trunc, which is ANSI-aware,
+  -- so cells can carry colour without breaking the column widths.
+  --
+  -- SP_ANSI2 (species) and SP_ANSI (destination building) already existed and
+  -- were simply unused here, so a wall of identical grey rows was the only
+  -- thing distinguishing a sheep delivery from a horse one. Arrival time gets
+  -- a freshness gradient -- the next thing to land should be the thing that
+  -- catches the eye.
+  local function eta_color(secs)
+    secs = secs or 0
+    if secs <= 300 then return C.bright_green end   -- within 5 minutes
+    if secs <= 1800 then return C.green end         -- within half an hour
+    if secs <= 7200 then return C.yellow end        -- within two hours
+    return C.dim
+  end
+
   local rows = {}
   for _, p in ipairs(S.lpending) do
+    local scol = SP_ANSI2[p.species] or C.white
+    local bcol = SP_ANSI[p.bldg] or C.white
     rows[#rows + 1] = {
-      SP_DISP[p.species] or cc.cap_first(p.species or "?"),
-      breed_name(p.breed),
-      "x" .. tostring(p.count or 0),
-      cc.cap_first((p.bldg or ""):gsub("_", " ")),
-      cc.fmt_time(p.secs),
+      scol .. (SP_DISP[p.species] or cc.cap_first(p.species or "?")) .. pagelib.RESET,
+      C.dim .. breed_name(p.breed) .. pagelib.RESET,
+      C.white .. "x" .. tostring(p.count or 0) .. pagelib.RESET,
+      bcol .. cc.cap_first((p.bldg or ""):gsub("_", " ")) .. pagelib.RESET,
+      eta_color(p.secs) .. cc.fmt_time(p.secs) .. pagelib.RESET,
     }
   end
+  -- "To" widened 8 -> 9 so "Sheepfold" stops rendering as "Sheepfol"; the
+  -- Arrives column is "*" and simply absorbs the extra column.
   for _, l in ipairs(pagelib.columns(width, {
     { title = "Species", w = 8 }, { title = "Breed", w = 12 },
-    { title = "Count", w = 5 }, { title = "To", w = 8 },
+    { title = "Count", w = 5 }, { title = "To", w = 9 },
     { title = "Arrives", w = "*" },
   }, rows)) do add(l) end
 end
@@ -317,6 +393,30 @@ end
 -- ---------------------------------------------------------------------------
 -- Livestock Find (guild_viking.lua:10030-10098, gated show_stock_find)
 -- ---------------------------------------------------------------------------
+
+-- ---------------------------------------------------------------------------
+-- Column helpers for the listing blocks below.
+--
+-- string.format("%-14s") only PADS: a value wider than its column runs
+-- straight through the next field, and every column after it on that row
+-- loses its alignment ("Icelandic Settlement" is 20 characters against a
+-- 14-wide breed column). pagelib.trunc pads AND truncates, and counts
+-- visible cells rather than bytes, so a cell can carry colour.
+-- ---------------------------------------------------------------------------
+local function cell(text, w) return pagelib.trunc(tostring(text or ""), w) end
+
+-- Size a column to the longest value it will actually show, clamped: one long
+-- name should not be able to eat the row, and a short list should still line
+-- up on a sensible minimum rather than hugging its widest entry.
+local function fit_width(values, min_w, max_w)
+  local w = min_w
+  for _, v in ipairs(values) do
+    local n = #tostring(v or "")
+    if n > w then w = n end
+  end
+  if w > max_w then w = max_w end
+  return w
+end
 
 local function find_lines(add, width)
   add(pagelib.header(width, "Livestock Find"))
@@ -340,21 +440,50 @@ local function find_lines(add, width)
 
   if #offers > 0 then
     add(pagelib.trunc(C.dim .. "Offers" .. pagelib.RESET, width))
+    local breeds, prices = {}, {}
     for _, o in ipairs(offers) do
-      add(pagelib.trunc(string.format("#%-3d %dx %-14s Q%d  %dd  %s%s",
-        o.id or 0, o.count or 0, breed_name(o.breed), o.quality or 0, o.price or 0,
-        cc.fmt_time(o.secs), trait_tag(o.trait)), width))
-      add(pagelib.trunc(string.format("   H:%d F:%d Y:%d V:%d C:%d",
-        o.hard or 0, o.fert or 0, o.yield or 0, o.vigor or 0, o.con or 0), width))
+      breeds[#breeds + 1] = breed_name(o.breed)
+      prices[#prices + 1] = (o.price or 0) .. "d"
+    end
+    local offer_bw = fit_width(breeds, 12, 20)
+    local offer_pw = fit_width(prices, 5, 9)
+    for _, o in ipairs(offers) do
+      add(pagelib.trunc(table.concat({
+        "#" .. cell(o.id or 0, 3),
+        cell((o.count or 0) .. "x", 4),
+        cell(breed_name(o.breed), offer_bw),
+        "Q" .. cell(o.quality or 0, 2),
+        pagelib.rjust((o.price or 0) .. "d", offer_pw),
+        cc.fmt_time(o.secs) .. trait_tag(o.trait),
+      }, " "), width))
+      -- LEGACY draws this row in one flat dim colour (0x888888), unlike the
+      -- per-letter rainbow used for My Herds and Market -- kept byte-faithful
+      -- rather than upgraded to match those.
+      add(pagelib.trunc(string.format("   %sH:%d F:%d Y:%d V:%d C:%d%s",
+        C.dim, o.hard or 0, o.fert or 0, o.yield or 0, o.vigor or 0, o.con or 0,
+        pagelib.RESET), width))
     end
   end
 
   if #auctions > 0 then
     add(pagelib.trunc(C.dim .. "Auctions" .. pagelib.RESET, width))
+    local breeds, prices = {}, {}
     for _, a in ipairs(auctions) do
-      add(pagelib.trunc(string.format("#%-3d %-10s %-14s Q%d  reserve %dd  bid %dd  %s%s",
-        a.id or 0, SP_DISP[a.species] or a.species or "?", breed_name(a.breed),
-        a.quality or 0, a.reserve or 0, a.my_bid or 0, cc.fmt_time(a.secs), trait_tag(a.trait)), width))
+      breeds[#breeds + 1] = breed_name(a.breed)
+      prices[#prices + 1] = math.max(a.reserve or 0, a.my_bid or 0) .. "d"
+    end
+    local auc_bw = fit_width(breeds, 12, 20)
+    local auc_pw = fit_width(prices, 5, 9)
+    for _, a in ipairs(auctions) do
+      add(pagelib.trunc(table.concat({
+        "#" .. cell(a.id or 0, 3),
+        cell(SP_DISP[a.species] or a.species or "?", 10),
+        cell(breed_name(a.breed), auc_bw),
+        "Q" .. cell(a.quality or 0, 2),
+        "reserve " .. pagelib.rjust((a.reserve or 0) .. "d", auc_pw),
+        "bid " .. pagelib.rjust((a.my_bid or 0) .. "d", auc_pw),
+        cc.fmt_time(a.secs) .. trait_tag(a.trait),
+      }, " "), width))
     end
   end
 end
@@ -372,41 +501,79 @@ local function market_lines(add, width)
     add(pagelib.trunc(C.dim .. "No listings" .. pagelib.RESET, width))
     return
   end
+  -- One set of column widths for the WHOLE market, not per settlement: the
+  -- listings read as one table down the page, so a breed that is wide under
+  -- one hold has to move the column under every other hold too.
+  local breeds, prices = {}, {}
+  for _, lin in ipairs(lins) do
+    for _, m in ipairs(S.lmarket[lin] or {}) do
+      breeds[#breeds + 1] = breed_name(m.breed)
+      prices[#prices + 1] = (m.price or 0) .. "d"
+    end
+  end
+  local bw = fit_width(breeds, 12, 20)
+  local pw = fit_width(prices, 5, 9)
+
   for _, lin in ipairs(lins) do
     local listings = S.lmarket[lin]
     if listings and #listings > 0 then
       add(pagelib.trunc(C.yellow .. (LIN_NAMES[lin] or ("Lineage " .. lin)) .. pagelib.RESET, width))
       for _, m in ipairs(listings) do
-        add(pagelib.trunc(string.format("#%-3d %-10s %-14s x%-2d  %dd%s",
-          (m.idx or 0) + 1, SP_DISP[m.species] or m.species or "?", breed_name(m.breed),
-          m.count or 0, m.price or 0, trait_tag(m.trait)), width))
-        add(pagelib.trunc(string.format("   H:%d F:%d Y:%d V:%d C:%d",
-          m.hard or 0, m.fert or 0, m.yield or 0, m.vigor or 0, m.con or 0), width))
+        add(pagelib.trunc(table.concat({
+          C.dim .. "#" .. cell((m.idx or 0) + 1, 3) .. pagelib.RESET,
+          (SP_ANSI2[m.species] or C.white) .. cell(SP_DISP[m.species] or m.species or "?", 10) .. pagelib.RESET,
+          C.green .. cell(breed_name(m.breed), bw) .. pagelib.RESET,
+          cell("x" .. (m.count or 0), 4),
+          pagelib.rjust((m.price or 0) .. "d", pw) .. trait_tag(m.trait),
+        }, " "), width))
+        add(pagelib.trunc(string.format(
+          "   %sH:%d%s %sF:%d%s %sY:%d%s %sV:%d%s %sC:%d%s",
+          C.green, m.hard or 0, pagelib.RESET,
+          C.magenta, m.fert or 0, pagelib.RESET,
+          C.yellow, m.yield or 0, pagelib.RESET,
+          C.cyan, m.vigor or 0, pagelib.RESET,
+          C.red, m.con or 0, pagelib.RESET), width))
       end
     end
   end
 end
 
 -- ---------------------------------------------------------------------------
--- Needs (LEGACY explicitly omits this from its miniwindow -- guild_viking.lua:
--- 10178; gated show_stock_needs)
+-- Pens: every built livestock building, at cap or not (LEGACY explicitly
+-- omits this from its miniwindow -- guild_viking.lua:10178; gated
+-- show_stock_needs, whose key keeps its original name so a saved profile is
+-- not silently reset by the rename)
 -- ---------------------------------------------------------------------------
 
 local function needs_lines(add, width)
-  add(pagelib.header(width, "Needs"))
+  add(pagelib.header(width, "Pens"))
   if not S.lneeds or #S.lneeds == 0 then
-    add(pagelib.trunc(C.dim .. "None" .. pagelib.RESET, width))
+    -- No rows now means no livestock BUILDING, not "nothing needed".
+    add(pagelib.trunc(C.dim .. "No livestock buildings" .. pagelib.RESET, width))
     return
   end
+  -- Every BUILT pen is listed, at cap or not. The server used to drop fully
+  -- stocked species here, which made a pen at cap indistinguishable from a
+  -- pen that had been wiped out -- both simply had no row. A roster answers
+  -- "where are my pigs"; a filtered list cannot.
+  --
+  -- The shortfall is spelled out rather than left to be subtracted from
+  -- "71/80", and a pen at cap says so, so the rows that want attention are
+  -- the ones that stand out.
   local rows = {}
   for _, n in ipairs(S.lneeds) do
+    local cur, cap = n.current or 0, n.cap or 0
+    local short = cap - cur
     rows[#rows + 1] = {
       SP_DISP[n.species] or cc.cap_first(n.species or "?"),
-      string.format("%d/%d", n.current or 0, n.cap or 0),
+      pagelib.pct_color(cur, cap > 0 and cap or 100) .. cur .. "/" .. cap .. pagelib.RESET,
+      (short > 0) and (C.yellow .. "-" .. short .. pagelib.RESET)
+        or (C.bright_green .. "full" .. pagelib.RESET),
     }
   end
   for _, l in ipairs(pagelib.columns(width, {
-    { title = "Species", w = 12 }, { title = "Current/Cap", w = "*" },
+    { title = "Species", w = 12 }, { title = "Stock", w = 14 },
+    { title = "Short", w = "*" },
   }, rows)) do add(l) end
 end
 

@@ -2,38 +2,13 @@
 -- guild_viking.lua (github.com/.../3s_scripts_old, read-only reference).
 -- Each parser body transcribes its LEGACY `elseif key == "..."` branch:
 -- string.split -> util.split, state. -> S. (module-local alias). Display
--- calls (viking_window.*, ColourNote) are dropped -- protocol.ingest already
+-- calls (viking_window.*, ColourNote) are dropped -- the protocol layer already
 -- marks ui.dirty(); parsers never do.
 local S = require("state").S
 local util = require("util")
 local gmcp_grid = require("gmcp_grid")
 
 local M = {}
-M.VRELICS = function(val)
-  S.mip_voyage_seen = true
-  S.voyage_relics = {}
-  for entry in val:gmatch("[^;]+") do
-    if #S.voyage_relics >= 50 then break end
-    S.voyage_relics[#S.voyage_relics + 1] = entry
-  end
-end
-
--- MIP keys the server still sends and this plugin no longer reads. Declaring
--- them keeps protocol.ingest's accounting honest: they are counted `retired`
--- rather than `unknown`, which /vik status reports as "keys nobody has taught
--- this client about yet". A key with a GMCP writer is recognised by name and
--- needs no entry here; these are the ones a composite absorbed, or whose data
--- moved wholesale, so no writer carries their name.
-M._retired_keys = { "VMAPH", "VMAPL", "VMAPL_END", "VCHART", "VCHH" }
-
--- Pattern-dispatched keys (LEGACY matches these with key:match(...) rather
--- than an exact elseif branch). Registered by init.lua via
--- protocol.pattern_handler, not protocol.handler -- these fn's receive the
--- key itself (to extract the embedded row index) as well as the value.
-
--- The Sea Chart's rows arrived as a numbered VCR%02d burst over MIP;
--- Guild.Voyage carries the whole chart in one frame.
-M._retired_patterns = { "^VMR%d%d$", "^MEE%d%d$", "^MES%d%d$", "^VCR%d%d$" }
 
 
 -- ---------------------------------------------------------------------------
@@ -96,11 +71,7 @@ local function apply_plane(parts, gmcp_key, state_key, glyphs)
   end
 end
 
-local function apply_landmarks(parts)
-  local landmarks = parts.landmarks
-  if type(landmarks) ~= "table" then return end
-  -- Rebuilt whole, not merged: `landmarks` is one array key, so a frame
-  -- carrying it carries the entire list.
+local function landmarks_to_pois(landmarks)
   local pois, keys = {}, {}
   for _, lm in ipairs(landmarks) do
     if type(lm) == "table" then
@@ -121,6 +92,50 @@ local function apply_landmarks(parts)
       end
     end
   end
+  return pois, keys
+end
+
+local function apply_landmarks(parts)
+  local landmarks = parts.landmarks
+  if type(landmarks) ~= "table" then return end
+
+  local chunk = tonumber(parts.landmark_chunk)
+  if chunk then
+    -- Guild.Map is delta-cached by the server. After chunk 1, unchanged
+    -- landmark_rev/landmark_chunks are omitted from chunks 2..N, while the
+    -- chunk index and array continue changing. Carry the active snapshot
+    -- metadata forward; otherwise each later chunk is mistaken for a legacy
+    -- complete list and replaces the POIs with only that slice.
+    local rev = tonumber(parts.landmark_rev) or S.vmap_landmark_rev
+    local chunks = tonumber(parts.landmark_chunks) or S.vmap_landmark_chunks
+    if not rev or not chunks or chunks < 1 or chunk < 1 or chunk > chunks then return end
+
+    -- Keep the old, complete POI list visible until every chunk from the new
+    -- server snapshot has arrived. protocol.lua has already merged any GMCP
+    -- transport pages, so this joins only the landmark snapshot chunks.
+    if S.vmap_landmark_rev ~= rev or S.vmap_landmark_chunks ~= chunks then
+      S.vmap_landmark_rev = rev
+      S.vmap_landmark_chunks = chunks
+      S.vmap_landmark_parts = {}
+      S.vmap_landmark_received = 0
+    end
+    if not S.vmap_landmark_parts[chunk] then
+      S.vmap_landmark_received = (S.vmap_landmark_received or 0) + 1
+    end
+    S.vmap_landmark_parts[chunk] = landmarks
+
+    if S.vmap_landmark_received < chunks then return end
+    landmarks = {}
+    for i = 1, chunks do
+      local part = S.vmap_landmark_parts[i]
+      if type(part) ~= "table" then return end
+      for _, lm in ipairs(part) do landmarks[#landmarks + 1] = lm end
+    end
+  end
+
+  -- Older servers send one complete `landmarks` array without chunk metadata;
+  -- accept that shape during rolling upgrades as well.
+  local pois, keys = landmarks_to_pois(landmarks)
   S.vmap_pois = pois
   S.vmap_pois_keys = keys
 end
@@ -360,13 +375,15 @@ local function write_voffers(parts)
   -- arrival of `voffers` itself may clear the list: a frame carrying just a
   -- changed ship name must not be read as "no offers".
   if parts.voffers == nil then
-    if parts.voffers_ship ~= nil and S.voyage_offers then
-      S.voyage_offers.ship = tostring(parts.voffers_ship)
+    if parts.voffers_ship ~= nil then
+      S.voyage_offers_ship = tostring(parts.voffers_ship)
+      if S.voyage_offers then S.voyage_offers.ship = S.voyage_offers_ship end
     end
     return
   end
   if type(parts.voffers) ~= "table" or #parts.voffers == 0 then
     S.voyage_offers = nil
+    S.voyage_offers_ship = nil
     return
   end
   local list = {}
@@ -383,7 +400,11 @@ local function write_voffers(parts)
     end
   end
   local ship = parts.voffers_ship
-  if ship == nil then ship = S.voyage_offers and S.voyage_offers.ship end
+  if ship ~= nil then
+    S.voyage_offers_ship = tostring(ship)
+  else
+    ship = S.voyage_offers_ship or (S.voyage_offers and S.voyage_offers.ship)
+  end
   S.voyage_offers = { ship = tostring(ship or ""), list = list }
 end
 
@@ -407,6 +428,46 @@ local function count_map_writer(field)
     end
     S[field] = out
   end
+end
+
+-- vrelics is the same shape as count_map_writer's input -- id -> count -- but
+-- the Sea popup renders finished "Name xN" strings, which MIP built on the
+-- server in _mip_serialize_relics(). GMCP sends raw relic ids, so the names
+-- arrive beside them in `vrelic_names` (id -> name, the same ids) and the
+-- rendering happens here.
+--
+-- Both halves are optional on a delta frame: a count that changed without the
+-- name table being resent still has to render, so a missing name falls back to
+-- the id rather than dropping the relic. Sorted by display name -- the server
+-- sorted by id, but the reader sees names, and an unsorted pairs() walk would
+-- reorder the list between frames with nothing in the data to explain it.
+local function write_vrelics(parts)
+  local counts = parts.vrelics
+  if type(counts) ~= "table" then return end
+  S.mip_voyage_seen = true
+  if type(parts.vrelic_names) == "table" then
+    local names = {}
+    for id, name in pairs(parts.vrelic_names) do names[tostring(id)] = tostring(name) end
+    S.voyage_relic_names = names
+  end
+  local known = S.voyage_relic_names or {}
+  local rows = {}
+  for id, count in pairs(counts) do
+    count = tonumber(count) or 0
+    if count > 0 then
+      rows[#rows + 1] = { name = known[tostring(id)] or tostring(id), count = count }
+    end
+  end
+  table.sort(rows, function(a, b)
+    if a.name == b.name then return a.count > b.count end
+    return a.name < b.name
+  end)
+  local out = {}
+  for _, row in ipairs(rows) do
+    if #out >= 50 then break end
+    out[#out + 1] = row.name .. " x" .. row.count
+  end
+  S.voyage_relics = out
 end
 
 -- vboons is a flags mapping over GMCP where MIP sent the finished display
@@ -526,6 +587,7 @@ M._gmcp = {
   VGOODS       = count_map_writer("voyage_goods"),
   VAIDS        = count_map_writer("voyage_aids"),
   VRUNES       = count_map_writer("voyage_runes"),
+  VRELICS      = write_vrelics,
   VBOONS       = write_vboons,
   VSAILED      = write_vsailed,
   VSPOILS      = write_vspoils,

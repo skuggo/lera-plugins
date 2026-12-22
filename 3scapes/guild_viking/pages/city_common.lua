@@ -67,14 +67,56 @@ end
 -- Final-review BGR decode workbook (guild_viking.lua:301, 0xBBGGRR):
 --   finery 0x44DDFF -> R=FF/G=DD/B=44 -> gold, mapped to yellow (nearest
 --     pagelib.C hue) -- was guessed at bright_cyan by variable-name alone.
+-- Ported from LEGACY's GOOD_COLORS (guild_viking.lua:8542), but ALLOCATED
+-- rather than transcribed. Two reasons the literal hex values could not be
+-- used: pagelib's ANSI table has 15 colours for 32 goods, and LEGACY itself
+-- was ambiguous (beef and mutton shared 0x4444AA, and seven goods sat in one
+-- yellow band) which made the Warehouse unreadable at a glance.
+--
+-- Allocation rule: each good keeps its hue family, and within a family the
+-- shades are spread so no colour carries more than three goods. The six meats
+-- are guaranteed mutually distinct -- they are the set most often read side by
+-- side in the Warehouse and livestock lists.
+--
+-- If you add a good, pick the free shade in its hue family; do not collapse it
+-- onto a neighbour just because the hex looked close in LEGACY.
 local GOOD_COLORS = {
-  timber = C.green, ore = C.dim, iron = C.cyan, grain = C.yellow,
-  furs = C.red, fish = C.bright_cyan, mead = C.magenta, sunstone = C.yellow,
-  runestones = C.white, spoils = C.red,
-  salted_fish = C.bright_cyan, bread = C.yellow, fine_furs = C.bright_red,
-  tools = C.dim, gemstones = C.magenta, honey = C.yellow, weapons = C.red,
-  armour = C.bright_cyan, finery = C.yellow,
-  food = C.yellow, water = C.cyan,
+  -- Raw goods
+  timber = C.green,
+  ore = C.dim,
+  iron = C.cyan,
+  grain = C.yellow,
+  furs = C.red,
+  fish = C.bright_cyan,
+  mead = C.magenta,
+  sunstone = C.bright_yellow,
+  runestones = C.white,
+  spoils = C.red,
+  honey = C.bright_yellow,
+  -- Refined goods
+  salted_fish = C.bright_blue,
+  bread = C.yellow,
+  fine_furs = C.bright_red,
+  tools = C.dim,
+  gemstones = C.bright_magenta,
+  weapons = C.bright_white,
+  armour = C.bright_cyan,
+  finery = C.bright_yellow,
+  -- Husbandry / animal products (mutually distinct)
+  wool = C.bright_blue,
+  eggs = C.bright_white,
+  milk = C.white,
+  cheese = C.yellow,
+  cloth = C.cyan,
+  pork = C.bright_red,
+  beef = C.red,
+  mutton = C.magenta,
+  horsemeat = C.bright_magenta,
+  poultry = C.bright_white,
+  smoked_meat = C.dim,
+  -- Generic
+  food = C.bright_green,
+  water = C.blue,
 }
 function M.good_color(g)
   return GOOD_COLORS[g] or C.white
@@ -93,10 +135,22 @@ end
 -- (grey -> white -> yellow -> cyan -> bright cyan) rather than its literal
 -- BGR values.
 M.CART_TIER_NAMES = { [1] = "Basic", [2] = "Reinforced", [3] = "Heavy", [4] = "Armored", [5] = "War-cart" }
-local CART_TIER_ANSI = { [1] = C.dim, [2] = C.white, [3] = C.yellow, [4] = C.cyan, [5] = C.bright_cyan }
-function M.cart_tier_color(tier)
-  return CART_TIER_ANSI[tier] or C.dim
+-- The ladder reads the same for anything tiered 1-5, so housing plots take
+-- it too rather than inventing a second five-colour scale for the same idea.
+local TIER_ANSI = { [1] = C.dim, [2] = C.white, [3] = C.yellow, [4] = C.cyan, [5] = C.bright_cyan }
+function M.tier_color(tier)
+  return TIER_ANSI[tier] or C.dim
 end
+function M.cart_tier_color(tier)
+  return M.tier_color(tier)
+end
+
+-- Max horses per cart tier -- ported from world/trade_goods.h's
+-- CART_MAX_HORSES_T1..T5 (1/2/3/4/6). A pure function of tier, unlike cap
+-- (which also folds in Kartfar skill and per-cart cargo multipliers), so
+-- there's no need for the server to send it over GMCP -- tier is already
+-- part of every cart record.
+M.CART_MAX_HORSES = { [1] = 1, [2] = 2, [3] = 3, [4] = 4, [5] = 6 }
 
 -- Ported from LEGACY's CREW_MAX / SHIP_TIER_NAMES (guild_viking.lua:7542-7545).
 M.CREW_MAX = { [1] = 5, [2] = 10, [3] = 20, [4] = 35, [5] = 60 }
@@ -145,6 +199,22 @@ end
 
 -- Title-case each word -- ported from the Raids-section-local `tcase`
 -- helper (guild_viking.lua:7775-7777), used for raid/target town names.
+-- Proper case for a PLACE name. tcase() capitalises every word, which reads
+-- wrong on the war board's names ("The Old Fort At Kaldheim"); the small
+-- connecting words stay lower unless they open the name.
+local PCASE_SMALL = { ["of"] = true, ["at"] = true, ["the"] = true,
+                      ["in"] = true, ["on"] = true, ["and"] = true,
+                      ["by"] = true, ["under"] = true }
+function M.pcase(s)
+  local first = true
+  return (tostring(s or ""):gsub("(%a)([%w']*)", function(a, b)
+    local word = (a .. b):lower()
+    if not first and PCASE_SMALL[word] then first = false; return word end
+    first = false
+    return a:upper() .. b:lower()
+  end))
+end
+
 function M.tcase(s)
   return (tostring(s or ""):gsub("(%a)([%w']*)", function(a, b) return a:upper() .. b:lower() end))
 end

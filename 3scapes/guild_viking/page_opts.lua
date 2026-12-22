@@ -11,10 +11,10 @@ local page_opts = {}
 page_opts.defaults = {
   show_stats_xp=true, show_stats_buffs=true,
   show_city_ships=true, show_city_carts=true, show_city_market=true,
-  show_city_warehouse=true, show_city_production=true, show_city_buildings=true,
+  show_city_warehouse=true, show_city_larder=true, show_city_production=true, show_city_buildings=true,
   show_city_monuments=true, show_city_raidlog=true, auto_raid=false,
   show_city_plan=true, show_city_plan_legend=true,
-  show_city_plan_icons=false,   -- graphical building/terrain icons (WIP, off by default)
+  show_city_plan_icons=false,   -- City Plan as pictures in GUI mode (off by default, as LEGACY)
   show_city_couriers=true, show_city_spies=true, show_city_training=true, show_city_heat=true,
   show_farm_weather=true, show_farm_plots=true, show_farm_blot=true,
   show_stock_herds=true, show_stock_queue=true, show_stock_feed=true,
@@ -24,6 +24,9 @@ page_opts.defaults = {
                      -- (Task 4); added here now, like auto_trade/auto_raid/
                      -- auto_voyage before it, since it authorises spending
                      -- and must default off.
+  auto_court=false,  -- Auto-Court (autocourt.lua): accepts a specialist's
+                     -- star offer when daler (above its reserve) and fraegd allow
+  show_city_court=true, -- the City page's Court (master specialists) section
   show_builds_construction=true, show_builds_upgrades=true,
   show_builds_damage=true, show_builds_staff=true,
   show_people_settlers=true, show_people_garrison=true, show_people_raids=true,
@@ -36,6 +39,9 @@ page_opts.defaults = {
   show_goods_atlog=false,
   auto_trade=false,   -- on/off for the client arbitrage trader (was missing here,
                       -- so it never saved/loaded via the popt_ loop below)
+  auto_battle=false,  -- on/off for the client-side Auto-War command runner
+  auto_roster=false,  -- on/off for the private auto-roster (hires and enlists
+                      -- army captains; autoroster.lua in 3s-lera). Spends daler.
   auto_voyage=false,  -- on/off for the client-side auto-voyager
   av_verbose=false,   -- echo each auto-voyage action to the main window
   show_map_towns=true,
@@ -51,26 +57,17 @@ page_opts.defaults = {
   show_bonds_list=true,
   show_ranks_standings=true, show_ranks_village_rep=true,
   show_court_consort=true, show_court_children=true,
-  show_army_levy=true, show_army_units=true,
+  show_army_levy=true, show_army_units=true, show_army_siege=true,
   show_war_battle=true, show_war_council=true, show_war_campaigns=true, show_war_houses=true,
   show_war_ascii=false,   -- War tab maps in plain ASCII like the in-game vcampaign/vbattle
                           -- text view (same glyphs + colours), instead of tiles/icons
-
-  -- lera-only (not in LEGACY): gates the raw hp/threk/seid/vig/rad/... status
-  -- trigger lines (registered in init.lua) out of the main output buffer.
-  -- LEGACY always drew that data into its own detached window and never
-  -- printed the raw MIP lines to the main output either; now that the Stats
-  -- page (Task 3) shows the same data in the pane, gagging them here keeps
-  -- lera's main output as quiet as LEGACY's was. See init.lua/Task 3.
-  gag_status_lines = true,
 
   -- lera-only (not in LEGACY): gates the Stats page's Automation section
   -- (pages/stats.lua, Task 9) -- an on/off + last-action summary for the
   -- three client-side automations (auto-trade/auto-raid/auto-voyage).
   -- LEGACY has no such pane section; its closest analogs are the three
   -- separate settings mini-windows and this port's own /vik status command.
-  -- Default true (visible), matching the module-header disclosure
-  -- convention used above for gag_status_lines.
+  -- Default true (visible).
   show_stats_automation = true,
 }
 
