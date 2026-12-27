@@ -1,5 +1,5 @@
 -- Prefix completion for commands typed in this session. The profile owns the key.
-local M = { name = "autocomplete", version = "1.3" }
+local M = { name = "autocomplete", version = "1.4" }
 local menu = require("menu")
 local command = require("command")
 local command_id
@@ -52,10 +52,14 @@ end
 
 -- A stack is observed before splitting, and its separator is configurable.
 -- Reject the whole line if a credential verb follows a potential separator.
--- The separator can be a letter, so unmistakable words count anywhere. An alias
+-- input_shortcuts may split on a letter or digit, so its active separator is read
+-- as punctuation; for other stackers, unmistakable words count anywhere. An alias
 -- or client command can hold a login further in, so there every word counts.
 local function private_line(line)
   if line == "" or #line > max_bytes or line:find("^%s") or line:find("%c") then return true end
+  local shortcuts = plugin.get("input_shortcuts")
+  local separator = shortcuts and shortcuts.stack_separator and shortcuts.stack_separator()
+  if separator and separator:find("%w") then line = line:gsub(separator, ";") end
   local lower = ";" .. line:lower()
   if lower:find("password", 1, true) or lower:find("passwd", 1, true)
       or lower:find("passphrase", 1, true) then

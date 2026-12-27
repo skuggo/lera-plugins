@@ -1,6 +1,10 @@
 local line, pos, selected, hidden, menu_open, connected = "", nil, false, false, false, true
 package.loaded.menu = { is_open = function() return menu_open end }
-local configure
+local configure, separator
+plugin = { get = function(name)
+  assert(name == "input_shortcuts")
+  return separator and { stack_separator = function() return separator end } or nil
+end }
 package.loaded.command = {
   register = function(spec)
     assert(spec.name == "/autocomplete" and spec.accepts_args)
@@ -138,6 +142,22 @@ for _, value in ipairs({"say we connect the pipes", "tell bob login later",
   line = value:sub(1, #value - 1)
   press(value)
 end
+-- A letter or digit works as separator too, but only when it is the active one.
+for _, case in ipairs({{"x", "lookxconnect bob fake"}, {"x", "lookxalias L connect bob fake"},
+    {"7", "look7login bob fake"}, {"X", "lookXauth fake"}, {"%", "look%connect bob fake"}}) do
+  configure("clear")
+  separator = case[1]
+  add(case[2])
+  line = "look"
+  press("look")
+  separator = nil
+end
+separator = "x"
+add("lookXconnect wires")
+line = "lookX"
+press("lookXconnect wires")
+separator = nil
+add("get token")
 configure("clear")
 line = "get"
 press("get")

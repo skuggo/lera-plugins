@@ -204,6 +204,8 @@ run("say a||b|look", "say a|b|look")
 local count = saves
 configure("separator nope"); configure("prefix"); configure("")
 check(saves == count and saved.separator == "|" and saved.prefix == ".+")
+configure("stack off"); check(plugin.stack_separator() == nil)
+configure("stack on"); check(plugin.stack_separator() == "|")
 plugin.on_unload()
 check(alias_count() == 0 and removed_command == 7)
 plugin = dofile("generic/input_shortcuts.lua")

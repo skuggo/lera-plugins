@@ -1,5 +1,5 @@
 -- Command stacking and counted walks through ordinary aliases.
-local M = { name = "input_shortcuts", version = "1.0" }
+local M = { name = "input_shortcuts", version = "1.1" }
 local command = require("command")
 
 local settings = { stack = false, separator = ";", walk = false, prefix = "#" }
@@ -195,6 +195,11 @@ local function configure(args)
   register_aliases()
   store.set(settings)
   store.save()
+end
+
+-- The separator that splits typed commands now, or nil while stacking is off.
+function M.stack_separator()
+  return settings.stack and settings.separator or nil
 end
 
 function M.on_load()

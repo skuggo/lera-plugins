@@ -41,7 +41,8 @@ The plugin remembers up to 500 distinct commands from manual input in this
 connection. It starts empty and clears on disconnect or plugin unload.
 It skips hidden input, leading whitespace, control characters, lines longer
 than 256 bytes and common credential commands such as `/pushn set`.
-The filter also checks after punctuation for stacked commands, skips any line
+The filter also checks after punctuation, and after the separator set in Input
+Shortcuts, for stacked commands. It skips any line
 containing `password`, `passwd` or `passphrase`, and checks every word of
-alias definitions and client commands. It cannot recognize every custom alias. Prefix a private line with a space to exclude
-it from this plugin. Lera's own history is separate.
+alias definitions and client commands. It cannot recognize every custom alias.
+Prefix a private line with a space to exclude it from this plugin. Lera's own history is separate.
